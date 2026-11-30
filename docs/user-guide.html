@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FinData User Guide</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1f2937; --muted:#6b7280; --brand:#2563eb; --soft:#eff6ff; --ok:#16a34a; --warn:#b45309; --warnbg:#fffbeb; --line:#e5e7eb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111827; --card:#1f2937; --text:#f3f4f6; --muted:#9ca3af; --brand:#60a5fa; --soft:#1e3a5f; --ok:#4ade80; --warn:#fbbf24; --warnbg:#3a2f12; --line:#374151; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .wrap { max-width:820px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:2rem; margin:0 0 4px; }
+  h2 { font-size:1.4rem; margin:0 0 8px; }
+  h3 { font-size:1.05rem; margin:18px 0 6px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  nav { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 18px; margin-bottom:24px; }
+  nav ol { margin:6px 0 0; padding-left:20px; columns:2; }
+  nav a { color:var(--brand); text-decoration:none; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 22px; margin-bottom:20px; }
+  .num { display:inline-grid; place-items:center; width:30px; height:30px; border-radius:50%; background:var(--brand); color:#fff; font-weight:700; margin-right:8px; font-size:.95rem; }
+  ol.steps { padding-left:22px; } ol.steps li { margin:6px 0; }
+  b.btn { background:var(--soft); border:1px solid var(--brand); color:var(--brand); border-radius:6px; padding:0 7px; font-size:.9rem; white-space:nowrap; font-weight:600; }
+  code { background:var(--soft); padding:1px 6px; border-radius:4px; font-size:.9em; }
+  table { width:100%; border-collapse:collapse; margin:8px 0; font-size:.95rem; }
+  th,td { text-align:left; border-bottom:1px solid var(--line); padding:8px 10px; vertical-align:top; }
+  th { background:var(--soft); }
+  .tip, .warn { border-radius:8px; padding:10px 14px; margin:12px 0; font-size:.95rem; }
+  .tip { background:var(--soft); border-left:4px solid var(--brand); }
+  .warn { background:var(--warnbg); border-left:4px solid var(--warn); }
+  .ex { color:var(--muted); font-style:italic; }
+  .flow { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:10px 0; font-size:.9rem; }
+  .flow span { background:var(--soft); border:1px solid var(--brand); border-radius:20px; padding:2px 12px; }
+  .flow i { color:var(--muted); font-style:normal; }
+  @media (max-width:600px){ nav ol{columns:1} }
+  @media print { body{background:#fff;color:#000} section,nav{break-inside:avoid;border-color:#ccc} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>FinData – User Guide</h1>
+<p class="sub">Keep your company's financial data in one safe place and update it from files, a database or another application. Simple steps, no technical knowledge needed.</p>
+
+<nav>
+  <strong>Contents</strong>
+  <ol>
+    <li><a href="#idea">The big idea</a></li>
+    <li><a href="#start">Open FinData &amp; pick a company</a></li>
+    <li><a href="#define">Step 1 – Create a dataset</a></li>
+    <li><a href="#upload">Step 2 – Upload data</a></li>
+    <li><a href="#map">Step 3 – Match columns</a></li>
+    <li><a href="#preview">Step 4 – Preview &amp; Confirm</a></li>
+    <li><a href="#reports">Periodic reports (as-of date)</a></li>
+    <li><a href="#sources">Database &amp; API as a source</a></li>
+    <li><a href="#browse">View data &amp; changes</a></li>
+    <li><a href="#undo">Undo a mistake</a></li>
+    <li><a href="#edit">Edit or delete a dataset</a></li>
+    <li><a href="#help">Common messages</a></li>
+  </ol>
+</nav>
+
+<section id="idea">
+  <h2>The big idea</h2>
+  <p>Think of FinData as a tidy <strong>filing cabinet</strong>. Each drawer is a <strong>dataset</strong> (for example "Chart of Accounts" or "Sales"). You tell FinData what the drawer looks like once, then you keep dropping new files into it.</p>
+  <div class="flow"><span>Create dataset</span><i>→</i><span>Upload file</span><i>→</i><span>Match columns</span><i>→</i><span>Preview</span><i>→</i><span>Confirm</span><i>→</i><span>Saved</span></div>
+  <p><strong>Nothing is saved until you see the preview and press Confirm.</strong> You can always cancel or undo.</p>
+
+  <h3>The three kinds of dataset</h3>
+  <table>
+    <tr><th>Kind</th><th>What it is</th><th>Example</th></tr>
+    <tr><td><strong>Master</strong></td><td>A list of "things" that rarely change.</td><td class="ex">Chart of accounts, customers, suppliers, stock items</td></tr>
+    <tr><td><strong>Transaction</strong></td><td>Entries that happen over time.</td><td class="ex">Sales, purchases, bank entries</td></tr>
+    <tr><td><strong>Periodic report</strong></td><td>A snapshot "as of" a date. Uploading the same date again replaces it.</td><td class="ex">Receivables on 31-03-2026, daily trial balance</td></tr>
+  </table>
+
+  <h3>Key words</h3>
+  <table>
+    <tr><td><strong>Key</strong></td><td>The column(s) that make each row unique, like an ID. <span class="ex">Example: <code>account_code</code>, or <code>voucher_no</code> + <code>line_no</code>.</span> FinData uses it to know "this row is new" or "this row already exists, so update it".</td></tr>
+    <tr><td><strong>Link</strong></td><td>A column that must exist in another dataset. <span class="ex">Example: Sales has an <code>account</code> column linked to Chart of Accounts, so you cannot sell to an account that does not exist.</span></td></tr>
+  </table>
+</section>
+
+<section id="start">
+  <h2><span class="num">0</span>Open FinData &amp; pick a company</h2>
+  <ol class="steps">
+    <li>Log in to your application and open the <strong>FinData</strong> page (the address ends with <code>/findata/</code>).</li>
+    <li>Pick your <strong>company</strong> at the top. Each company has its own separate data, so one company never sees another's.</li>
+    <li>You will see the <strong>Datasets</strong> list. It shows each dataset's kind, key, links, number of columns, number of rows and last update.</li>
+  </ol>
+  <div class="tip">Only staff users can create or change datasets (your administrator can change this). Everyone else can still upload.</div>
+</section>
+
+<section id="define">
+  <h2><span class="num">1</span>Create a dataset</h2>
+  <p>Press <b class="btn">+ New dataset</b>. There are three ways to start. The easiest is from a sample file.</p>
+
+  <h3>A. From a sample file (recommended)</h3>
+  <ol class="steps">
+    <li>Choose <strong>From a sample file</strong> and drop a CSV or Excel file that has your column names in the first row.</li>
+    <li>FinData reads the headers and <strong>guesses each type</strong>: <code>Amount</code> becomes a decimal number, <code>Date</code> a date, <code>Qty</code> a whole number. It also suggests a key.</li>
+    <li>Check the grid. Each row is one column of your dataset:
+      <table>
+        <tr><th>Field</th><th>What to do</th></tr>
+        <tr><td>Column name</td><td>Type a friendly name like "Ledger Name". FinData makes the database name <code>ledger_name</code> for you.</td></tr>
+        <tr><td>Type</td><td>Text, Whole number, Decimal, Date, etc. Money uses exact decimals.</td></tr>
+        <tr><td>Key</td><td>Tick the column(s) that make a row unique.</td></tr>
+        <tr><td>Required</td><td>Tick if this value can never be blank.</td></tr>
+        <tr><td>Unique</td><td>Tick if no two rows may have the same value.</td></tr>
+        <tr><td>Links to</td><td>Pick another dataset if this column must exist there.</td></tr>
+        <tr><td>Help text</td><td>Optional note shown to people who upload.</td></tr>
+      </table>
+    </li>
+    <li>Choose the <strong>kind</strong> (Master, Transaction or Periodic report), give the dataset a name, and press <b class="btn">Save</b>.</li>
+  </ol>
+  <p>Use the ↑ ↓ buttons to reorder columns, <b class="btn">+ Add column</b> to add one, and ✕ to remove one.</p>
+  <div class="tip">The rows in your sample file are <strong>not</strong> saved. It is only used to learn the layout.</div>
+
+  <h3>B. Copy from another company</h3>
+  <p>Pick a dataset another company already built and press <b class="btn">Copy</b>. Handy when every company uses the same layout.</p>
+
+  <h3>C. Start blank</h3>
+  <p>Press <b class="btn">Start blank</b> and type each column yourself.</p>
+
+  <div class="tip">Create <strong>masters first</strong> (Chart of Accounts), then datasets that link to them (Sales). That way links work from the start.</div>
+</section>
+
+<section id="upload">
+  <h2><span class="num">2</span>Upload data</h2>
+  <ol class="steps">
+    <li>On the Datasets list, press <b class="btn">Upload</b> next to the dataset.</li>
+    <li>Pick where the data comes from using the tabs: <strong>File</strong>, <strong>Database</strong> or <strong>API</strong>. (This section covers File. See <a href="#sources">Database &amp; API</a> below.)</li>
+    <li>Choose your CSV, Excel (.xlsx) or JSON file. Column names must be in the first row.</li>
+    <li>Press <b class="btn">Next: match columns</b>.</li>
+  </ol>
+  <p>A progress bar at the top shows where you are: <strong>File → Columns → Preview → Saved</strong>.</p>
+  <div class="tip"><strong>No file yet?</strong> Click <em>Download the blank template</em> on the upload screen (or "Blank template" in the ⋯ menu on the list). Fill it in Excel and upload it.</div>
+</section>
+
+<section id="map">
+  <h2><span class="num">3</span>Match columns</h2>
+  <p>Your file's column names may differ from the dataset's. FinData matches them by name, and you fix any mistakes.</p>
+  <ol class="steps">
+    <li>For each <strong>column in your file</strong> you see some sample values and a drop-down for where it <strong>goes into</strong>.
+      <div class="ex">Example: file column <code>ledg_name</code> → dataset column <code>Ledger name</code>.</div></li>
+    <li>Pick <strong>— Skip this column —</strong> for any file column you do not need.</li>
+    <li>Do not send two file columns into the same dataset column (it turns red if you do).</li>
+    <li>Required columns are marked with <strong>*</strong>. Each must be filled by some file column.</li>
+    <li>If the Excel file has several sheets, choose the right <strong>Sheet</strong> at the top.</li>
+    <li>Choose <strong>How to save</strong> (see below), then continue.</li>
+  </ol>
+  <div class="tip">FinData <strong>remembers</strong> your mapping for this dataset. Next month the same file maps itself.</div>
+
+  <h3>How to save: two choices</h3>
+  <table>
+    <tr><th>Choice</th><th>What happens to rows that are in the database but not in your file</th></tr>
+    <tr><td><strong>Add / update</strong></td><td>They are <strong>kept</strong>. New rows are added, matching rows are updated. <span class="ex">Use for a file that holds only new or changed items.</span></td></tr>
+    <tr><td><strong>Full refresh</strong></td><td>They are <strong>deleted</strong>. The database becomes exactly like your file. <span class="ex">Use when the file holds the complete list.</span></td></tr>
+  </table>
+  <div class="warn">Full refresh can delete a lot. If it would remove more than half of the saved rows, FinData asks you once more.</div>
+</section>
+
+<section id="preview">
+  <h2><span class="num">4</span>Preview and Confirm</h2>
+  <p>FinData checks every row and shows you what <em>will</em> happen, before anything is saved. For example:</p>
+  <p class="ex">12 new · 3 changed (old → new) · 2 will be deleted</p>
+  <ol class="steps">
+    <li><strong>Read the summary.</strong> Do the numbers look right? Open the "changed" list to see old and new values side by side.</li>
+    <li>If everything looks good, press <b class="btn">Confirm</b>. The data is saved.</li>
+    <li>If something looks wrong, press <b class="btn">← Change mapping</b> to go back, or <b class="btn">Cancel</b> to stop. <strong>Nothing is saved.</strong></li>
+  </ol>
+
+  <h3>If there are problems</h3>
+  <p>If some rows break a rule, FinData blocks the upload and tells you exactly which rows and why. For example:</p>
+  <p class="ex">Sales row 45: account 4010 is not in Chart of Accounts. Upload Chart of Accounts first.</p>
+  <p>You can download the list of problems as an Excel file, fix your file and upload again. Typical causes: a required value is blank, a number or date is in the wrong format, a key is repeated, or a link points to something that does not exist.</p>
+  <div class="tip">Matching ignores capital letters: <code>ab</code> and <code>AB</code> are the same key. The first spelling is kept.</div>
+</section>
+
+<section id="reports">
+  <h2>Periodic reports (as-of date)</h2>
+  <p>For a Periodic report, each upload belongs to a <strong>date</strong>.</p>
+  <ol class="steps">
+    <li>On the upload screen, fill in <strong>As-of date</strong>, e.g. 31-03-2026. The whole file is for this date.</li>
+    <li><strong>Or</strong> leave it empty if your file has its own date column (like "Report date"). On the match screen pick that column as the <em>As-of date</em>. One file can then hold many dates.</li>
+    <li>Uploading a date that already exists <strong>replaces</strong> that date. Other dates are left alone.</li>
+  </ol>
+  <p class="ex">Example: you uploaded receivables for 31-03. On 1-04 you notice an error and upload 31-03 again. The old 31-03 is replaced; 28-02 and 31-01 stay untouched.</p>
+  <p>Press <strong>See the dates loaded</strong> to open a calendar of the dates you have. From there you can <strong>remove one date</strong> or tell FinData <strong>how often</strong> you expect a report (day, week or month), so missing dates stand out.</p>
+</section>
+
+<section id="sources">
+  <h2>Database and API as a source</h2>
+  <p>Besides files, an upload can read data directly. Use the tabs on the Upload screen.</p>
+
+  <h3>From a SQLite file</h3>
+  <p>Upload a <code>.db</code> / <code>.sqlite</code> file, then pick the table (or type your own query) on the next screen.</p>
+
+  <h3>From a database server (PostgreSQL / MySQL)</h3>
+  <ol class="steps">
+    <li>Ask your administrator (or a staff user) to save a <strong>Connection</strong> once: <b class="btn">Connections</b> → add the server details. The password is <strong>never saved</strong>.</li>
+    <li>On the upload screen open the <strong>Database</strong> tab, choose the connection and <strong>type the password</strong>.</li>
+    <li>Choose <strong>A table</strong> (press <em>Show tables</em> to pick from a list) or <strong>My own query</strong> (one read-only SELECT).</li>
+    <li>Press <b class="btn">Read rows: match columns</b> and continue as for a file.</li>
+  </ol>
+  <div class="tip">It can only <strong>read</strong>. Nothing on the other server can be changed. Next month, press <b class="btn">Pull again</b> in the dataset list to repeat with the same table and mapping.</div>
+
+  <h3>From another application's API</h3>
+  <ol class="steps">
+    <li>Open the <strong>API</strong> tab on the upload screen.</li>
+    <li>Choose <strong>GET</strong> or <strong>POST</strong> and type the <strong>URL</strong>, e.g. <code>https://erp.example.com/api/ledgers</code>.</li>
+    <li>Put any key in <strong>Headers</strong> (one per line), e.g. <code>Authorization: Bearer abc123</code>. Headers are used once and not saved. Do not put keys in the URL.</li>
+    <li>For POST, type the <strong>Body</strong> as JSON, e.g. <code>{"from": "2026-04-01", "to": "2026-04-30"}</code>.</li>
+    <li>Optional: <strong>Rows at</strong> says where the list of rows sits in the reply, e.g. <code>data.ledgers</code>. Leave empty and FinData looks for it.</li>
+    <li>Press <b class="btn">Test</b> to see what comes back. Nothing is saved.</li>
+    <li>Press <b class="btn">Fetch rows: match columns</b> and continue as usual.</li>
+  </ol>
+  <p>Later, use <b class="btn">Fetch again</b> on the dataset list: it remembers the address, so you only retype the headers and go straight to the preview.</p>
+</section>
+
+<section id="browse">
+  <h2>View data, history and changes</h2>
+  <ul>
+    <li><strong>Browse data:</strong> click a dataset's name to see its saved rows in a table. You can search, filter, sort, page through and download as CSV.</li>
+    <li><strong>History:</strong> the list of past uploads for that dataset (who, when, how many rows added / changed / deleted).</li>
+    <li><strong>Changes:</strong> a log of every old → new value, per upload.</li>
+    <li><strong>Row history:</strong> open one row to see everything that ever happened to it.</li>
+    <li><b class="btn">Recent uploads</b> (top of the Datasets page): every upload for the whole company, newest first.</li>
+  </ul>
+</section>
+
+<section id="undo">
+  <h2>Undo a mistake</h2>
+  <p>Uploaded the wrong file? You can undo the <strong>last upload</strong> of a dataset from its upload history. Everything that upload added, changed or deleted goes back to how it was.</p>
+  <div class="warn">Only the <strong>most recent</strong> upload can be undone. Check the preview carefully before pressing Confirm.</div>
+</section>
+
+<section id="edit">
+  <h2>Edit or delete a dataset</h2>
+  <p>Press <strong>⋯</strong> at the end of a dataset's row.</p>
+  <ul>
+    <li><strong>Edit definition</strong> – change columns. Safe changes are always allowed: add a column, rename, relax a rule.</li>
+    <li>Risky changes (change a type, change the key, make a column required) are allowed <strong>only if the existing data passes</strong>. If not, FinData lists the rows that fail so you can fix them first.</li>
+    <li><strong>Delete</strong> – removes the dataset <strong>and all its saved rows</strong> for good. A dataset that another dataset links to cannot be deleted until the link is removed.</li>
+  </ul>
+</section>
+
+<section id="help">
+  <h2>Common messages and what to do</h2>
+  <table>
+    <tr><th>You see</th><th>What to do</th></tr>
+    <tr><td>"… is not in Chart of Accounts. Upload Chart of Accounts first."</td><td>Upload the linked dataset first, then try again.</td></tr>
+    <tr><td>A required column is red / not filled</td><td>On the match screen, choose which file column fills it.</td></tr>
+    <tr><td>"Picked for more than one file column"</td><td>Choose each dataset column only once. Skip the extra.</td></tr>
+    <tr><td>Wrong date or number format</td><td>Fix those cells in your file. Download the problems list to find them.</td></tr>
+    <tr><td>No company shown</td><td>You are not linked to a company. Ask your administrator.</td></tr>
+    <tr><td>No Upload button / no New dataset</td><td>You do not have the permission. Ask your administrator.</td></tr>
+    <tr><td>Database tab says no server is saved</td><td>Ask your administrator to add a Connection.</td></tr>
+  </table>
+</section>
+
+<p class="sub" style="text-align:center">Tip: hover over any button or field. Most have a short help note.</p>
+
+</div>
+</body>
+</html>

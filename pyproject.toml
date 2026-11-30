@@ -22,6 +22,7 @@ dev = [
     "python-dotenv>=1.0",
     "waitress>=3.0",
     "whitenoise>=6.8",
+    "pytest-playwright>=0.10.0",
 ]
 
 [build-system]
@@ -39,6 +40,8 @@ data-core = { git = "https://github.com/saurabhtiki/data-core" }
 testpaths = ["tests"]
 DJANGO_SETTINGS_MODULE = "demo.settings.pytest"
 python_files = ["test_*.py"]
+addopts = "-m 'not e2e'"
+markers = ["e2e: browser tests (Playwright); run with -m e2e"]
 
 [tool.ruff]
 line-length = 100
