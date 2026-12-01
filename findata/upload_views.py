@@ -27,6 +27,7 @@ from .views import _own_dataset, _page, company_required
 
 logger = logging.getLogger(__name__)
 
+ODD_CHOICES = ("blank", "zero")  # the third choice, "reject", is today's rule: nothing saved
 FILE_TYPES = (".csv", ".xlsx", ".xlsm", ".json", ".jsonl")
 SQLITE_TYPES = (".db", ".sqlite", ".sqlite3")
 COLUMN_TYPES = {
@@ -109,7 +110,82 @@ def start(request, pk: int):
     )
     uploads.save_file(upload, upload_file.chunks())
     logger.info("Upload %s: %s into %s", upload.id, upload.file_name, dataset.name)
-    return redirect("findata:upload_sqlite" if is_sqlite else "findata:upload_map", upload.id)
+    if is_sqlite:
+        return redirect("findata:upload_sqlite", upload.id)
+    return redirect("findata:upload_rows" if uploads.has_row_step(upload) else "findata:upload_map", upload.id)
+
+
+# ---------- 1b. check the rows (CSV / Excel) ----------
+
+
+@require_http_methods(["GET", "POST"])
+@company_required(upload=True)
+def check_rows(request, upload_id: int):
+    """Show the first rows; ask which row has the headers and how many bottom rows to skip."""
+    upload = _own_upload(request, upload_id)
+    if upload.status not in (Upload.MAPPING, Upload.PREVIEW) or not uploads.has_row_step(upload):
+        return redirect("findata:upload_map", upload.id)
+    errors: list[str] = []
+    try:
+        previews = uploads.row_preview(upload)
+    except uploads.UploadProblems as error:
+        return _failed(upload, error.problems)
+    is_csv = upload.file_name.lower().endswith(".csv")
+    # CSV answers are stored under the file name, Excel ones under the sheet name
+    shown = [
+        {
+            "index": index,
+            "preview": item,
+            "key": upload.file_name if is_csv else item.name,
+        }
+        for index, item in enumerate(previews)
+    ]
+    for entry in shown:
+        key = entry["key"]
+        entry["header"] = upload.header_rows.get(key) or entry["preview"].suggested_header or 1
+        entry["bottom"] = upload.skip_bottoms.get(key, 0)
+    if request.method == "POST":
+        header_rows, skip_bottoms = {}, {}
+        for entry in shown:
+            index, label = entry["index"], entry["preview"].name
+            try:
+                header = int(request.POST.get(f"header_{index}", ""))
+                bottom = int(request.POST.get(f"bottom_{index}", "") or 0)
+            except ValueError:
+                errors.append(f"{label}: type whole numbers for the header row and bottom rows.")
+                continue
+            entry["header"], entry["bottom"] = header, bottom
+            if header < 1:
+                errors.append(f"{label}: the header row must be 1 or more.")
+            elif bottom < 0:
+                errors.append(f"{label}: bottom rows to skip can't be negative.")
+            else:
+                header_rows[entry["key"]], skip_bottoms[entry["key"]] = header, bottom
+        if not errors:
+            upload.header_rows, upload.skip_bottoms = header_rows, skip_bottoms
+            try:
+                with uploads.opened(upload):  # data-core checks the numbers against the file
+                    pass
+            except uploads.UploadProblems as error:
+                errors = [item["text"] for item in error.problems]
+            else:
+                if upload.status == Upload.PREVIEW:
+                    uploads.reopen(upload)
+                upload.mapping, upload.sheet = {}, ""  # the columns may have changed
+                upload.odd_choices = {}
+                upload.save(
+                    update_fields=["header_rows", "skip_bottoms", "mapping", "sheet", "odd_choices"]
+                )
+                return redirect("findata:upload_map", upload.id)
+        logger.warning("Upload %s rows refused: %s", upload.id, errors)
+    context = {
+        "company": request.findata_company,
+        "dataset": upload.dataset,
+        "upload": upload,
+        "shown": shown,
+        "errors": errors,
+    }
+    return _page(request, "findata/upload_rows.html", context, status=400 if errors else 200)
 
 
 def _start_context(request, dataset: Dataset) -> dict:
@@ -175,6 +251,7 @@ def map_columns(request, upload_id: int):
     elif mode not in (Upload.ADD_UPDATE, Upload.FULL_REFRESH):
         mode = Upload.ADD_UPDATE
     problems: list[str] = []
+    odd_found: list[dict] = []
     try:
         with uploads.opened(upload) as sheets:  # the file is read once per request
             sheet = uploads.pick_sheet(sheets, source.get("sheet", upload.sheet))
@@ -190,10 +267,24 @@ def map_columns(request, upload_id: int):
                 if problems:
                     logger.warning("Upload %s mapping refused: %s", upload.id, problems)
                 else:
-                    mapping.remember(dataset, chosen)
-                    upload.sheet, upload.mode, upload.mapping = sheet.label, mode, chosen
-                    uploads.stage(upload, sheet, chosen, mode)
-                    return redirect("findata:upload_preview", upload.id)
+                    # Odd cells (N/A, -, nil in a number or date column): ask once what to do
+                    odd = uploads.odd_values(sheet, uploads.plan_for(dataset, chosen), chosen)
+                    answers = {item["name"]: request.POST.get(f"odd_{item['name']}") for item in odd}
+                    if odd and None in answers.values():
+                        odd_found = odd  # shown on this page; the next "Next: preview" has the answers
+                        logger.info(
+                            "Upload %s: odd values in %s, asking what to do",
+                            upload.id,
+                            [item["name"] for item in odd],
+                        )
+                    else:
+                        upload.odd_choices = {
+                            name: answer for name, answer in answers.items() if answer in ODD_CHOICES
+                        }
+                        mapping.remember(dataset, chosen)
+                        upload.sheet, upload.mode, upload.mapping = sheet.label, mode, chosen
+                        uploads.stage(upload, sheet, chosen, mode)
+                        return redirect("findata:upload_preview", upload.id)
             else:
                 same_sheet = upload.mapping and sheet.label == upload.sheet
                 chosen = upload.mapping if same_sheet else mapping.guess(dataset, sheet.headers)
@@ -226,6 +317,9 @@ def map_columns(request, upload_id: int):
         "dates_help": Upload.MODE_HELP[Upload.DATES],
         "rows": rows,
         "problems": problems,
+        "odd": [
+            {**item, "picked": upload.odd_choices.get(item["name"], "reject")} for item in odd_found
+        ],
         "columns_json": [
             {"name": name, "label": label, "required": required, "type": types.get(name, "Date")}
             for name, label, required in mapping.targets(dataset)

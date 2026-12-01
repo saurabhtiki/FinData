@@ -7,7 +7,7 @@ controlling and analysis. Later, queries and dashboards (My Insights) read from 
 Unlike Transform Data and My Insights (data only in memory), **FinData keeps data at rest** in PostgreSQL.
 
 ```
-define datasets → upload files (or a SQL database, or another app's JSON API) → map columns → check → preview changes → confirm → saved
+define datasets → upload files (CSV/Excel get a "Check rows" step: which row has the headers, how many bottom rows to skip) (or a SQL database, or another app's JSON API) → map columns (odd cells like N/A or - in a number or date column: pick blank, 0 or refuse) → check → preview changes → confirm → saved
 ```
 
 ## Three kinds of dataset

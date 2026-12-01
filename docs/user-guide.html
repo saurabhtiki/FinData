@@ -132,10 +132,18 @@
   <ol class="steps">
     <li>On the Datasets list, press <b class="btn">Upload</b> next to the dataset.</li>
     <li>Pick where the data comes from using the tabs: <strong>File</strong>, <strong>Database</strong> or <strong>API</strong>. (This section covers File. See <a href="#sources">Database &amp; API</a> below.)</li>
-    <li>Choose your CSV, Excel (.xlsx) or JSON file. Column names must be in the first row.</li>
-    <li>Press <b class="btn">Next: match columns</b>.</li>
+    <li>Choose your CSV, Excel (.xlsx) or JSON file.</li>
+    <li>Press <b class="btn">Next</b>. For CSV and Excel you land on <strong>Check rows</strong> (see below); JSON goes straight to matching columns.</li>
   </ol>
   <p>A progress bar at the top shows where you are: <strong>File → Columns → Preview → Saved</strong>.</p>
+  <h3>Check rows (CSV and Excel)</h3>
+  <p>FinData shows the first 20 and last 5 rows of your file. Tell it two things:</p>
+  <ul>
+    <li><strong>Which row has your headers?</strong> It guesses, but you can change it. Rows above it are ignored.</li>
+    <li><strong>How many bottom rows to skip?</strong> For lines at the end that are not data, such as a "Total".</li>
+  </ul>
+  <p class="ex">Example: rows 1-3 are "Acme Ltd / Sales report / Mar 2026", the column names are on row 4, and the last line is "Total". Type 4 and skip 1 bottom row.</p>
+  <p>An Excel file with several sheets has a tab per sheet, each with its own answers. Row numbers count only non-blank rows, and the table shows the same numbers you type. You can come back with <b class="btn">Change header / bottom rows</b> on the next screen. Your answers are not remembered for the next upload.</p>
   <div class="tip"><strong>No file yet?</strong> Click <em>Download the blank template</em> on the upload screen (or "Blank template" in the ⋯ menu on the list). Fill it in Excel and upload it.</div>
 </section>
 
@@ -151,6 +159,15 @@
     <li>If the Excel file has several sheets, choose the right <strong>Sheet</strong> at the top.</li>
     <li>Choose <strong>How to save</strong> (see below), then continue.</li>
   </ol>
+  <h3>Cells that are not numbers or dates</h3>
+  <p>A number or date column sometimes has odd cells such as <code>N/A</code>, <code>-</code> or <code>nil</code>. When you press <b class="btn">Next: preview</b>, FinData lists them for each column, with how many times each appears. Your matching stays as it is. Choose, then press <b class="btn">Next: preview</b> again:</p>
+  <ul>
+    <li><strong>Replace with blank:</strong> the cell is saved empty.</li>
+    <li><strong>Replace with 0:</strong> the cell is saved as 0 (number columns only).</li>
+    <li><strong>Leave as they are:</strong> each such row is listed as a problem and nothing is saved.</li>
+  </ul>
+  <p class="ex">Example: Amount: found N/A ×15, - ×3. Choose "Replace with 0" and those 18 cells become 0.</p>
+  <div class="warn">A required column cannot be blank, so blank cells there are still listed as problems. If most cells in a column are odd, FinData offers no fix: you probably matched the wrong column.</div>
   <div class="tip">FinData <strong>remembers</strong> your mapping for this dataset. Next month the same file maps itself.</div>
 
   <h3>How to save: two choices</h3>

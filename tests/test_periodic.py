@@ -93,6 +93,9 @@ def send(client, dataset, text, as_of="", map_as_of=None, map_date=None):
     if map_date is not None:
         form["as_of"] = map_date
     response = client.post(f"/findata/uploads/{upload.id}/map/", form)
+    if response.status_code == 200 and response.context.get("odd"):  # odd cells: leave them
+        form.update({f"odd_{item['name']}": "reject" for item in response.context["odd"]})
+        response = client.post(f"/findata/uploads/{upload.id}/map/", form)
     upload.refresh_from_db()
     return upload, response
 

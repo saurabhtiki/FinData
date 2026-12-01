@@ -3,6 +3,7 @@
 {% block content %}
 {% if upload.source_kind == "sqlite" %}<a href="{% url 'findata:upload_sqlite' upload.id %}" class="btn btn-ghost btn-sm mb-3" title="Pick a different table or query">← Different table</a>{% elif upload.source_kind == "api" %}<a href="{% url 'findata:upload' dataset.id %}?tab=api" class="btn btn-ghost btn-sm mb-3" title="Ask the API again">← Fetch again</a>{% elif upload.from_database %}<a href="{% url 'findata:upload' dataset.id %}?tab=database" class="btn btn-ghost btn-sm mb-3" title="Read from the database again">← Read again</a>{% else %}<a href="{% url 'findata:upload' dataset.id %}" class="btn btn-ghost btn-sm mb-3" title="Pick a different file">← Different file</a>{% endif %}
 {% include "findata/partials/steps.html" with step=2 %}
+{% if upload.source_kind == "file" and upload.file_name|lower|slice:"-4:" != "json" and upload.file_name|lower|slice:"-6:" != ".jsonl" %}<a href="{% url 'findata:upload_rows' upload.id %}" class="btn btn-ghost btn-xs mb-2" title="Change which row has the headers, or the bottom rows to skip">Change header / bottom rows</a>{% endif %}
 <div class="mb-4">
   <h1 class="text-2xl font-semibold tracking-tight">Match columns</h1>
   <p class="text-sm text-base-content/70"><strong>{% if upload.from_database %}{{ sheet.label }}{% else %}{{ upload.file_name }}{% endif %}</strong> → {{ dataset.name }} · {{ sheet.row_count }} row{{ sheet.row_count|pluralize }}. FinData matched what it could; fix the rest. Your choices are remembered for the next file.</p>
@@ -30,6 +31,33 @@
 <form method="post" x-data="uploadMapper()" @submit="busy = true">
   {% csrf_token %}
   <input type="hidden" name="sheet" value="{{ sheet.label }}">
+  {% if odd %}
+    <div role="alert" class="alert alert-warning alert-soft mb-4 block">
+      <h2 class="font-semibold">Some cells are not numbers or dates</h2>
+      <p class="text-sm">Your mapping is kept. Say what to do with these cells, then press “Next: preview” again. Example: an Amount column with “N/A” in it.</p>
+      {% for item in odd %}
+        <div class="mt-3 rounded-box border border-base-300 bg-base-100 p-3">
+          <p class="text-sm"><strong>{{ item.label }}</strong>: found
+            {% for text, times in item.values %}<span class="badge badge-sm badge-ghost" title="This text appears {{ times }} time{{ times|pluralize }} in this column">{{ text }} ×{{ times }}</span> {% endfor %}{% if item.more %}<span class="text-xs">and {{ item.more }} more kind{{ item.more|pluralize }}</span>{% endif %}
+          </p>
+          <div class="mt-2 flex flex-wrap gap-4 text-sm">
+            <label class="flex cursor-pointer items-center gap-2" title="Save these cells as empty">
+              <input type="radio" class="radio radio-primary radio-xs" name="odd_{{ item.name }}" value="blank" {% if item.picked == "blank" %}checked{% endif %}> Replace with blank
+            </label>
+            {% if item.can_zero %}
+              <label class="flex cursor-pointer items-center gap-2" title="Save these cells as 0">
+                <input type="radio" class="radio radio-primary radio-xs" name="odd_{{ item.name }}" value="zero" {% if item.picked == "zero" %}checked{% endif %}> Replace with 0
+              </label>
+            {% endif %}
+            <label class="flex cursor-pointer items-center gap-2" title="Do not change them: each row with such a cell is listed as a problem and nothing is saved">
+              <input type="radio" class="radio radio-primary radio-xs" name="odd_{{ item.name }}" value="reject" {% if item.picked == "reject" %}checked{% endif %}> Leave as they are (rows are refused)
+            </label>
+          </div>
+          {% if item.required %}<p class="mt-1 text-xs text-base-content/70">This column is required, so a blank cell will still be listed as a problem.</p>{% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
   <div class="grid gap-4 lg:grid-cols-3">
     <div class="lg:col-span-2">
       <div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">

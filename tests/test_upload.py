@@ -24,8 +24,9 @@ def upload_folder(settings, tmp_path):
     settings.FINDATA = {**settings.FINDATA, "UPLOAD_DIR": str(tmp_path)}
 
 
-def send(client, dataset, text, mode="add_update", name="data.csv", override=None):
-    """Upload a CSV through the screens; returns (upload, response of the mapping POST)."""
+def send(client, dataset, text, mode="add_update", name="data.csv", override=None, odd="reject"):
+    """Upload a CSV through the screens; returns (upload, response of the mapping POST).
+    If the page asks about odd cells (N/A, -), it is answered with `odd` and sent again."""
     response = client.post(
         f"/findata/{dataset.id}/upload/", {"file": SimpleUploadedFile(name, text.encode())}
     )
@@ -38,6 +39,9 @@ def send(client, dataset, text, mode="add_update", name="data.csv", override=Non
     form = {f"map_{index}": chosen[header] for index, header in enumerate(headers)}
     form.update(mode=mode, sheet=page.context["sheet"].label)
     response = client.post(f"/findata/uploads/{upload.id}/map/", form)
+    if response.status_code == 200 and response.context["odd"]:
+        form.update({f"odd_{item['name']}": odd for item in response.context["odd"]})
+        response = client.post(f"/findata/uploads/{upload.id}/map/", form)
     upload.refresh_from_db()
     return upload, response
 
@@ -420,11 +424,161 @@ def test_problem_rows_are_the_rows_in_the_excel_sheet(acme, chart):
         f"/findata/{chart.id}/upload/", {"file": SimpleUploadedFile("c.xlsx", buffer.getvalue())}
     )
     upload = Upload.objects.latest("id")
-    page = acme.get(response.url)
+    assert response.url.endswith("/rows/")
+    map_url = f"/findata/uploads/{upload.id}/map/"
+    page = acme.get(map_url)
     form = {f"map_{i}": name for i, name in enumerate(page.context["chosen_json"])}
     form.update(mode="add_update", sheet=page.context["sheet"].label)
-    acme.post(response.url, form)
+    acme.post(map_url, form)
     upload.refresh_from_db()
     assert upload.problems == [
         {"row": 5, "text": "Account name is blank, but it's required.", "key": "A2"}
     ]
+
+
+# ---------- the "Check rows" step ----------
+
+TITLED_CSV = (
+    "Acme Ltd\nChart of accounts\n\n"
+    "Account Code,Account Name,Opening Balance\nA1,Cash,10\nA2,Bank,20\nTotal,,30\n"
+)
+
+
+def _post_csv(client, dataset, text, name="titled.csv"):
+    client.post(f"/findata/{dataset.id}/upload/", {"file": SimpleUploadedFile(name, text.encode())})
+    return Upload.objects.latest("id")
+
+
+def test_csv_upload_goes_to_the_rows_step(acme, chart):
+    upload = _post_csv(acme, chart, TITLED_CSV)
+    page = acme.get(f"/findata/uploads/{upload.id}/rows/")
+    assert page.status_code == 200
+    assert page.context["shown"][0]["header"] == 3  # data-core's guess; blank rows are not counted
+
+
+def test_header_row_and_bottom_rows_are_used(acme, chart):
+    upload = _post_csv(acme, chart, TITLED_CSV)
+    response = acme.post(
+        f"/findata/uploads/{upload.id}/rows/", {"header_0": "3", "bottom_0": "1"}
+    )
+    assert response.status_code == 302 and response.url.endswith("/map/")
+    upload.refresh_from_db()
+    assert upload.header_rows == {"titled.csv": 3} and upload.skip_bottoms == {"titled.csv": 1}
+    page = acme.get(response.url)
+    assert page.context["headers_json"] == ["Account Code", "Account Name", "Opening Balance"]
+    assert page.context["sheet"].row_count == 2
+
+
+@pytest.mark.parametrize("header,bottom", [("0", "0"), ("x", "0"), ("3", "-1"), ("99", "0")])
+def test_bad_row_numbers_show_a_message(acme, chart, header, bottom):
+    upload = _post_csv(acme, chart, TITLED_CSV)
+    response = acme.post(
+        f"/findata/uploads/{upload.id}/rows/", {"header_0": header, "bottom_0": bottom}
+    )
+    assert response.status_code == 400
+    assert response.context["errors"]
+    upload.refresh_from_db()
+    assert upload.header_rows == {}
+
+
+def test_excel_sheets_have_their_own_header_row(acme, chart):
+    workbook = Workbook()
+    first = workbook.active
+    first.title = "Titled"
+    for row in (["Report"], ["Account Code", "Account Name"], ["A1", "Cash"], ["Total", ""]):
+        first.append(row)
+    second = workbook.create_sheet("Plain")
+    for row in (["Account Code", "Account Name"], ["B1", "Bank"]):
+        second.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    acme.post(
+        f"/findata/{chart.id}/upload/", {"file": SimpleUploadedFile("c.xlsx", buffer.getvalue())}
+    )
+    upload = Upload.objects.latest("id")
+    response = acme.post(
+        f"/findata/uploads/{upload.id}/rows/",
+        {"header_0": "2", "bottom_0": "1", "header_1": "1", "bottom_1": "0"},
+    )
+    assert response.status_code == 302
+    upload.refresh_from_db()
+    assert upload.header_rows == {"Titled": 2, "Plain": 1}
+    assert upload.skip_bottoms == {"Titled": 1, "Plain": 0}
+
+
+def test_json_skips_the_rows_step(acme, chart):
+    response = acme.post(
+        f"/findata/{chart.id}/upload/",
+        {"file": SimpleUploadedFile("c.json", b'[{"Account Code": "A1", "Account Name": "Cash"}]')},
+    )
+    assert response.url.endswith("/map/")
+
+
+# ---------- odd cells (N/A, -, nil in a number column) ----------
+
+ODD_CSV = (
+    "Account Code,Account Name,Opening Balance\n"
+    "A1,Cash,100\nA2,Bank,N/A\nA3,Loan,-\nA4,Fund,N/A\nA5,Stock,7\n"
+    "A6,Tax,5\nA7,Rent,6\nA8,Pay,9\n"
+)
+
+
+def _balances():
+    return sql("SELECT account_code, opening_balance FROM co_acme.chart_of_accounts ORDER BY 1")
+
+
+def test_odd_cells_are_listed_with_counts_before_anything_is_saved(acme, chart):
+    acme.post(f"/findata/{chart.id}/upload/", {"file": SimpleUploadedFile("o.csv", ODD_CSV.encode())})
+    fresh = Upload.objects.latest("id")
+    page = acme.get(f"/findata/uploads/{fresh.id}/map/")
+    form = {f"map_{i}": v for i, v in enumerate(page.context["chosen_json"])}
+    form.update(mode="add_update", sheet=page.context["sheet"].label)
+    asked = acme.post(f"/findata/uploads/{fresh.id}/map/", form)
+    assert asked.status_code == 200
+    (item,) = asked.context["odd"]
+    assert item["label"] == "Opening balance" and item["values"] == [("N/A", 2), ("-", 1)]
+    assert item["can_zero"] is True
+    assert b"N/A" in asked.content
+    fresh.refresh_from_db()
+    assert fresh.status == Upload.MAPPING
+
+
+def test_reject_keeps_todays_row_problems(acme, chart):
+    upload, _ = send(acme, chart, ODD_CSV, odd="reject")
+    assert "“N/A” isn't a number" in texts(upload)
+    assert upload.status == Upload.MAPPING
+
+
+def test_odd_cells_can_become_blank(acme, chart):
+    upload, response = send(acme, chart, ODD_CSV, odd="blank")
+    assert response.status_code == 302 and upload.status == Upload.PREVIEW
+    assert upload.odd_choices == {"opening_balance": "blank"}
+    confirm(acme, upload)
+    assert _balances() == [
+        ("A1", 100), ("A2", None), ("A3", None), ("A4", None),
+        ("A5", 7), ("A6", 5), ("A7", 6), ("A8", 9),
+    ]
+
+
+def test_odd_cells_can_become_zero(acme, chart):
+    upload, _ = send(acme, chart, ODD_CSV, odd="zero")
+    confirm(acme, upload)
+    assert [row[1] for row in _balances()] == [100, 0, 0, 0, 7, 5, 6, 9]
+
+
+def test_a_mostly_odd_column_is_not_offered_a_fix(acme, chart):
+    text = "Account Code,Account Name,Opening Balance\nA1,Cash,abc\nA2,Bank,N/A\nA3,Loan,5\n"
+    upload, _ = send(acme, chart, text, odd="blank")
+    assert "isn't a number" in texts(upload)  # 2 of 3 are odd: probably the wrong column
+
+
+
+
+def test_blank_in_a_required_date_column_is_still_a_problem(acme, chart):
+    sales = define("acme", {**__import__("tests.conftest", fromlist=["x"]).sales_payload(chart.id)})
+    lines = "".join(f"V{n},1,0{n}-04-2026,,{n}\n" for n in range(1, 8))
+    text = "Voucher no,Line no,Voucher date,Account code,Amount\n" + lines + "V8,1,N/A,,1\n"
+    upload, _ = send(acme, sales, text, odd="blank")
+    assert "is blank, but it's required" in texts(upload)
+    assert upload.status == Upload.MAPPING
+    assert len(upload.problems) == 1  # listed once, not twice

@@ -37,6 +37,7 @@ urlpatterns = [
         db_views.connection_delete,
         name="connection_delete",
     ),
+    path("uploads/<int:upload_id>/rows/", upload_views.check_rows, name="upload_rows"),
     path("uploads/<int:upload_id>/map/", upload_views.map_columns, name="upload_map"),
     path("uploads/<int:upload_id>/problems/", upload_views.problems, name="upload_problems"),
     path(

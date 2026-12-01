@@ -29,3 +29,20 @@ one company seeing another's data, deleting the wrong thing, and the Data tab se
 
 ## Open assumptions
 - If a control has no stable text (icon-only), I report it and ask before adding a `data-testid`.
+
+
+# FinData — Upload: "Check rows" step and "odd cells" prompt (done)
+
+Both were agreed with the user before building.
+
+## Check rows (CSV / Excel)
+New screen between upload and Match columns: preview of the first 20 / last 5 rows, "Which row has your headers?" and "How many bottom rows to skip?", per sheet for Excel. Saved on `Upload.header_rows` / `skip_bottoms`, passed to data-core `load_file`. Not remembered. JSON and SQLite skip it.
+
+## Odd cells (N/A, -, nil in number / date / yes-no columns)
+FinData reads files with `keep_text=True`, so data-core's `mixed` / `convert_column` do not apply. FinData checks cells against the dataset column types itself.
+- After "Next: preview" on Match columns, `uploads.odd_values` lists odd cells per column with counts.
+- Per column: blank, 0 (numbers only) or leave (rows refused, as before). Saved on `Upload.odd_choices`, used in `_convert_rows`. Not remembered.
+- Required column + blank: still a row problem. Column more than half odd: no fix offered.
+- Not covered: the pull / fetch-again shortcut that skips Match columns.
+
+Tests: 216 normal + 7 e2e pass. `/code-review` run; findings fixed (odd choices reset when rows change, duplicate required-blank problem). Not fixed (nits): the file is read twice on submit; header row has no upper bound before data-core.

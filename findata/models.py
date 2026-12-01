@@ -219,6 +219,13 @@ class Upload(models.Model):
     # "existing": 120}] ("existing" 0 = a new date).
     as_of_date = models.DateField(null=True, blank=True)
     dates = models.JSONField(default=list, blank=True)
+    # CSV / Excel: which row has the headers and how many bottom rows to skip, per sheet
+    # (the file name for a CSV), e.g. {"Sales": 4}. Empty = first row, skip nothing.
+    header_rows = models.JSONField(default=dict, blank=True)
+    skip_bottoms = models.JSONField(default=dict, blank=True)
+    # What to do with odd cells (N/A, -, nil in a number or date column), per dataset column
+    # name: "blank" or "zero". A column not listed keeps today's rule: the row is rejected.
+    odd_choices = models.JSONField(default=dict, blank=True)
     mode = models.CharField(max_length=12, choices=MODE_CHOICES, default=ADD_UPDATE)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=MAPPING)
     mapping = models.JSONField(default=dict, blank=True)  # header -> column name used

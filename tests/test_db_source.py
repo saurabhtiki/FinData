@@ -65,6 +65,9 @@ def map_and_stage(client, upload, mode="add_update", override=None):
     form = {f"map_{index}": chosen[header] for index, header in enumerate(headers)}
     form.update(mode=mode, sheet=page.context["sheet"].label)
     response = client.post(f"/findata/uploads/{upload.id}/map/", form)
+    if response.status_code == 200 and response.context.get("odd"):  # odd cells: leave them
+        form.update({f"odd_{item['name']}": "reject" for item in response.context["odd"]})
+        response = client.post(f"/findata/uploads/{upload.id}/map/", form)
     upload.refresh_from_db()
     return response
 

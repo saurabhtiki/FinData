@@ -87,9 +87,11 @@ def create_dataset_from_sample(page, site, sample_path, dataset_name):
 
 
 def upload_file_to_preview(page, site, dataset_id, file_path):
-    """Upload screen → match columns (accept the guesses) → preview page."""
+    """Upload screen → check rows (accept the guess) → match columns (accept the guesses) → preview."""
     page.goto(f"{site}/findata/{dataset_id}/upload/")
     page.locator("input[name=file]").first.set_input_files(str(file_path))
+    page.get_by_role("button", name="Next: match columns").click()
+    expect(page.get_by_role("heading", name="Check rows")).to_be_visible()
     page.get_by_role("button", name="Next: match columns").click()
     page.get_by_role("button", name="Next: preview").click()
 

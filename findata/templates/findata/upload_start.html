@@ -95,7 +95,7 @@
         <span class="fieldset-legend">File</span>
         <input type="file" name="file" accept=".csv,.xlsx,.xlsm,.json,.jsonl" required class="file-input file-input-primary w-full"
                title="CSV, Excel (.xlsx) or JSON with a header row. Several sheets? You pick one on the next screen.">
-        <span class="label">CSV, Excel or JSON, with column names in the first row.</span>
+        <span class="label">CSV, Excel or JSON. For CSV and Excel you pick the header row on the next screen.</span>
       </label>
       <div class="mt-2 text-sm text-base-content/70">
         No file yet? <a class="link link-primary" href="{% url 'findata:template' dataset.id %}" title="A blank Excel file with this dataset's columns, rules and help">Download the blank template</a>.

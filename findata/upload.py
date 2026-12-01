@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from data_core.loading import FILE_ROW, UploadRejected, load_file, quote_name
+from data_core.loading import FILE_ROW, UploadRejected, load_file, preview_file, quote_name
 from data_core.store import DataStore
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
@@ -126,6 +126,47 @@ def _store_reader(store: DataStore, table_name: str):
     return read
 
 
+def has_row_step(upload: Upload) -> bool:
+    """CSV and Excel files get the "Check rows" step; JSON and databases do not."""
+    return upload.source_kind == Upload.FILE and Path(upload.file_name).suffix.lower() in (
+        ".csv",
+        ".xlsx",
+        ".xlsm",
+    )
+
+
+def row_options(upload: Upload) -> dict:
+    """header_row / skip_bottom for data-core: plain numbers for a CSV, {sheet: number} for Excel.
+    Nothing chosen = {} (the first row is the header, nothing skipped)."""
+    if not has_row_step(upload) or not (upload.header_rows or upload.skip_bottoms):
+        return {}
+    if upload.file_name.lower().endswith(".csv"):
+        return {
+            "header_row": upload.header_rows.get(upload.file_name),
+            "skip_bottom": upload.skip_bottoms.get(upload.file_name, 0),
+        }
+    return {
+        "header_row": dict(upload.header_rows) or None,
+        "skip_bottom": dict(upload.skip_bottoms) or None,
+    }
+
+
+def row_preview(upload: Upload) -> list:
+    """First and last rows of each sheet, for the "Check rows" step. Raises UploadProblems."""
+    path = file_path(upload)
+    if not path.exists():
+        logger.warning("Upload %s: file %s is gone", upload.id, path)
+        raise UploadProblems([problem("The uploaded file is no longer here. Upload it again.")])
+    store = DataStore(memory_mb=READ_STORE_MB)
+    try:
+        return preview_file(store, upload.file_name, path.read_bytes(), top=20, bottom=5)
+    except UploadRejected as error:
+        logger.warning("Upload %s: rows could not be previewed: %s", upload.id, error)
+        raise UploadProblems([problem(str(error))]) from error
+    finally:
+        store.close()
+
+
 @contextmanager
 def opened(upload: Upload):
     """The upload's sheets (a file's, or a database result's). Raises UploadProblems."""
@@ -147,7 +188,12 @@ def opened(upload: Upload):
                 f"{upload.file_name}.json" if upload.source_kind == Upload.API else upload.file_name
             )
             loaded = load_file(
-                store, name, path.read_bytes(), keep_text=True, rows_at=upload.rows_at
+                store,
+                name,
+                path.read_bytes(),
+                keep_text=True,
+                rows_at=upload.rows_at,
+                **row_options(upload),
             )
         except UploadRejected as error:
             logger.warning("Upload %s rejected by the reader: %s", upload.id, error)
@@ -315,15 +361,79 @@ def plan_for(dataset: Dataset, mapping: dict[str, str]) -> Plan:
     return Plan(dataset, state, mapped)
 
 
-def _convert_rows(sheet: Sheet, plan: Plan, mapping: dict[str, str], as_of: date | None = None):
-    """(rows, problems). Row numbers are the rows in the file (data-core's FILE_ROW), or of a
-    database result. Each problem also names the row's key, e.g. 4010. A periodic report with
-    no file column for the As-of date gets `as_of` on every row."""
+def _picked_columns(plan: Plan, mapping: dict[str, str]) -> list[tuple]:
+    """(file header, dataset column) pairs in table order. header None = the picked As-of date."""
     by_name = {column.name: column for column in plan.mapped}
     picked = [(header, by_name[name]) for header, name in mapping.items() if name in by_name]
     if plan.by_date and all(column.name != AS_OF for _, column in picked):
         picked.append((None, AS_OF_SPEC))  # no file column: the picked date
     picked.sort(key=lambda pair: plan.mapped.index(pair[1]))
+    return picked
+
+
+ODD_SHOWN = 8  # odd values listed per column
+ODD_SHARE = 0.5  # more than half odd = probably the wrong column, so no "fix" is offered
+ODD_NUMBER_TYPES = (DatasetColumn.INTEGER, DatasetColumn.DECIMAL)
+
+
+def odd_values(sheet: Sheet, plan: Plan, mapping: dict[str, str]) -> list[dict]:
+    """Number, date and yes/no columns that have a few cells which don't fit (N/A, -, nil):
+    [{"name", "label", "values": [(text, times)], "odd": 18, "can_zero", "required"}].
+    A column that is mostly odd is left out: its rows are refused as before (likely a wrong
+    match). Cells are checked the same way `_convert_rows` checks them."""
+    picked = [
+        (header, column)
+        for header, column in _picked_columns(plan, mapping)
+        if header is not None and column.data_type != DatasetColumn.TEXT
+    ]
+    if not picked:
+        return []
+    counts: dict[str, dict[str, int]] = {column.name: {} for _, column in picked}
+    filled = dict.fromkeys(counts, 0)
+    for _row_no, *cells in sheet.read([header for header, _ in picked]):
+        for (_header, column), cell in zip(picked, cells, strict=True):
+            if values.is_blank(cell):
+                continue
+            filled[column.name] += 1
+            try:
+                values.convert(cell, column)
+            except values.BadValue:
+                text = str(cell).strip()[:40]
+                counts[column.name][text] = counts[column.name].get(text, 0) + 1
+    found = []
+    for _header, column in picked:
+        seen = counts[column.name]
+        odd = sum(seen.values())
+        if not odd or odd > filled[column.name] * ODD_SHARE:
+            continue
+        top = sorted(seen.items(), key=lambda pair: (-pair[1], pair[0]))[:ODD_SHOWN]
+        found.append(
+            {
+                "name": column.name,
+                "label": column.label,
+                "values": top,
+                "odd": odd,
+                "more": len(seen) - len(top),
+                "can_zero": column.data_type in ODD_NUMBER_TYPES,
+                "required": column.not_null,
+            }
+        )
+    return found
+
+
+def _convert_rows(
+    sheet: Sheet,
+    plan: Plan,
+    mapping: dict[str, str],
+    as_of: date | None = None,
+    odd_choices: dict[str, str] | None = None,
+):
+    """(rows, problems). Row numbers are the rows in the file (data-core's FILE_ROW), or of a
+    database result. Each problem also names the row's key, e.g. 4010. A periodic report with
+    no file column for the As-of date gets `as_of` on every row. `odd_choices`: a cell that
+    doesn't fit its column becomes blank ("blank") or 0 ("zero") instead of a problem."""
+    odd_choices = odd_choices or {}
+    picked = _picked_columns(plan, mapping)
     key_places = [
         index for index, (_, column) in enumerate(picked) if column.is_key and column.name != AS_OF
     ]
@@ -335,11 +445,20 @@ def _convert_rows(sheet: Sheet, plan: Plan, mapping: dict[str, str], as_of: date
         converted = [row_no]
         key = " + ".join("" if cells[index] is None else str(cells[index]) for index in key_places)
         for (_header, column), cell in zip(picked, cells, strict=True):
+            choice = odd_choices.get(column.name)
             try:
                 value = values.convert(cell, column)
             except values.BadValue as error:
                 value = None
-                if len(problems) < MAX_PROBLEMS:
+                if choice == "zero" and column.data_type in ODD_NUMBER_TYPES:
+                    value = values.convert(0, column)
+                elif choice == "blank":
+                    # a blank in a required column is listed by the checks in stage()
+                    if column.not_null and len(problems) < MAX_PROBLEMS:
+                        problems.append(
+                            problem(f"{column.label} is blank, but it's required.", row_no, key)
+                        )
+                elif len(problems) < MAX_PROBLEMS:
                     shown = str(cell)[:40]
                     problems.append(problem(f"{column.label}: “{shown}” {error}.", row_no, key))
             else:
@@ -369,7 +488,7 @@ def stage(upload: Upload, sheet: Sheet, mapping: dict[str, str], mode: str) -> N
     if plan.by_date:
         mode = Upload.DATES  # periodic reports always replace their dates
     mapping = {header: mapping.get(header, "") for header in sheet.headers}
-    rows, problems = _convert_rows(sheet, plan, mapping, upload.as_of_date)
+    rows, problems = _convert_rows(sheet, plan, mapping, upload.as_of_date, upload.odd_choices)
 
     # Bad cells are staged as blank, so the checks below still run: every problem is listed
     # together (a bad amount in row 3 and a missing account in row 4), not one round at a time.
