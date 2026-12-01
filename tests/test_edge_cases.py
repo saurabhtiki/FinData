@@ -126,6 +126,22 @@ def test_6d_other_numbers_are_still_not_dates(cell):
         values.convert(cell, spec("date"))
 
 
+@pytest.mark.parametrize(
+    "cell",
+    ["2026-11-21 11:47:05.104442", "2026-11-21T11:47:05.1", "21-11-2026 11:47:05,999",
+     datetime(2026, 11, 21, 11, 47, 5, 104442)],
+)
+def test_6e_fractions_of_a_second_are_dropped(cell):
+    """Database exports write 11:47:05.104442; the column keeps whole seconds."""
+    moment = values.convert(cell, spec("datetime"))
+    assert (moment.hour, moment.minute, moment.second, moment.microsecond) == (11, 47, 5, 0)
+
+
+def test_6f_a_bad_date_and_time_says_date_and_time():
+    with pytest.raises(values.BadValue, match="isn't a date and time"):
+        values.convert("2026-11-21 11:47:05.x", spec("datetime"))
+
+
 def test_7_hindi_and_very_long_text_are_kept(acme, chart):
     long_group = "x" * 5000
     upload, _ = send(acme, chart, f"Account Code,Account Name,Group\nA1,नकद खाता,{long_group}\n")

@@ -34,6 +34,8 @@ EXCEL_DAY_ZERO = date(1899, 12, 30)
 EXCEL_DAY_NUMBER = re.compile(r"[1-9]\d{4}(\.0+)?")
 # data-core's date formats, day first only: 03-04-2026 is 3 April (month-first ones dropped).
 DAY_FIRST_FORMATS = tuple(fmt for fmt, _label in DATE_FORMATS if not fmt.startswith("%m"))
+# 11:47:05.104442 → 11:47:05: database exports carry fractions of a second; we keep whole seconds.
+SECOND_FRACTION = re.compile(r"(\d:\d{2})[.,]\d{1,9}$")
 
 
 class BadValue(ValueError):
@@ -110,12 +112,16 @@ def _decimal(value, column) -> Decimal:
 
 def _parse_date_text(text: str, with_time: bool) -> datetime:
     parts = TIME_PARTS if with_time else ("",)
+    if with_time:
+        text = SECOND_FRACTION.sub(r"\1", text.strip())
     for date_format in DAY_FIRST_FORMATS:
         for time_part in parts:
             try:
                 return datetime.strptime(text, date_format + time_part)
             except ValueError:
                 continue
+    if with_time:
+        raise BadValue("isn't a date and time (use e.g. 01-04-2026 14:30)")
     raise BadValue("isn't a date (use e.g. 01-04-2026 or 2026-04-01)")
 
 
@@ -137,7 +143,7 @@ def _date(value, column) -> date:
 
 def _datetime(value, column) -> datetime:
     if isinstance(value, datetime):
-        moment = value
+        moment = value.replace(microsecond=0)
     elif isinstance(value, date):
         moment = datetime.combine(value, time(0, 0))
     elif isinstance(value, str):
