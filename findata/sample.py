@@ -66,12 +66,14 @@ def guess_from_file(file_name: str, data) -> list[SheetGuess]:
         except UploadRejected as error:
             logger.warning("Sample %s rejected: %s", file_name, error)
             raise SampleRejected(str(error)) from error
-        return [_guess(store, dataset) for dataset in loaded]
+        return [guess_dataset(store, dataset) for dataset in loaded]
     finally:
         store.close()
 
 
-def _guess(store: DataStore, dataset) -> SheetGuess:
+def guess_dataset(store: DataStore, dataset, key_names: list[str] | None = None) -> SheetGuess:
+    """Columns, types and a key for one loaded table. key_names: the key the source already
+    has (a database's primary key, by column name); otherwise a key is suggested."""
     # An Excel sheet's source is "tally.xlsx › Ledgers": the sheet alone makes the best name.
     # A CSV (or one-sheet file) is named after the file, e.g. "chart_of_accounts".
     source = dataset.source_file
@@ -90,6 +92,15 @@ def _guess(store: DataStore, dataset) -> SheetGuess:
             column["help_text"] = profile.note[:200]
         guess.columns.append(column)
 
+    positions = {profile.name: index for index, profile in enumerate(dataset.columns)}
+    if key_names and all(name in positions for name in key_names):
+        key = [positions[name] for name in key_names]
+        for position in key:
+            guess.columns[position]["is_key"] = True
+            guess.columns[position]["required"] = True
+        labels = " + ".join(guess.columns[position]["label"] for position in key)
+        guess.key_note = f"Key: {labels} (the table's own primary key)."
+        return guess
     key = _suggest_key(store, dataset)
     if key:
         for position in key:

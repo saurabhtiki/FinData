@@ -37,6 +37,10 @@ define datasets → upload files (CSV/Excel get a "Check rows" step: which row h
 - **From a sample file** (main path): drop a CSV / XLSX. The app reads the headers, guesses each type
   (`Amount` → Decimal, `Date` → Date, `Qty` → Whole number) and suggests a key (a column with no blanks
   and no repeats). The sample's rows are not saved.
+- **From a database**: a saved PostgreSQL / MySQL connection or a SQLite file. Tick one or more
+  tables; each becomes a dataset with the table's own primary key, and links between ticked tables
+  are kept as real links (e.g. Sales › Party id → Parties). Types are guessed from up to 1,000 rows.
+  Only the structure is created; each dataset remembers its table, so the rows come with a normal upload.
 - **Copy from another company**, or start blank.
 - One grid, one row per column: `Column name | Type | Key | Required | Unique | Links to | Help text`.
   The user types a label ("Ledger Name"), and the app makes the database name `ledger_name`.
@@ -68,5 +72,7 @@ FINDATA = {
 4. Browse data, upload history, change log viewer (done).
 5. Reporting bridge (skipped: use My Insights → From database; plan kept in `plan-phase-5.md`).
 6. Pull rows from another application's JSON API (GET / POST, Fetch again) (done). The earlier "API keys to push data in" idea was dropped.
+7. Browser tests (done).
+8. New datasets from a database (server or SQLite file), with keys and links (done).
 
 Every phase: plan → questions (grill-me) → user confirms → build → test.

@@ -1,0 +1,16 @@
+{% extends base_template %}
+{% block title %}Tick tables · {{ company.name }}{% endblock %}
+{% block content %}
+<a href="{% url 'findata:new' %}#from-database" class="btn btn-ghost btn-sm mb-3" title="Pick a different file">← Different file</a>
+<div class="mx-auto max-w-2xl">
+  <h1 class="text-2xl font-semibold tracking-tight">Tick tables from {{ source_label }}</h1>
+  <p class="mb-4 text-sm text-base-content/70">Each ticked table becomes a dataset for {{ company.name }}. Tick linked tables together to keep their links.</p>
+  <form method="post" action="{% url 'findata:new_db_review' %}" class="card border border-base-300 bg-base-100" x-data="{ busy: false }" @submit="busy = true">
+    {% csrf_token %}
+    <input type="hidden" name="source" value="file">
+    <div class="card-body">
+      {% include "findata/partials/table_ticks.html" %}
+    </div>
+  </form>
+</div>
+{% endblock %}

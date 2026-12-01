@@ -161,7 +161,17 @@ def new_dataset(request):
         names = list(Dataset.objects.filter(company_key=other.key).values_list("id", "name"))
         if names:
             sources.append({"company": other, "datasets": names})
-    return _page(request, "findata/new.html", {"company": current, "copy_sources": sources})
+    servers_on = db_source.servers_allowed()
+    context = {
+        "company": current,
+        "copy_sources": sources,
+        "servers_on": servers_on,
+        "connections": (
+            list(DbConnection.objects.filter(company_key=current.key)) if servers_on else []
+        ),
+        "can_manage_connections": companies.can_edit_definitions(request),
+    }
+    return _page(request, "findata/new.html", context)
 
 
 @require_GET

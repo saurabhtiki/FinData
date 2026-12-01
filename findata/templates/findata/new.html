@@ -52,4 +52,62 @@
     </div>
   </div>
 </div>
+
+{# ---------- From a database ---------- #}
+<section id="from-database" class="mt-8">
+  <h2 class="text-lg font-semibold tracking-tight">From a database</h2>
+  <p class="mb-3 text-sm text-base-content/70">Tick one or more tables. Each becomes a dataset with the database's own key, and links between ticked tables are kept (e.g. Sales › Party id → Parties). Only the structure is created; you fill the rows afterwards with an upload.</p>
+  <div class="grid gap-4 lg:grid-cols-2">
+    <form method="post" action="{% url 'findata:new_db_review' %}" class="card border border-base-300 bg-base-100" autocomplete="off"
+          x-data="{ busy: false }" @submit="busy = true">
+      {% csrf_token %}
+      <input type="hidden" name="source" value="server">
+      <div class="card-body">
+        <h3 class="card-title text-base">A saved database server</h3>
+        {% if not servers_on %}
+          <p class="text-sm text-base-content/60">Reading from a live PostgreSQL or MySQL server is switched off on this site (ALLOW_DB_CONNECT).</p>
+        {% elif connections %}
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class="fieldset">
+              <span class="fieldset-legend">Connection</span>
+              <select name="connection" class="select w-full" required title="A server saved by your administrator, e.g. findb on MySQL">
+                {% for item in connections %}<option value="{{ item.id }}">{{ item.name }} · {{ item.place }}</option>{% endfor %}
+              </select>
+            </label>
+            <label class="fieldset">
+              <span class="fieldset-legend">Password</span>
+              <input type="password" name="password" required class="input w-full" autocomplete="new-password"
+                     title="The database user's password. Used for reading the tables only, never saved.">
+              <span class="label">Used for this read only, never saved.</span>
+            </label>
+          </div>
+          <button type="button" class="btn btn-sm w-fit" hx-post="{% url 'findata:new_db_tables' %}" hx-include="closest form" hx-target="#findata-new-ticks" hx-indicator="#findata-new-ticks-busy"
+                  title="Connect with the password above and list the tables you may read">
+            <span id="findata-new-ticks-busy" class="loading loading-spinner loading-xs htmx-indicator"></span>Show tables
+          </button>
+          <div id="findata-new-ticks"></div>
+        {% else %}
+          <p class="text-sm text-base-content/70">No database server is saved for {{ company.name }} yet.
+            {% if can_manage_connections %}<a class="link link-primary" href="{% url 'findata:connection_new' %}">Add a connection</a>.{% else %}Ask your administrator to add one.{% endif %}</p>
+        {% endif %}
+      </div>
+    </form>
+
+    <form method="post" action="{% url 'findata:new_db_file' %}" enctype="multipart/form-data" class="card border border-base-300 bg-base-100"
+          x-data="{ busy: false }" @submit="busy = true">
+      {% csrf_token %}
+      <div class="card-body">
+        <h3 class="card-title text-base">A SQLite file</h3>
+        <label class="fieldset">
+          <input type="file" name="file" accept=".db,.sqlite,.sqlite3" required class="file-input w-full"
+                 title="A SQLite database file. It is opened read-only; you tick the tables next.">
+          <span class="label">.db, .sqlite or .sqlite3. You tick the tables next.</span>
+        </label>
+        <div class="card-actions justify-end">
+          <button class="btn" :disabled="busy"><span x-show="busy" class="loading loading-spinner loading-sm"></span>Next: tick tables</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</section>
 {% endblock %}

@@ -105,6 +105,20 @@ def _remove_file(upload: Upload) -> None:
     file_path(upload).unlink(missing_ok=True)
 
 
+def new_dataset_file(token: str) -> Path:
+    """A SQLite file uploaded to define new datasets (it belongs to no upload yet)."""
+    return _folder() / f"new_{token}.db"
+
+
+def sweep_new_dataset_files() -> None:
+    """Such files left for a day (the user never pressed Create) are deleted."""
+    oldest = (timezone.now() - STALE_AFTER).timestamp()
+    for old in _folder().glob("new_*.db"):
+        if old.stat().st_mtime < oldest:
+            old.unlink(missing_ok=True)
+            logger.info("Deleted unused new-dataset file %s", old.name)
+
+
 @dataclass
 class Sheet:
     label: str  # "tally.xlsx › Ledgers"

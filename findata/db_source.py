@@ -166,7 +166,7 @@ def pull(
         if isinstance(error, UploadRejected | sqlite3.DatabaseError):
             raise _rejected(str(error)) from error
         raise
-    _remember(dataset, connection.id, upload.source_table, select if own_query.strip() else "")
+    remember(dataset, connection.id, upload.source_table, select if own_query.strip() else "")
     logger.info("Upload %s: pulled from %s into %s", upload.id, connection.name, dataset.name)
     return upload
 
@@ -179,10 +179,10 @@ def choose_sqlite_read(upload: Upload, table: str, own_query: str) -> None:
     upload.select_sql = select
     upload.sheet = f"{upload.file_name} › {upload.source_table or 'own query'}"[:255]
     upload.save(update_fields=["source_table", "select_sql", "sheet"])
-    _remember(upload.dataset, None, upload.source_table, select if own_query.strip() else "")
+    remember(upload.dataset, None, upload.source_table, select if own_query.strip() else "")
 
 
-def _remember(dataset: Dataset, connection_id, table: str, own_query: str) -> None:
+def remember(dataset: Dataset, connection_id, table: str, own_query: str) -> None:
     source = {
         "kind": Upload.SERVER if connection_id else Upload.SQLITE,
         "connection": connection_id,

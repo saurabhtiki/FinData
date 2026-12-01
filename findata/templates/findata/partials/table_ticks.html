@@ -1,0 +1,37 @@
+{% if error %}
+  <div role="alert" class="alert alert-error alert-soft"><span>{{ error }}</span></div>
+{% else %}
+  <div x-data="{ ticked: [] }" class="space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-sm font-medium">{{ tables|length }} table{{ tables|length|pluralize }} found. Tick the ones to create.</span>
+      <span class="flex gap-2">
+        <button type="button" class="btn btn-ghost btn-xs" title="Tick every table (not views)"
+                @click="ticked = [...$el.closest('form').querySelectorAll('input[name=tables][data-kind=table]')].map(box => box.value)">All tables</button>
+        <button type="button" class="btn btn-ghost btn-xs" title="Untick everything" @click="ticked = []">None</button>
+      </span>
+    </div>
+    <ul class="max-h-96 divide-y divide-base-300 overflow-y-auto rounded-box border border-base-300">
+      {% for item in tables %}
+        <li>
+          <label class="flex cursor-pointer items-start gap-3 px-3 py-2 hover:bg-base-200">
+            <input type="checkbox" name="tables" value="{{ item.name }}" data-kind="{{ item.kind }}" class="checkbox checkbox-sm mt-0.5" x-model="ticked">
+            <span class="min-w-0">
+              <span class="font-medium">{{ item.name }}</span>{% if item.kind == "view" %} <span class="badge badge-ghost badge-sm" title="A view has no key or links of its own">view</span>{% endif %}
+              <span class="block text-xs text-base-content/60">
+                {% if item.row_count is not None %}{% if item.estimated %}about {% endif %}{{ item.row_count }} rows{% else %}rows not known{% endif %}
+                {% if item.key %} · key: {{ item.key }}{% endif %}
+                {% if item.links_to %} · <span title="Kept as a link when that table is ticked too">links to {{ item.links_to|join:", " }}</span>{% endif %}
+              </span>
+            </span>
+          </label>
+        </li>
+      {% endfor %}
+    </ul>
+    <div class="flex items-center justify-end gap-3">
+      <span class="text-sm text-base-content/60" x-text="ticked.length + ' ticked'"></span>
+      <button class="btn btn-primary" :disabled="busy || !ticked.length" title="Reads up to 1,000 rows of each ticked table to guess the column types. Nothing is created yet.">
+        <span x-show="busy" class="loading loading-spinner loading-sm"></span>Next: review
+      </button>
+    </div>
+  </div>
+{% endif %}

@@ -4,9 +4,13 @@ The password is only ever in the POST of the request that uses it: never saved, 
 in the session (sensitive_post_parameters also hides it from Django's error reports)."""
 
 import logging
+import secrets
 from dataclasses import replace
+from pathlib import Path
 
-from data_core.databases import check_server
+from data_core import conf as data_core_conf
+from data_core import databases
+from data_core.databases import check_server, open_sqlite
 from data_core.loading import UploadRejected
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
@@ -15,10 +19,10 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_datatable.datatable import CHOICE, Column, RowsTable, table_response
 
-from . import conf, db_source
+from . import conf, db_define, db_source
 from . import upload as uploads
-from .models import DbConnection, Upload
-from .upload_views import _failed, _own_upload, _straight_to_preview, _user
+from .models import Dataset, DatasetColumn, DbConnection, Upload
+from .upload_views import SQLITE_TYPES, _failed, _own_upload, _straight_to_preview, _user
 from .views import _own_dataset, _page, company_required
 
 logger = logging.getLogger(__name__)
@@ -297,3 +301,201 @@ def sqlite_pick(request, upload_id: int):
         "error": error,
     }
     return _page(request, "findata/sqlite_pick.html", context, status=400 if error else 200)
+
+
+# ---------- new datasets from a database (a saved connection or a SQLite file) ----------
+
+NEW_FILE_SESSION = "findata_new_db_file"
+
+
+def _new_file(request):
+    """(path, file name) of the SQLite file uploaded for new datasets, or None."""
+    saved = request.session.get(NEW_FILE_SESSION) or {}
+    token = str(saved.get("token", ""))
+    if not token.isalnum():
+        return None
+    path = uploads.new_dataset_file(token)
+    return (path, saved.get("name", "the file")) if path.exists() else None
+
+
+def _file_token(request) -> str:
+    return str((request.session.get(NEW_FILE_SESSION) or {}).get("token", ""))
+
+
+def _back_to_new(request, text: str):
+    logger.warning("New dataset from database refused: %s", text)
+    messages.error(request, text)
+    return redirect(reverse("findata:new") + "#from-database")
+
+
+@require_POST
+@company_required(edit=True)
+def new_db_file(request):
+    """The SQLite file is kept until Create (or a day); next the tables are ticked."""
+    upload_file = request.FILES.get("file")
+    max_mb = data_core_conf.get("MAX_FILE_MB")
+    if upload_file is None:
+        return _back_to_new(request, "Choose a SQLite file first.")
+    if Path(upload_file.name).suffix.lower() not in SQLITE_TYPES:
+        return _back_to_new(
+            request, f"{upload_file.name}: only SQLite files (.db, .sqlite, .sqlite3) work here."
+        )
+    if upload_file.size > max_mb * 1024 * 1024:
+        return _back_to_new(request, f"{upload_file.name} is larger than the {max_mb} MB limit.")
+    uploads.sweep_new_dataset_files()
+    old = _new_file(request)
+    if old:
+        old[0].unlink(missing_ok=True)
+    token = secrets.token_hex(12)
+    with uploads.new_dataset_file(token).open("wb") as target:
+        for chunk in upload_file.chunks():
+            target.write(chunk)
+    request.session[NEW_FILE_SESSION] = {"token": token, "name": upload_file.name[:255]}
+    logger.info("New datasets: SQLite file %s received", upload_file.name)
+    return redirect("findata:new_db_ticks")
+
+
+@require_GET
+@company_required(edit=True)
+def new_db_ticks(request):
+    """Tick the tables of the uploaded SQLite file."""
+    saved = _new_file(request)
+    if saved is None:
+        return _back_to_new(request, "The SQLite file is no longer here. Upload it again.")
+    path, name = saved
+    try:
+        with open_sqlite(path, db_source.limits()) as reader:
+            tables = reader.tables()
+    except UploadRejected as error:
+        path.unlink(missing_ok=True)
+        request.session.pop(NEW_FILE_SESSION, None)
+        return _back_to_new(request, f"{name}: {error}")
+    if not tables:
+        return _back_to_new(request, f"{name} has no tables.")
+    context = {
+        "company": request.findata_company,
+        "source_label": name,
+        "tables": db_define.tick_list(tables),
+    }
+    return _page(request, "findata/new_db_ticks.html", context)
+
+
+@sensitive_post_parameters("password")
+@require_POST
+@company_required(edit=True)
+def new_db_tables(request):
+    """htmx: the tables of the picked connection, to tick."""
+    try:
+        if not db_source.servers_allowed():
+            raise uploads.UploadProblems([uploads.problem("Database servers are switched off.")])
+        connection, password = _password_and_connection(request)
+        tables, error = db_define.tick_list(db_source.server_tables(connection, password)), ""
+    except uploads.UploadProblems as problem:
+        tables, error = [], problem.problems[0]["text"]
+        logger.info("Listing tables for new datasets failed: %s", error)
+    return render(request, "findata/partials/table_ticks.html", {"tables": tables, "error": error})
+
+
+@sensitive_post_parameters("password")
+@require_POST
+@company_required(edit=True)
+def new_db_review(request):
+    """Read the ticked tables (a sample of rows each) and show what will be created."""
+    picked = request.POST.getlist("tables")
+    from_server = request.POST.get("source") == "server"
+    connection = None
+    try:
+        if from_server:
+            if not db_source.servers_allowed():
+                return _switched_off(request)
+            connection, password = _password_and_connection(request)
+            source_label = connection.name
+            server = db_source.server_for(connection, password)
+            with databases.reading(server, db_source.limits()) as reader:
+                guesses = db_define.read_tables(reader, reader.tables(), picked, source_label)
+        else:
+            saved = _new_file(request)
+            if saved is None:
+                return _back_to_new(request, "The SQLite file is no longer here. Upload it again.")
+            path, source_label = saved
+            with open_sqlite(path, db_source.limits()) as reader:
+                guesses = db_define.read_tables(reader, reader.tables(), picked, source_label)
+    except (uploads.UploadProblems, UploadRejected, db_define.DefineProblems) as error:
+        text = _first_problem(error)
+        if from_server:
+            return _back_to_new(request, text)
+        logger.warning("New datasets from a SQLite file refused: %s", text)
+        messages.error(request, text)
+        return redirect("findata:new_db_ticks")
+    return _review(request, guesses, connection, source_label)
+
+
+def _first_problem(error) -> str:
+    if isinstance(error, uploads.UploadProblems):
+        return error.problems[0]["text"]
+    if isinstance(error, db_define.DefineProblems):
+        return error.problems[0]
+    return str(error)
+
+
+def _review(request, guesses, connection, source_label, problems=None):
+    context = {
+        "company": request.findata_company,
+        "guesses_json": guesses,
+        "connection": connection,
+        "source_label": source_label,
+        "file_token": "" if connection else _file_token(request),
+        "types_json": dict(DatasetColumn.TYPE_CHOICES),
+        "kinds": [
+            (value, label, Dataset.KIND_HELP[value])
+            for value, label in Dataset.KIND_CHOICES
+            if value != Dataset.SNAPSHOT  # a periodic report can't be linked to; pick it later
+        ],
+        "problems": problems or [],
+    }
+    return _page(request, "findata/new_db_review.html", context, status=400 if problems else 200)
+
+
+@require_POST
+@company_required(edit=True)
+def new_db_create(request):
+    company_key = request.findata_company.key
+    guesses = db_define.parse_guesses(request.POST.get("guesses", ""))
+    connection, saved = None, None
+    if request.POST.get("source") == "server":
+        if not db_source.servers_allowed():
+            return _switched_off(request)
+        picked = str(request.POST.get("connection", ""))
+        connection = DbConnection.objects.filter(
+            pk=int(picked) if picked.isdigit() else 0, company_key=company_key
+        ).first()
+        if connection is None:
+            return _back_to_new(request, "Pick one of the saved connections.")
+        source_label = connection.name
+    else:
+        saved = _new_file(request)
+        if saved is None:
+            return _back_to_new(request, "The SQLite file is no longer here. Upload it again.")
+        if request.POST.get("file_token") != _file_token(request):  # another file since then
+            return _back_to_new(
+                request,
+                f"A different file ({saved[1]}) was uploaded since this page was opened. "
+                "Tick its tables again.",
+            )
+        source_label = saved[1]
+    try:
+        created = db_define.create_all(company_key, guesses, connection, source_label)
+    except db_define.DefineProblems as error:
+        logger.warning("New datasets from %s refused: %s", source_label, error)
+        return _review(request, guesses, connection, source_label, problems=error.problems)
+    if saved:
+        saved[0].unlink(missing_ok=True)
+        request.session.pop(NEW_FILE_SESSION, None)
+    names = ", ".join(dataset.name for dataset in created)
+    how = "Upload › Database server" if connection else "Upload with the same SQLite file"
+    messages.success(
+        request,
+        f"Created {len(created)} dataset{'s' if len(created) != 1 else ''}: {names}. "
+        f"They are empty: fill each with {how}, linked-to datasets first.",
+    )
+    return redirect("findata:datasets")

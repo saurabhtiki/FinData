@@ -1,0 +1,100 @@
+{% extends base_template %}
+{% block title %}Review new datasets · {{ company.name }}{% endblock %}
+{% block content %}
+{{ guesses_json|json_script:"fd-guesses" }}
+{{ types_json|json_script:"fd-types" }}
+<a href="{% if connection %}{% url 'findata:new' %}#from-database{% else %}{% url 'findata:new_db_ticks' %}{% endif %}" class="btn btn-ghost btn-sm mb-3" title="Tick different tables">← Tick different tables</a>
+<div x-data="newFromDatabase()" x-cloak>
+  <h1 class="text-2xl font-semibold tracking-tight"><span x-text="'Create ' + countText()"></span> from {{ source_label }}</h1>
+  <p class="mb-4 text-sm text-base-content/70">Check the names and kinds. Columns, types and keys can be changed later in each dataset's editor. No rows are copied: fill each dataset with an upload afterwards.</p>
+
+  {% if problems %}
+    <div role="alert" class="alert alert-error alert-soft mb-4">
+      <div><p class="font-medium">Nothing was created. Fix these and press Create again:</p>
+        <ul class="mt-1 list-disc pl-5 text-sm">{% for text in problems %}<li>{{ text }}</li>{% endfor %}</ul></div>
+    </div>
+  {% endif %}
+
+  <div class="space-y-4">
+    <template x-for="(guess, index) in guesses" :key="guess.source">
+      <div class="card border border-base-300 bg-base-100">
+        <div class="card-body gap-3">
+          <div class="flex flex-wrap items-end gap-3">
+            <label class="fieldset grow">
+              <span class="fieldset-legend">Dataset name <span class="font-normal text-base-content/60" x-text="'from ' + guess.source"></span></span>
+              <input class="input w-full" x-model="guess.name" maxlength="100" required title="The name people see, e.g. Sales lines. The table name in the database is made from it.">
+            </label>
+            <label class="fieldset w-56">
+              <span class="fieldset-legend">Kind</span>
+              <select class="select w-full" x-model="guess.kind" title="Master: a list that rarely changes (parties, items). Transaction: things that happen (sales, receipts).">
+                {% for value, label, help in kinds %}<option value="{{ value }}" title="{{ help }}">{{ label }}</option>{% endfor %}
+              </select>
+            </label>
+            <button type="button" class="btn btn-ghost btn-sm" @click="remove(index)" :disabled="guesses.length === 1"
+                    title="Don't create this one. Links to it from other tables are dropped.">Leave out</button>
+          </div>
+          <p class="text-sm text-base-content/70" x-text="guess.key_note"></p>
+          <template x-for="note in guess.notes">
+            <div role="alert" class="alert alert-warning alert-soft py-2 text-sm"><span x-text="note"></span></div>
+          </template>
+          <div class="overflow-x-auto">
+            <table class="table table-sm">
+              <thead><tr><th>Column</th><th>Type</th><th title="The column(s) that identify one row">Key</th><th title="Must exist in that dataset">Links to</th><th>Sample</th></tr></thead>
+              <tbody>
+                <template x-for="column in guess.columns" :key="column.name">
+                  <tr>
+                    <td><span x-text="column.label"></span> <span class="text-xs text-base-content/50" x-text="column.name"></span></td>
+                    <td x-text="types[column.data_type] + (column.data_type === 'decimal' ? ' (' + column.decimal_places + ')' : '')"></td>
+                    <td><input type="checkbox" class="checkbox checkbox-primary checkbox-sm" x-model="column.is_key" @change="column.required = column.is_key || column.required"
+                               :aria-label="'Key: ' + column.label" title="Tick the column(s) that identify one row, e.g. Code, or Voucher no + Line no"></td>
+                    <td x-text="column.link_to ? nameOf(column.link_to) : ''"></td>
+                    <td class="max-w-48 truncate text-xs text-base-content/60" x-text="(column.samples || []).join(' · ')"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </template>
+  </div>
+
+  <form method="post" action="{% url 'findata:new_db_create' %}" class="mt-6 flex justify-end" x-data="{ busy: false }" @submit="busy = true">
+    {% csrf_token %}
+    <input type="hidden" name="source" value="{% if connection %}server{% else %}file{% endif %}">
+    {% if connection %}<input type="hidden" name="connection" value="{{ connection.id }}">{% else %}<input type="hidden" name="file_token" value="{{ file_token }}">{% endif %}
+    <input type="hidden" name="guesses" :value="JSON.stringify(guesses)">
+    <button class="btn btn-primary" :disabled="busy" title="Creates every dataset, or none if one has a problem">
+      <span x-show="busy" class="loading loading-spinner loading-sm"></span><span x-text="'Create ' + countText()"></span>
+    </button>
+  </form>
+</div>
+<script>
+  function newFromDatabase() {
+    const read = (id) => JSON.parse(document.getElementById(id).textContent);
+    return {
+      guesses: read("fd-guesses"),
+      types: read("fd-types"),
+      countText() {
+        return this.guesses.length + (this.guesses.length === 1 ? " dataset" : " datasets");
+      },
+      nameOf(source) {
+        const target = this.guesses.find((guess) => guess.source === source);
+        return target ? target.name : source;
+      },
+      remove(index) {
+        const gone = this.guesses[index];
+        this.guesses.splice(index, 1);
+        for (const guess of this.guesses) {
+          for (const column of guess.columns) {
+            if (column.link_to === gone.source) {
+              column.link_to = null;
+              guess.notes.push(`${column.label}: it linked to ${gone.source}, which was left out, so it is plain data now.`);
+            }
+          }
+        }
+      },
+    };
+  }
+</script>
+{% endblock %}
