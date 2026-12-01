@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading comes from 
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 8 done: New dataset → From a database (server or SQLite file), tick tables, keys + links kept, structure only (`db_define.py`). Needs data-core with `Table.primary_key/links` + `load_rows`. 229 normal + 8 e2e tests pass.
+Phase 9 done: periodic reports' expected dates are a schedule (Any / Daily / Weekly / Monthly, every N, `Dataset.schedule`, `periods.py`), set in the dataset editor or on the Dates page. 256 normal + 9 e2e tests pass.

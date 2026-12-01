@@ -20,25 +20,15 @@ class Dataset(models.Model):
         "e.g. receivables, daily trial balance.",
     }
 
-    # Periodic reports: which as-of dates are expected (shows missing dates, suggests the next).
-    ANY, DAILY, WEEKDAYS, MON_SAT, MONTH_END, QUARTER_END = (
-        "any", "daily", "weekdays", "mon_sat", "month_end", "quarter_end",
-    )  # fmt: skip
-    HOW_OFTEN_CHOICES = [
-        (ANY, "Any date"),
-        (DAILY, "Every day"),
-        (WEEKDAYS, "Weekdays (Mon–Fri)"),
-        (MON_SAT, "Mon–Sat"),
-        (MONTH_END, "Month-end"),
-        (QUARTER_END, "Quarter-end"),
-    ]
-
     company_key = models.CharField(max_length=40, db_index=True)
     name = models.CharField(max_length=100)
     table_name = models.CharField(max_length=50)
     kind = models.CharField(max_length=12, choices=KIND_CHOICES, default=MASTER)
     description = models.TextField(blank=True)
-    how_often = models.CharField(max_length=12, choices=HOW_OFTEN_CHOICES, default=ANY)
+    # Periodic reports: which As-of dates are expected (marks missing dates, suggests the next),
+    # e.g. {"type": "weekly", "every": 2, "weekdays": [0, 3], "start": "2026-01-05"}.
+    # {} = any date. Shape and meaning: periods.py.
+    schedule = models.JSONField(default=dict, blank=True)
     # File header -> column name ("" = skip), so next month's file maps itself.
     remembered_mapping = models.JSONField(default=dict, blank=True)
     # The last database read, for "Pull again": {"kind": "server", "connection": 3,
@@ -70,6 +60,13 @@ class Dataset(models.Model):
     @property
     def is_snapshot(self) -> bool:
         return self.kind == self.SNAPSHOT
+
+    @property
+    def schedule_text(self) -> str:
+        """The expected dates in plain words, e.g. "Every 2 weeks on Mon, Thu (from 05-01-2026)"."""
+        from .periods import describe
+
+        return describe(self.schedule)
 
     def key_columns(self) -> list["DatasetColumn"]:
         return [column for column in self.columns.all() if column.is_key]

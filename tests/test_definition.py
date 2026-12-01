@@ -1,4 +1,5 @@
 import copy
+import json
 
 import pytest
 
@@ -129,3 +130,56 @@ def test_copy_keeps_links_only_when_this_company_has_the_target(sales):
     assert notes == []
     assert define("globex", payload).name == "Sales"
     assert Dataset.objects.filter(company_key="globex").count() == 2
+
+
+REPORT = {
+    "name": "Receivables",
+    "kind": "snapshot",
+    "description": "",
+    "schedule": {
+        "type": "weekly",
+        "every": 2,
+        "weekdays": [3, 0],
+        "day": "end",
+        "start": "2026-01-05",
+    },
+    "columns": [col("Party", is_key=True), col("Amount", "decimal")],
+}
+
+
+@pytest.mark.django_db
+def test_periodic_report_saves_its_schedule_and_copy_keeps_it():
+    report = define("acme", REPORT)
+    assert report.schedule == {
+        "type": "weekly",
+        "every": 2,
+        "weekdays": [0, 3],
+        "start": "2026-01-05",
+    }
+    assert report.schedule_text == "Every 2 weeks on Mon, Thu (from 05-01-2026)"
+    assert definition.payload_of(report)["schedule"] == report.schedule
+    payload, _ = definition.copy_payload(report, "globex")
+    assert define("globex", payload).schedule == report.schedule
+
+
+@pytest.mark.django_db
+def test_only_periodic_reports_keep_a_schedule():
+    master = {**copy.deepcopy(CHART), "schedule": REPORT["schedule"]}
+    assert define("acme", master).schedule == {}
+
+
+@pytest.mark.django_db
+def test_a_bad_schedule_blocks_saving_with_the_fix():
+    payload = {**copy.deepcopy(REPORT), "schedule": {"type": "weekly", "every": 0}}
+    errors = definition.check("acme", payload).form_errors
+    assert "Tick at least one weekday, e.g. Mon." in errors
+    assert any("from 1 to 99" in error for error in errors)
+
+
+@pytest.mark.django_db
+def test_editor_posts_the_schedule(acme):
+    response = acme.post("/findata/new/save/", {"definition": json.dumps(REPORT)})
+    assert response.status_code == 302, response.content.decode()[:500]
+    assert Dataset.objects.get(name="Receivables").schedule["weekdays"] == [0, 3]
+    page = acme.get(f"/findata/{Dataset.objects.get(name='Receivables').id}/edit/")
+    assert "Expected dates" in page.content.decode()

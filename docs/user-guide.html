@@ -113,7 +113,7 @@
         <tr><td>Help text</td><td>Optional note shown to people who upload.</td></tr>
       </table>
     </li>
-    <li>Choose the <strong>kind</strong> (Master, Transaction or Periodic report), give the dataset a name, and press <b class="btn">Save</b>.</li>
+    <li>Choose the <strong>kind</strong> (Master, Transaction or Periodic report), give the dataset a name, and press <b class="btn">Save</b>. For a Periodic report, also set the <a href="#reports">expected dates</a>.</li>
   </ol>
   <p>Use the ↑ ↓ buttons to reorder columns, <b class="btn">+ Add column</b> to add one, and ✕ to remove one.</p>
   <div class="tip">The rows in your sample file are <strong>not</strong> saved. It is only used to learn the layout.</div>
@@ -205,7 +205,17 @@
     <li>Uploading a date that already exists <strong>replaces</strong> that date. Other dates are left alone.</li>
   </ol>
   <p class="ex">Example: you uploaded receivables for 31-03. On 1-04 you notice an error and upload 31-03 again. The old 31-03 is replaced; 28-02 and 31-01 stay untouched.</p>
-  <p>Press <strong>See the dates loaded</strong> to open a calendar of the dates you have. From there you can <strong>remove one date</strong> or tell FinData <strong>how often</strong> you expect a report (day, week or month), so missing dates stand out.</p>
+  <p>Press <strong>See the dates loaded</strong> to open a calendar of the dates you have. From there you can <strong>remove one date</strong>.</p>
+  <h3>Expected dates</h3>
+  <p>Tell FinData when a report should come, so missing dates turn red and the upload screen suggests the next date. Set it when you create the dataset (pick Kind = Periodic report), in the editor later, or with the <b class="btn">Expected: …</b> button on the dates page. It never changes data.</p>
+  <table>
+    <tr><th>Choice</th><th>Example</th></tr>
+    <tr><td><strong>Any date</strong> (default)</td><td class="ex">No fixed rhythm. Nothing is marked missing.</td></tr>
+    <tr><td><strong>Daily</strong>, every N days</td><td class="ex">Every 1 day = every day. Every 3 days from 01-11 = 01, 04, 07 …</td></tr>
+    <tr><td><strong>Weekly</strong>, tick the days, every N weeks</td><td class="ex">Mon–Fri every week. Mon + Thu every 2 weeks from 05-01 = 05-01, 08-01, 19-01, 22-01 …</td></tr>
+    <tr><td><strong>Monthly</strong>, a day or Month-end, every N months</td><td class="ex">Month-end every month. Month-end every 3 months from 31-03 = quarter-ends. Day 31 in February uses 28/29.</td></tr>
+  </table>
+  <p><strong>Starting from</strong> appears when N is more than 1. It decides which weeks or months count. Missing dates are counted from your first upload, not from this date.</p>
 </section>
 
 <section id="sources">

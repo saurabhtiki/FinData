@@ -2,6 +2,7 @@
 
 import calendar
 import io
+import json
 import logging
 from datetime import date
 from pathlib import Path
@@ -218,7 +219,7 @@ def _as_of_context(request, dataset: Dataset) -> dict:
     if not dataset.is_snapshot:
         return {}
     loaded = [day for day, _ in uploads.loaded_dates(dataset)]
-    suggested, missing = periods.suggested_date(dataset.how_often, loaded, timezone.localdate())
+    suggested, missing = periods.suggested_date(dataset.schedule, loaded, timezone.localdate())
     remembered = dataset.remembered_mapping or {}
     date_column = next((header for header, name in remembered.items() if name == AS_OF), "")
     as_of = request.GET.get("as_of") or ("" if date_column else suggested.isoformat())
@@ -670,7 +671,7 @@ def dates(request, pk: int):
     today = timezone.localdate()
     loaded = dict(uploads.loaded_dates(dataset))
     latest = uploads.last_uploads(dataset)
-    missing = periods.missing_dates(dataset.how_often, loaded, today)
+    missing = periods.missing_dates(dataset.schedule, loaded, today)
     try:
         year = int(request.GET.get("year", ""))
     except ValueError:
@@ -687,7 +688,7 @@ def dates(request, pk: int):
                 text += f" · uploaded{who} on {timezone.localtime(upload.confirmed_at):%d-%m-%Y}"
             return text
         if day in missing_set:
-            return f"{day:%d-%m-%Y} · missing ({dataset.get_how_often_display()})"
+            return f"{day:%d-%m-%Y} · missing ({dataset.schedule_text})"
         return f"{day:%d-%m-%Y}"
 
     missing_set = set(missing)
@@ -748,7 +749,8 @@ def dates(request, pk: int):
         "loaded_in_year": len(in_year),
         "missing_in_year": [day for day in missing if day.year == year],
         "missing_count": len(missing),
-        "how_often_choices": Dataset.HOW_OFTEN_CHOICES,
+        "schedule_json": dataset.schedule,
+        "today": today.isoformat(),
     }
     return table_response(
         request, table, "findata/dates.html", "findata/partials/dates_table.html", context
@@ -758,17 +760,26 @@ def dates(request, pk: int):
 @require_POST
 @company_required(edit=True)
 def how_often(request, pk: int):
-    """Staff change which dates are expected. No data changes, so the definition's "changed"
-    time stays (undo and open previews keep working)."""
+    """Staff change which dates are expected, e.g. every other Monday. No data changes, so the
+    definition's "changed" time stays (undo and open previews keep working)."""
     dataset = _own_dataset(request, pk)
-    chosen = request.POST.get("how_often", "")
-    if not dataset.is_snapshot or chosen not in dict(Dataset.HOW_OFTEN_CHOICES):
-        logger.warning("How often %r refused for %s", chosen[:20], dataset.name)
-        messages.error(request, "Pick one of the listed choices.")
+    if not dataset.is_snapshot:
+        logger.warning("Expected dates refused: %s is not a periodic report", dataset.name)
+        raise Http404("Only periodic reports have As-of dates.")
+    try:
+        raw = json.loads(request.POST.get("schedule", ""))
+    except ValueError:
+        raw = None
+    schedule, problems = periods.clean_schedule(raw, timezone.localdate())
+    if raw is None:
+        problems = ["The form could not be read. Reload the page and try again."]
+    if problems:
+        logger.warning("Schedule refused for %s: %s", dataset.name, problems)
+        for problem in problems:
+            messages.error(request, problem)
     else:
-        Dataset.objects.filter(pk=dataset.pk).update(how_often=chosen)
-        label = dict(Dataset.HOW_OFTEN_CHOICES)[chosen]
-        messages.success(request, f"{dataset.name} is now expected: {label}.")
+        Dataset.objects.filter(pk=dataset.pk).update(schedule=schedule)
+        messages.success(request, f"{dataset.name} is now expected: {periods.describe(schedule)}.")
     return redirect("findata:dates", dataset.id)
 
 

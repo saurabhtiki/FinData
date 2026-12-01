@@ -73,6 +73,13 @@
       </div>
     </div>
 
+    <div class="card mb-4 border border-base-300 bg-base-100" x-show="kind === 'snapshot'" x-cloak>
+      <div class="card-body p-3 sm:p-4">
+        <h2 class="font-semibold"><span class="tooltip tooltip-right" data-tip="Which As-of dates should have data. The Dates page marks the missing ones and the upload page suggests the next date. It never changes data; change it any time.">Expected dates</span></h2>
+        {% include "findata/partials/schedule_fields.html" %}
+      </div>
+    </div>
+
     <div class="card border border-base-300 bg-base-100">
       <div class="card-body p-3 sm:p-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -167,6 +174,7 @@ function datasetEditor() {
   const sheets = read("fd-sheets");
   return {
     name: payload.name, kind: payload.kind, description: payload.description,
+    schedule: findataSchedule.normalize(payload.schedule, "{{ today }}"),
     columns, rowErrors, targets: read("fd-targets"), types: read("fd-types"),
     reserved: read("fd-reserved"), sheets, sheetIndex: 0, keyNote: sheets.length ? sheets[0].key_note : "",
     toDbName(label) {
@@ -201,7 +209,7 @@ function datasetEditor() {
     },
     serialize() {
       const columns = this.columns.map(({ _uid, _nameTouched, ...column }) => ({ ...column, references: column.references || null }));
-      this.$refs.definition.value = JSON.stringify({ name: this.name, kind: this.kind, description: this.description, columns });
+      this.$refs.definition.value = JSON.stringify({ name: this.name, kind: this.kind, description: this.description, schedule: this.schedule, columns });
     },
   };
 }

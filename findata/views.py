@@ -319,5 +319,6 @@ def _editor(request, payload, *, dataset=None, checked=None, sheets=None, notes=
         "row_count": rows or 0,
         "linking": linking,
         "reserved_json": sorted(naming.RESERVED),
+        "today": timezone.localdate().isoformat(),
     }
     return _page(request, "findata/editor.html", context, status=status)

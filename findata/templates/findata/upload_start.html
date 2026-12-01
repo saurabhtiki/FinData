@@ -13,7 +13,7 @@
       <div class="card-body p-4">
         <label class="fieldset">
           <span class="fieldset-legend">As-of date
-            {% if as_of_missing %}<span class="badge badge-warning badge-soft badge-sm" x-show="asOf === '{{ as_of }}'" title="Expected ({{ dataset.get_how_often_display }}) but not loaded yet">missing</span>{% endif %}
+            {% if as_of_missing %}<span class="badge badge-warning badge-soft badge-sm" x-show="asOf === '{{ as_of }}'" title="Expected ({{ dataset.schedule_text }}) but not loaded yet">missing</span>{% endif %}
           </span>
           <input type="date" class="input w-full sm:w-60" x-model="asOf" max="{{ today }}"
                  title="The date this report is for, e.g. receivables as of 31-03-2026. Uploading a date again replaces it.">

@@ -1,0 +1,102 @@
+{% comment %}
+Expected-dates controls of a periodic report (used by the dataset editor and the Dates page).
+Needs `schedule` in the Alpine scope, made with findataSchedule.normalize(saved, today):
+{type: "weekly", every: 2, weekdays: [0, 3], day: "end", start: "2026-01-05"}. The server checks it again.
+{% endcomment %}
+<script>
+window.findataSchedule = window.findataSchedule || {
+  types: [
+    { value: "any", label: "Any date", help: "No fixed rhythm: nothing is marked missing, and the upload page suggests today" },
+    { value: "daily", label: "Daily", help: "Every day, or every few days (e.g. every 2 days)" },
+    { value: "weekly", label: "Weekly", help: "On the weekdays you tick, every week or every few weeks" },
+    { value: "monthly", label: "Monthly", help: "On one day of the month or month-end, every month or every few months (3 = quarterly)" },
+  ],
+  weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  units: { daily: "day", weekly: "week", monthly: "month" },
+  normalize(saved, today) {
+    saved = saved || {};
+    return {
+      type: saved.type || "any",
+      every: saved.every || 1,
+      weekdays: [...(saved.weekdays || [])],
+      day: String(saved.day ?? "end"),
+      start: saved.start || today,
+    };
+  },
+  toggleDay(schedule, day) {
+    const at = schedule.weekdays.indexOf(day);
+    if (at >= 0) schedule.weekdays.splice(at, 1); else schedule.weekdays.push(day);
+    schedule.weekdays.sort((a, b) => a - b);
+  },
+  unit(schedule) {
+    const unit = this.units[schedule.type] || "";
+    return Number(schedule.every) === 1 ? unit : unit + "s";
+  },
+  // Same words as periods.describe() on the server.
+  text(schedule) {
+    const every = Number(schedule.every) || 1;
+    let text;
+    if (schedule.type === "daily") {
+      text = every === 1 ? "Every day" : `Every ${every} days`;
+    } else if (schedule.type === "weekly") {
+      if (!schedule.weekdays.length) return "Tick at least one weekday.";
+      const days = schedule.weekdays.map((d) => this.weekdays[d]).join(", ");
+      text = every === 1 ? `Every ${days}` : `Every ${every} weeks on ${days}`;
+    } else if (schedule.type === "monthly") {
+      text = schedule.day === "end" ? "Month-end" : `Day ${schedule.day} of the month`;
+      if (every > 1) text += `, every ${every} months`;
+    } else {
+      return "Any date: nothing is marked missing.";
+    }
+    if (every > 1 && schedule.start) {
+      const [y, m, d] = schedule.start.split("-");
+      text += ` (from ${d}-${m}-${y})`;
+    }
+    return text;
+  },
+};
+</script>
+<div class="space-y-3">
+  <div class="join flex-wrap" role="radiogroup" aria-label="How often">
+    <template x-for="option in findataSchedule.types" :key="option.value">
+      <button type="button" class="btn btn-sm join-item" role="radio" :aria-checked="schedule.type === option.value"
+              :class="schedule.type === option.value ? 'btn-primary' : ''" @click="schedule.type = option.value"
+              :title="option.help" x-text="option.label"></button>
+    </template>
+  </div>
+
+  <div x-show="schedule.type !== 'any'" class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+    <label class="flex items-center gap-2">Every
+      <input type="number" min="1" max="99" class="input input-sm w-16" x-model.number="schedule.every"
+             :title="`1 = every ${findataSchedule.units[schedule.type]}; 2 = every other ${findataSchedule.units[schedule.type]}; 3 with Monthly = quarterly`">
+      <span x-text="findataSchedule.unit(schedule)"></span>
+    </label>
+
+    <div x-show="schedule.type === 'weekly'" class="flex items-center gap-2">
+      <span>on</span>
+      <div class="join" role="group" aria-label="Weekdays">
+        <template x-for="(name, day) in findataSchedule.weekdays" :key="day">
+          <button type="button" class="btn btn-xs join-item" :class="schedule.weekdays.includes(day) ? 'btn-primary' : ''"
+                  :aria-pressed="schedule.weekdays.includes(day)" @click="findataSchedule.toggleDay(schedule, day)"
+                  :title="`Expect a report every ${name} (click again to untick)`" x-text="name"></button>
+        </template>
+      </div>
+    </div>
+
+    <label x-show="schedule.type === 'monthly'" class="flex items-center gap-2">on
+      <select class="select select-sm w-auto" x-model="schedule.day" title="The day of the month. A day the month doesn't have (31 in February) uses the month's last day.">
+        <option value="end" :selected="schedule.day === 'end'">Month-end</option>
+        <template x-for="n in 31" :key="n"><option :value="String(n)" :selected="schedule.day === String(n)" x-text="`Day ${n}`"></option></template>
+      </select>
+    </label>
+
+    <label x-show="Number(schedule.every) > 1" class="flex items-center gap-2">Starting from
+      <input type="date" class="input input-sm w-auto" x-model="schedule.start"
+             title="Sets the rhythm: which weeks or months count. E.g. every 2 weeks from Mon 05-01-2026 → 05-01, 19-01, 02-02 …">
+    </label>
+  </div>
+
+  <p class="text-sm text-base-content/70" title="Missing dates are counted from the first upload; this setting never changes data">
+    <span class="font-medium">Expected:</span> <span x-text="findataSchedule.text(schedule)"></span>
+  </p>
+</div>

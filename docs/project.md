@@ -74,5 +74,6 @@ FINDATA = {
 6. Pull rows from another application's JSON API (GET / POST, Fetch again) (done). The earlier "API keys to push data in" idea was dropped.
 7. Browser tests (done).
 8. New datasets from a database (server or SQLite file), with keys and links (done).
+9. Periodic reports: expected-dates schedule (daily / weekly / monthly, every N), set while defining the dataset (done).
 
 Every phase: plan → questions (grill-me) → user confirms → build → test.

@@ -13,21 +13,25 @@
   </div>
   <div class="flex flex-wrap items-center gap-3 text-sm">
     <span title="As-of dates with data in {{ year }}"><strong>{{ loaded_in_year }}</strong> date{{ loaded_in_year|pluralize }} loaded</span>
-    {% if dataset.how_often != "any" %}<span class="{% if missing_in_year %}text-error{% else %}text-success{% endif %}" title="Expected dates ({{ dataset.get_how_often_display }}) with no data, from the first loaded date up to today"><strong>{{ missing_in_year|length }}</strong> missing</span>{% endif %}
+    {% if dataset.schedule %}<span class="{% if missing_in_year %}text-error{% else %}text-success{% endif %}" title="Expected dates ({{ dataset.schedule_text }}) with no data, from the first loaded date up to today"><strong>{{ missing_in_year|length }}</strong> missing</span>{% endif %}
     <span class="flex items-center gap-1 text-xs text-base-content/60"><span class="inline-block size-3 rounded-sm bg-success"></span> loaded</span>
     <span class="flex items-center gap-1 text-xs text-base-content/60"><span class="inline-block size-3 rounded-sm border border-error bg-error/15"></span> missing</span>
   </div>
   {% if can_edit %}
-    <form method="post" action="{% url 'findata:dates_how_often' dataset.id %}" class="flex items-center gap-2">
-      {% csrf_token %}
-      <label class="text-sm" for="findata-how-often">Expected</label>
-      <select id="findata-how-often" name="how_often" class="select select-sm w-auto" title="Which dates should have data. It marks missing dates and suggests the next date to upload. It never changes data.">
-        {% for value, label in how_often_choices %}<option value="{{ value }}" {% if value == dataset.how_often %}selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-      <button class="btn btn-sm" title="Save how often this report is expected">Save</button>
-    </form>
+    {{ schedule_json|json_script:"findata-schedule" }}
+    <details class="dropdown dropdown-end">
+      <summary class="btn btn-sm" title="Which dates should have data. It marks missing dates and suggests the next date to upload. It never changes data.">Expected: {{ dataset.schedule_text }} ▾</summary>
+      <form method="post" action="{% url 'findata:dates_how_often' dataset.id %}"
+            class="dropdown-content z-10 mt-2 w-[min(36rem,90vw)] space-y-3 rounded-box border border-base-300 bg-base-100 p-4 shadow-lg"
+            x-data="{ schedule: findataSchedule.normalize(JSON.parse(document.getElementById('findata-schedule').textContent), '{{ today }}') }">
+        {% csrf_token %}
+        <input type="hidden" name="schedule" :value="JSON.stringify(schedule)">
+        {% include "findata/partials/schedule_fields.html" %}
+        <div class="flex justify-end"><button class="btn btn-sm btn-primary" title="Save which dates are expected">Save</button></div>
+      </form>
+    </details>
   {% else %}
-    <span class="text-sm text-base-content/70" title="Set by your administrator">Expected: {{ dataset.get_how_often_display }}</span>
+    <span class="text-sm text-base-content/70" title="Set by your administrator">Expected: {{ dataset.schedule_text }}</span>
   {% endif %}
 </div>
 

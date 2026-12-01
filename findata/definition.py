@@ -2,6 +2,7 @@
 
 The editor posts the whole definition as JSON, e.g.
     {"name": "Sales", "kind": "transaction", "description": "",
+     "schedule": {},   (periodic reports: which As-of dates are expected, see periods.py)
      "columns": [{"id": null, "label": "Voucher no", "name": "voucher_no", "data_type": "text",
                   "decimal_places": 2, "is_key": true, "required": true, "unique": false,
                   "references": null, "help_text": ""}, ...]}
@@ -12,8 +13,9 @@ import logging
 from dataclasses import dataclass, field
 
 from django.db import transaction
+from django.utils import timezone
 
-from . import naming
+from . import naming, periods
 from .models import Dataset, DatasetColumn
 from .schema_builder import TableState, apply_changes
 
@@ -50,7 +52,10 @@ def blank_column() -> dict:
 
 
 def blank_payload() -> dict:
-    return {"name": "", "kind": Dataset.MASTER, "description": "", "columns": [blank_column()]}
+    return {
+        "name": "", "kind": Dataset.MASTER, "description": "", "schedule": {},
+        "columns": [blank_column()],
+    }  # fmt: skip
 
 
 def payload_of(dataset: Dataset) -> dict:
@@ -59,6 +64,7 @@ def payload_of(dataset: Dataset) -> dict:
         "name": dataset.name,
         "kind": dataset.kind,
         "description": dataset.description,
+        "schedule": dataset.schedule,
         "columns": [
             {
                 "id": column.id,
@@ -144,9 +150,14 @@ def check(company_key: str, payload: dict, dataset: Dataset | None = None) -> Ch
         "name": _text(payload.get("name"), 100),
         "kind": payload.get("kind") if payload.get("kind") in KINDS else "",
         "description": _text(payload.get("description"), 2000),
+        "schedule": {},
         "columns": [],
     }
     checked = Checked(clean)
+    if clean["kind"] == Dataset.SNAPSHOT:  # only periodic reports expect dates
+        schedule, problems = periods.clean_schedule(payload.get("schedule"), timezone.localdate())
+        clean["schedule"] = schedule
+        checked.form_errors.extend(problems)
 
     if not clean["name"]:
         checked.form_errors.append("Give the dataset a name, e.g. Chart of Accounts.")
@@ -263,10 +274,34 @@ def _check_link(checked: Checked, index: int, column: dict, targets: dict, datas
         )
 
 
+_COLUMN_FIELDS = (
+    "id", "label", "name", "data_type", "decimal_places", "is_key", "required", "unique",
+    "references", "help_text",
+)  # fmt: skip
+
+
+def _same_apart_from_schedule(dataset: Dataset, clean: dict) -> bool:
+    """True when the posted definition matches the saved one in everything but the schedule."""
+    saved = payload_of(dataset)
+
+    def shape(payload):
+        columns = [tuple(column[key] for key in _COLUMN_FIELDS) for column in payload["columns"]]
+        return payload["name"], payload["kind"], payload["description"], columns
+
+    return shape(saved) == shape(clean)
+
+
 def save(company_key: str, checked: Checked, dataset: Dataset | None = None) -> Dataset:
     """Save the definition and build / change its table, all or nothing.
     Raises schema_builder.SchemaBlocked when the table's data doesn't allow a change."""
     clean = checked.payload
+    if dataset is not None and _same_apart_from_schedule(dataset, clean):
+        # Only the expected dates changed: no data rules changed, so keep the definition's
+        # "changed" time (undo and open previews keep working), like the Dates page does.
+        Dataset.objects.filter(pk=dataset.pk).update(schedule=clean["schedule"])
+        dataset.schedule = clean["schedule"]
+        logger.info("Saved expected dates of %s for %s", dataset.name, company_key)
+        return dataset
     with transaction.atomic():
         before = TableState.of(dataset) if dataset is not None else None
         if dataset is None:
@@ -275,6 +310,7 @@ def save(company_key: str, checked: Checked, dataset: Dataset | None = None) -> 
         dataset.table_name = clean["table_name"]
         dataset.kind = clean["kind"]
         dataset.description = clean["description"]
+        dataset.schedule = clean["schedule"]
         dataset.save()
 
         existing = {column.id: column for column in dataset.columns.all()}
