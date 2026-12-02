@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading comes from 
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 9 done: periodic reports' expected dates are a schedule (Any / Daily / Weekly / Monthly, every N, `Dataset.schedule`, `periods.py`), set in the dataset editor or on the Dates page. 256 normal + 9 e2e tests pass.
+Phase 10 done: uploads can be cleaned by a Transform Data recipe (`Recipe`, `RecipeInput`, `recipe.py`, `recipe_views.py`; inputs file / database / API; one output; failed step opens Transform Data). 269 normal + 10 e2e tests pass. Next: Phase 11, one recipe → several datasets.

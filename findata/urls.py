@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import api_views, browse_views, db_views, upload_views, views
+from . import api_views, browse_views, db_views, recipe_views, upload_views, views
 
 app_name = "findata"
 
@@ -54,4 +54,19 @@ urlpatterns = [
     path("uploads/<int:upload_id>/confirm/", upload_views.confirm, name="upload_confirm"),
     path("uploads/<int:upload_id>/cancel/", upload_views.cancel, name="upload_cancel"),
     path("uploads/<int:upload_id>/undo/", upload_views.undo, name="upload_undo"),
+    path("<int:pk>/recipe/", recipe_views.run, name="recipe_run"),
+    path("<int:pk>/recipe/inputs/", recipe_views.inputs, name="recipe_inputs"),
+    path(
+        "<int:pk>/recipe/inputs/<int:input_id>/delete/",
+        recipe_views.input_delete,
+        name="recipe_input_delete",
+    ),
+    path("<int:pk>/recipe/remove/", recipe_views.remove, name="recipe_remove"),
+    path("uploads/<int:upload_id>/recipe/fix/", recipe_views.fix, name="recipe_fix"),
+    path(
+        "uploads/<int:upload_id>/recipe/continue/",
+        recipe_views.after_transform,
+        name="recipe_continue",
+    ),
+    path("uploads/<int:upload_id>/recipe/cancel/", recipe_views.cancel, name="recipe_cancel"),
 ]

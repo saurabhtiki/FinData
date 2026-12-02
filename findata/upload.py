@@ -17,6 +17,7 @@ replaced: rows of 31-03-2026 not in the file are removed, 28-02-2026 is never to
 """
 
 import logging
+import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -103,6 +104,8 @@ def save_file(upload: Upload, chunks) -> None:
 
 def _remove_file(upload: Upload) -> None:
     file_path(upload).unlink(missing_ok=True)
+    # A recipe run's inputs (files, database snapshots), if still there
+    shutil.rmtree(_folder() / f"{upload.id}.inputs", ignore_errors=True)
 
 
 def new_dataset_file(token: str) -> Path:
@@ -141,7 +144,10 @@ def _store_reader(store: DataStore, table_name: str):
 
 
 def has_row_step(upload: Upload) -> bool:
-    """CSV and Excel files get the "Check rows" step; JSON and databases do not."""
+    """CSV and Excel files get the "Check rows" step; JSON, databases and a recipe's cleaned
+    output do not."""
+    if upload.recipe_used:
+        return False
     return upload.source_kind == Upload.FILE and Path(upload.file_name).suffix.lower() in (
         ".csv",
         ".xlsx",

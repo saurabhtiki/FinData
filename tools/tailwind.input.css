@@ -7,6 +7,8 @@
 @source "../findata/templates";
 @source "../findata/*.py";
 @source "../.venv/Lib/site-packages/django_datatable/templates";
+@source "../.venv/Lib/site-packages/transform_data/templates";
+@source "../.venv/Lib/site-packages/transform_data/*.py";
 @plugin "./daisyui.mjs" {
   themes: false;
 }

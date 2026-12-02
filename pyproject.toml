@@ -9,6 +9,7 @@ dependencies = [
     "django-datatable",
     "data-core[postgres]",
     "openpyxl>=3.1.5",
+    "transform-data",
 ]
 
 [project.optional-dependencies]
@@ -35,6 +36,7 @@ packages = ["findata"]
 [tool.uv.sources]
 django-datatable = { git = "https://github.com/saurabhtiki/django-datatable" }
 data-core = { git = "https://github.com/saurabhtiki/data-core" }
+transform-data = { git = "https://github.com/saurabhtiki/transform-data" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

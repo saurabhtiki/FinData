@@ -1,0 +1,315 @@
+"""Clean an upload with a Transform Data recipe before mapping (Phase 10).
+
+Example (Salary report, inputs "Salary master" = a file, "Attendance" = Tally server):
+1. The run page takes this month's inputs: the file is kept in <upload id>.inputs/, the
+   database is read once (password typed now, never saved) into a small SQLite snapshot there,
+   an API reply is kept there as .json.
+2. `load_inputs` turns each into a pandas table, using the input's remembered sheet, header
+   row and bottom rows. Anything that doesn't fit (no such sheet, no expected column) is an
+   "issue": the fix page asks, and the answer is remembered for next month.
+3. `run_recipe` (transform-data) replays the steps; the one output is written as a CSV, the
+   upload's own file. From there mapping → check → preview → confirm are a normal upload's.
+   A failed step opens Transform Data instead, with these tables and the recipe.
+"""
+
+import io
+import logging
+import shutil
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+
+import openpyxl
+import pandas as pd
+from data_core import conf as data_core_conf
+from data_core import databases
+from data_core.api_fetch import ApiRequest
+from data_core.frames import dataset_frame
+from data_core.loading import UploadRejected, load_file, preview_file
+from data_core.store import DataStore
+from transform_data.recipes import RecipeFailed, run_recipe
+
+from . import api_source, db_source
+from .models import Recipe, RecipeInput, Upload
+from .upload import READ_STORE_MB, UploadProblems, file_path, problem
+
+logger = logging.getLogger(__name__)
+
+FILE_TYPES = (".csv", ".xlsx", ".xlsm")
+SNAPSHOT = "snapshot"
+
+
+@dataclass
+class Issue:
+    """An input that doesn't fit its remembered settings, e.g. no sheet "Apr" in the file."""
+
+    input: RecipeInput
+    text: str
+    sheets: list[str]  # Excel: the file's sheets, to pick from ([] for a CSV)
+
+
+def inputs_folder(upload: Upload) -> Path:
+    return file_path(upload).parent / f"{upload.id}.inputs"
+
+
+def remove_inputs(upload: Upload) -> None:
+    shutil.rmtree(inputs_folder(upload), ignore_errors=True)
+
+
+def _input_file(upload: Upload, recipe_input: RecipeInput) -> Path | None:
+    found = sorted(inputs_folder(upload).glob(f"{recipe_input.id}--*"))
+    return found[0] if found else None
+
+
+def _file_name(path: Path) -> str:
+    """The name the user's file had, e.g. may_salary.xlsx."""
+    return path.name.split("--", 1)[1]
+
+
+# ---------- 1. take this month's inputs ----------
+
+
+def save_file(upload: Upload, recipe_input: RecipeInput, uploaded) -> None:
+    """A file dropped in the input's box. Raises UploadProblems for a wrong type."""
+    name = Path(uploaded.name).name
+    max_mb = data_core_conf.get("MAX_FILE_MB")
+    text = ""
+    if Path(name).suffix.lower() not in FILE_TYPES:
+        text = f"{recipe_input.label}: {name} is not a CSV or Excel (.xlsx) file."
+    elif uploaded.size > max_mb * 1024 * 1024:
+        text = f"{recipe_input.label}: {name} is larger than the {max_mb} MB limit."
+    if text:
+        logger.info("Recipe input refused: %s", text)
+        raise UploadProblems([problem(text)])
+    with _path(upload, recipe_input, name).open("wb") as target:
+        for chunk in uploaded.chunks():
+            target.write(chunk)
+
+
+def pull_database(upload: Upload, recipe_input: RecipeInput, password: str) -> None:
+    """Read the input's table / query once into a SQLite snapshot. Raises UploadProblems."""
+    connection = recipe_input.connection
+    if connection is None:
+        raise UploadProblems(
+            [problem(f"{recipe_input.label}: its saved database connection was removed.")]
+        )
+    if not db_source.servers_allowed():
+        raise UploadProblems([problem("Reading from database servers is switched off here.")])
+    try:
+        select = db_source.select_for(
+            recipe_input.source_table,
+            recipe_input.own_query,
+            None,
+            databases.DIALECTS[connection.kind].quote,
+        )
+        target = _path(upload, recipe_input, f"{recipe_input.label}.sqlite")
+        with databases.reading(
+            db_source.server_for(connection, password), db_source.limits()
+        ) as reader:
+            headers, rows = reader.rows(select)
+            db_source._write_snapshot(target, headers, rows)
+    except (UploadProblems, UploadRejected, sqlite3.DatabaseError) as error:
+        text = error.problems[0]["text"] if isinstance(error, UploadProblems) else str(error)
+        logger.info("Recipe input %s: database read failed: %s", recipe_input.label, text)
+        raise UploadProblems([problem(f"{recipe_input.label}: {text}")]) from error
+    logger.info("Upload %s: read %s from %s", upload.id, recipe_input.label, connection.name)
+
+
+def fetch_api(upload: Upload, recipe_input: RecipeInput, headers: str) -> None:
+    """Fetch the input's API once (headers typed now, never saved). Raises UploadProblems."""
+    request = ApiRequest(
+        url=recipe_input.url,
+        method=recipe_input.method,
+        headers=headers,
+        body=recipe_input.body if recipe_input.method == "POST" else "",
+    )
+    try:
+        data, _ = api_source.read(request, recipe_input.rows_at)
+    except UploadProblems as error:
+        text = error.problems[0]["text"]
+        logger.info("Recipe input %s: API fetch failed: %s", recipe_input.label, text)
+        raise UploadProblems([problem(f"{recipe_input.label}: {text}")]) from error
+    _write(upload, recipe_input, f"{recipe_input.label}.json", data)
+
+
+def _path(upload: Upload, recipe_input: RecipeInput, name: str) -> Path:
+    folder = inputs_folder(upload)
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob(f"{recipe_input.id}--*"):
+        old.unlink()
+    safe = "".join(ch if ch.isalnum() or ch in " ._-()" else "_" for ch in name)[:120]
+    return folder / f"{recipe_input.id}--{safe}"
+
+
+def _write(upload: Upload, recipe_input: RecipeInput, name: str, data: bytes) -> None:
+    _path(upload, recipe_input, name).write_bytes(data)
+
+
+# ---------- 2. each input as a table ----------
+
+
+def expected_columns(recipe: Recipe, label: str) -> list[str]:
+    """The columns the input had when the recipe was made ([] before it is built)."""
+    for table in recipe.steps.get("tables") or []:
+        if str(table.get("name", "")).strip().casefold() == label.strip().casefold():
+            return [str(column) for column in table.get("columns") or []]
+    return []
+
+
+def load_inputs(upload: Upload, recipe: Recipe) -> tuple[dict[str, pd.DataFrame], list[Issue]]:
+    """{label: table} for every input, and the inputs that need an answer first."""
+    frames: dict[str, pd.DataFrame] = {}
+    issues: list[Issue] = []
+    for recipe_input in recipe.inputs.all():
+        path = _input_file(upload, recipe_input)
+        if path is None:
+            issues.append(Issue(recipe_input, "This input is missing. Start the run again.", []))
+            continue
+        try:
+            if recipe_input.kind == RecipeInput.SERVER:
+                frame = _snapshot_frame(path)
+            elif recipe_input.kind == RecipeInput.API:
+                frame = _api_frame(path, recipe_input)
+            else:
+                frame, issue = _file_frame(path, recipe_input)
+                if issue is not None:
+                    issues.append(issue)
+                    continue
+        except (UploadRejected, sqlite3.DatabaseError) as error:
+            logger.info("Recipe input %s unreadable: %s", recipe_input.label, error)
+            issues.append(Issue(recipe_input, str(error), _sheets_of(path)))
+            continue
+        expected = expected_columns(recipe, recipe_input.label)
+        if expected and not set(expected) & {str(column) for column in frame.columns}:
+            logger.info("Recipe input %s: no expected column found", recipe_input.label)
+            issues.append(
+                Issue(
+                    recipe_input,
+                    "None of the expected columns are here ("
+                    + ", ".join(expected[:5])
+                    + "). Is the header row right?",
+                    _sheets_of(path),
+                )
+            )
+            continue
+        frames[recipe_input.label] = frame
+    return frames, issues
+
+
+def _snapshot_frame(path: Path) -> pd.DataFrame:
+    connection = sqlite3.connect(path)
+    try:
+        return pd.read_sql_query(f"SELECT * FROM {db_source.SNAPSHOT_TABLE}", connection)
+    finally:
+        connection.close()
+
+
+def _api_frame(path: Path, recipe_input: RecipeInput) -> pd.DataFrame:
+    store = DataStore(memory_mb=READ_STORE_MB)
+    try:
+        loaded = load_file(store, "reply.json", path.read_bytes(), rows_at=recipe_input.rows_at)
+        return dataset_frame(store, loaded[0])  # the main list (child lists are not used)
+    finally:
+        store.close()
+
+
+def _sheets_of(path: Path) -> list[str]:
+    if path.suffix.lower() == ".csv" or path.suffix.lower() not in FILE_TYPES:
+        return []
+    store = DataStore(memory_mb=READ_STORE_MB)
+    try:
+        return [item.name for item in preview_file(store, _file_name(path), path.read_bytes())]
+    except UploadRejected:
+        return []
+    finally:
+        store.close()
+
+
+def _file_frame(path: Path, recipe_input: RecipeInput) -> tuple[pd.DataFrame | None, Issue | None]:
+    """A CSV, or the remembered sheet of an Excel file (the only sheet if it has one)."""
+    name, data = _file_name(path), path.read_bytes()
+    header, bottom = recipe_input.header_row, recipe_input.skip_bottom
+    store = DataStore(memory_mb=READ_STORE_MB)
+    try:
+        if path.suffix.lower() == ".csv":
+            loaded = load_file(store, name, data, header_row=header, skip_bottom=bottom or 0)
+            return dataset_frame(store, loaded[0]), None
+        sheets = [item.name for item in preview_file(store, name, data, top=1, bottom=0)]
+        sheet = recipe_input.sheet if recipe_input.sheet in sheets else ""
+        if not sheet and len(sheets) == 1:
+            sheet = sheets[0]
+        if not sheet:
+            text = (
+                f"{name} has no sheet “{recipe_input.sheet}”. Pick the sheet to use."
+                if recipe_input.sheet
+                else f"{name} has {len(sheets)} sheets. Pick the sheet to use."
+            )
+            return None, Issue(recipe_input, text, sheets)
+        loaded = load_file(
+            store,
+            name,
+            _only_sheet(data, sheet),  # other sheets (notes, totals) are never read
+            header_row={sheet: header} if header else None,
+            skip_bottom={sheet: bottom} if bottom else None,
+        )
+        found = loaded[0]
+        if recipe_input.sheet != sheet:
+            recipe_input.sheet = sheet
+            recipe_input.save(update_fields=["sheet"])
+        return dataset_frame(store, found), None
+    finally:
+        store.close()
+
+
+def _only_sheet(data: bytes, sheet: str) -> bytes:
+    """The workbook with just `sheet` (data-core reads every sheet of a file). data_only keeps
+    the values Excel last worked out, so formula cells (Net = Gross - Tax) keep their numbers."""
+    book = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+    try:
+        for other in [name for name in book.sheetnames if name != sheet]:
+            del book[other]
+        buffer = io.BytesIO()
+        book.save(buffer)
+        return buffer.getvalue()
+    finally:
+        book.close()
+
+
+# ---------- 3. run the steps, keep the output ----------
+
+
+def run(upload: Upload, recipe: Recipe, frames: dict[str, pd.DataFrame]) -> None:
+    """Replay the recipe and write its output as the upload's file. Raises RecipeFailed."""
+    output = run_recipe(recipe.steps, frames)
+    write_output(upload, output, recipe.steps)
+
+
+def write_output(upload: Upload, table: pd.DataFrame, recipe_steps: dict) -> None:
+    """The output as the upload's CSV (dates as 2026-04-30, date-times as 2026-04-30 14:05:00)."""
+    shown = table.copy()
+    for column in shown.columns:
+        series = shown[column]
+        if pd.api.types.is_datetime64_any_dtype(series):
+            plain = series.dropna()
+            midnight = (plain == plain.dt.normalize()).all()
+            shown[column] = series.dt.strftime("%Y-%m-%d" if midnight else "%Y-%m-%d %H:%M:%S")
+    shown.to_csv(file_path(upload), index=False, encoding="utf-8")
+    upload.recipe_used = recipe_steps
+    upload.save(update_fields=["recipe_used"])
+    remove_inputs(upload)  # only the cleaned output is kept
+    logger.info("Upload %s: recipe output written (%s rows)", upload.id, len(table))
+
+
+__all__ = [
+    "Issue",
+    "RecipeFailed",
+    "expected_columns",
+    "fetch_api",
+    "inputs_folder",
+    "load_inputs",
+    "pull_database",
+    "remove_inputs",
+    "run",
+    "save_file",
+    "write_output",
+]

@@ -102,6 +102,7 @@ dependencies = [
     { name = "django-datatable" },
     { name = "openpyxl" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "transform-data" },
 ]
 
 [package.optional-dependencies]
@@ -128,6 +129,7 @@ requires-dist = [
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pymysql", marker = "extra == 'mysql'", specifier = ">=1.1" },
+    { name = "transform-data", git = "https://github.com/saurabhtiki/transform-data" },
 ]
 provides-extras = ["mysql"]
 
@@ -735,6 +737,19 @@ wheels = [
 ]
 
 [[package]]
+name = "transform-data"
+version = "0.1.0"
+source = { git = "https://github.com/saurabhtiki/transform-data#1d4e2d92ab7d1ca721cc5cfec2461b42e305893e" }
+dependencies = [
+    { name = "data-core" },
+    { name = "django" },
+    { name = "django-datatable" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "xlsxwriter" },
+]
+
+[[package]]
 name = "typing-extensions"
 version = "4.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -768,4 +783,13 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/cb/2a/55b3f3a4ec326cd077c1c3defeee656b9298372a69229134d930151acd01/whitenoise-6.12.0.tar.gz", hash = "sha256:f723ebb76a112e98816ff80fcea0a6c9b8ecde835f8ddda25df7a30a3c2db6ad", size = 26841, upload-time = "2026-02-27T00:05:42.028Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/db/eb/d5583a11486211f3ebd4b385545ae787f32363d453c19fffd81106c9c138/whitenoise-6.12.0-py3-none-any.whl", hash = "sha256:fc5e8c572e33ebf24795b47b6a7da8da3c00cff2349f5b04c02f28d0cc5a3cc2", size = 20302, upload-time = "2026-02-27T00:05:40.086Z" },
+]
+
+[[package]]
+name = "xlsxwriter"
+version = "3.3.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/48/7f8ca4313f31fd49cd2461eb7e73cf5d18689a5f723f2eba15a32eadeb95/xlsxwriter-3.3.5.tar.gz", hash = "sha256:428f41ab403564b0c4572112aa1f6ff92bbe2a4a75eb2f18e4e631b8d3645808", size = 240090, upload-time = "2026-11-29T23:54:54.866Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a8/30/c896baec721610b0c594ff3660387c21227c8fa0ed05610cae036c90447e/xlsxwriter-3.3.5-py3-none-any.whl", hash = "sha256:655bd84020f3edbff5b5b6bd188d0b9865064c999aafccdae63e44d3f9dadf7e", size = 192819, upload-time = "2026-11-29T23:54:53.393Z" },
 ]

@@ -81,8 +81,15 @@ def test_3_extra_decimals_are_rounded_half_up_not_cut():
 
 
 def test_4_excel_number_keeps_exact_decimals(acme, chart):
-    content = xlsx_bytes({"Sheet1": [["Account Code", "Account Name", "Opening Balance"],
-                                     ["A1", "Cash", 1500.1], ["A2", "Bank", 0.1 + 0.2]]})
+    content = xlsx_bytes(
+        {
+            "Sheet1": [
+                ["Account Code", "Account Name", "Opening Balance"],
+                ["A1", "Cash", 1500.1],
+                ["A2", "Bank", 0.1 + 0.2],
+            ]
+        }
+    )
     upload, _ = send_xlsx(acme, chart, content)
     confirm(acme, upload)
     balances = [row[3] for row in chart_rows()]
@@ -96,9 +103,15 @@ def test_5_leap_days():
 
 
 def test_6a_excel_date_and_midnight_datetime_cells(acme, sales):
-    content = xlsx_bytes({"Sheet1": [["Voucher No", "Line No", "Voucher Date", "Amount"],
-                                     ["S1", 1, date(2026, 4, 1), 10],
-                                     ["S1", 2, datetime(2026, 4, 2, 0, 0), 20]]})
+    content = xlsx_bytes(
+        {
+            "Sheet1": [
+                ["Voucher No", "Line No", "Voucher Date", "Amount"],
+                ["S1", 1, date(2026, 4, 1), 10],
+                ["S1", 2, datetime(2026, 4, 2, 0, 0), 20],
+            ]
+        }
+    )
     upload, _ = send_xlsx(acme, sales, content)
     assert upload.problems == []
     confirm(acme, upload)
@@ -107,8 +120,9 @@ def test_6a_excel_date_and_midnight_datetime_cells(acme, sales):
 
 def test_6b_excel_date_stored_as_a_plain_number(acme, sales):
     """A date cell formatted as Number shows 45383 (= 01-04-2024)."""
-    content = xlsx_bytes({"Sheet1": [["Voucher No", "Line No", "Voucher Date", "Amount"],
-                                     ["S1", 1, 45383, 10]]})
+    content = xlsx_bytes(
+        {"Sheet1": [["Voucher No", "Line No", "Voucher Date", "Amount"], ["S1", 1, 45383, 10]]}
+    )
     upload, _ = send_xlsx(acme, sales, content)
     assert upload.problems == [], texts(upload)
     confirm(acme, upload)
@@ -128,8 +142,12 @@ def test_6d_other_numbers_are_still_not_dates(cell):
 
 @pytest.mark.parametrize(
     "cell",
-    ["2026-11-21 11:47:05.104442", "2026-11-21T11:47:05.1", "21-11-2026 11:47:05,999",
-     datetime(2026, 11, 21, 11, 47, 5, 104442)],
+    [
+        "2026-11-21 11:47:05.104442",
+        "2026-11-21T11:47:05.1",
+        "21-11-2026 11:47:05,999",
+        datetime(2026, 11, 21, 11, 47, 5, 104442),
+    ],
 )
 def test_6e_fractions_of_a_second_are_dropped(cell):
     """Database exports write 11:47:05.104442; the column keeps whole seconds."""
@@ -169,7 +187,9 @@ def test_9_empty_rows_are_skipped(acme, chart):
 
 def refused_upload(client, dataset, text):
     """Upload a CSV the reader refuses; returns (upload, problems page text)."""
-    client.post(f"/findata/{dataset.id}/upload/", {"file": SimpleUploadedFile("d.csv", text.encode())})
+    client.post(
+        f"/findata/{dataset.id}/upload/", {"file": SimpleUploadedFile("d.csv", text.encode())}
+    )
     upload = Upload.objects.latest("id")
     page = client.get(f"/findata/uploads/{upload.id}/map/", follow=True)
     assert page.redirect_chain[-1][0] == f"/findata/uploads/{upload.id}/problems/"
@@ -183,10 +203,12 @@ def test_10_same_heading_twice_gets_a_clear_message(acme, chart):
 
 
 def test_11_xlsx_with_several_sheets_reads_the_picked_one(acme, chart):
-    content = xlsx_bytes({
-        "Summary": [["Total"], [999]],
-        "Data": [["Account Code", "Account Name"], ["A1", "Cash"], ["A2", "Bank"]],
-    })
+    content = xlsx_bytes(
+        {
+            "Summary": [["Total"], [999]],
+            "Data": [["Account Code", "Account Name"], ["A1", "Cash"], ["A2", "Bank"]],
+        }
+    )
     first, page = send_xlsx(acme, chart, content)
     labels = [sheet.label for sheet in page.context["sheets"]]
     assert len(labels) == 2

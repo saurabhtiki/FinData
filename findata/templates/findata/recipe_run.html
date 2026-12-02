@@ -1,0 +1,60 @@
+{% extends base_template %}
+{% block title %}Run recipe · {{ dataset.name }}{% endblock %}
+{% block content %}
+<a href="{% url 'findata:upload' dataset.id %}" class="btn btn-ghost btn-sm mb-3">← Upload</a>
+<div class="mx-auto max-w-2xl" x-data="{ busy: false, asOf: '{{ as_of|default:''|escapejs }}' }">
+  {% include "findata/partials/steps.html" with step=1 %}
+  <h1 class="text-2xl font-semibold tracking-tight">{% if recipe.is_built %}Run the recipe{% else %}Build the recipe{% endif %} · {{ dataset.name }}</h1>
+  <p class="mb-4 text-sm text-base-content/70">
+    {% if recipe.is_built %}{{ recipe.step_count }} step{{ recipe.step_count|pluralize }} make “{{ recipe.output }}”. Add this month's inputs and press Next: you go straight to the preview when the columns are the same as last time. Nothing is saved before Confirm.
+    {% else %}Add the inputs once. Transform Data opens with them as tables: add steps, then press “Use this table in FinData”. The steps are saved as the recipe.{% endif %}
+  </p>
+  {% if error %}<div role="alert" class="alert alert-error alert-soft mb-4"><span>{{ error }}</span></div>{% endif %}
+
+  <form method="post" enctype="multipart/form-data" class="card border border-base-300 bg-base-100" autocomplete="off" @submit="if (busy) { $event.preventDefault() } busy = true">
+    {% csrf_token %}
+    <div class="card-body gap-3 p-4">
+      {% if dataset.is_snapshot %}
+      <label class="fieldset">
+        <span class="fieldset-legend">As-of date {% if as_of_missing %}<span class="badge badge-warning badge-soft badge-sm" title="Expected ({{ dataset.schedule_text }}) but not loaded yet">missing</span>{% endif %}</span>
+        <input type="date" name="as_of" class="input w-full sm:w-60" x-model="asOf" max="{{ today }}" title="The date this report is for. Leave it empty if the cleaned table has a date column.">
+        <span class="label whitespace-normal">Empty: pick the cleaned table's date column on the next screen.</span>
+      </label>
+      {% endif %}
+
+      {% for item in inputs %}
+      <fieldset class="fieldset rounded-field border border-base-300 p-3">
+        <legend class="fieldset-legend">{% if item.kind == "server" %}🗄️{% elif item.kind == "api" %}🌐{% else %}📄{% endif %} {{ item.label }}</legend>
+        {% if item.kind == "file" %}
+          <input type="file" name="file_{{ item.id }}" accept=".csv,.xlsx,.xlsm" class="file-input w-full" required
+                 title="This month's file for “{{ item.label }}”. Its name doesn't matter.">
+          <span class="label">CSV or Excel{% if item.sheet %} · sheet “{{ item.sheet }}”{% endif %}{% if item.header_row %} · headers on row {{ item.header_row }}{% endif %}</span>
+        {% elif item.kind == "server" %}
+          <span class="text-sm text-base-content/70">{{ item.source_text }}</span>
+          <input type="password" name="password_{{ item.id }}" class="input w-full sm:w-80" autocomplete="new-password" placeholder="Password"
+                 title="Used for this read only, never saved">
+        {% else %}
+          <span class="truncate text-sm text-base-content/70" title="{{ item.source_text }}">{{ item.source_text }}</span>
+          <textarea name="headers_{{ item.id }}" rows="1" class="textarea w-full font-mono text-sm" placeholder="Headers (optional), e.g. X-Api-Key: abc123"
+                    title="One per line, as Name: value. Used for this fetch only, never saved."></textarea>
+        {% endif %}
+      </fieldset>
+      {% endfor %}
+
+      <div class="card-actions mt-1 items-center justify-between">
+        <a class="link link-hover text-sm" href="{% url 'findata:recipe_inputs' dataset.id %}" title="Add or change where the inputs come from">Recipe inputs</a>
+        <div class="flex flex-wrap gap-2">
+          {% if recipe.is_built %}
+          <button name="action" value="edit" class="btn" title="Open Transform Data with these inputs and the recipe, to change its steps">Edit recipe</button>
+          <button name="action" value="run" class="btn btn-primary" title="Run the {{ recipe.step_count }} step{{ recipe.step_count|pluralize }} and go on to the preview">
+            <span class="loading loading-spinner loading-sm" x-show="busy" x-cloak></span>Next: run →</button>
+          {% else %}
+          <button name="action" value="build" class="btn btn-primary" title="Open Transform Data with these inputs as tables">
+            <span class="loading loading-spinner loading-sm" x-show="busy" x-cloak></span>Build recipe in Transform Data →</button>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock %}

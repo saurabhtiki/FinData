@@ -458,9 +458,7 @@ def test_csv_upload_goes_to_the_rows_step(acme, chart):
 
 def test_header_row_and_bottom_rows_are_used(acme, chart):
     upload = _post_csv(acme, chart, TITLED_CSV)
-    response = acme.post(
-        f"/findata/uploads/{upload.id}/rows/", {"header_0": "3", "bottom_0": "1"}
-    )
+    response = acme.post(f"/findata/uploads/{upload.id}/rows/", {"header_0": "3", "bottom_0": "1"})
     assert response.status_code == 302 and response.url.endswith("/map/")
     upload.refresh_from_db()
     assert upload.header_rows == {"titled.csv": 3} and upload.skip_bottoms == {"titled.csv": 1}
@@ -528,7 +526,9 @@ def _balances():
 
 
 def test_odd_cells_are_listed_with_counts_before_anything_is_saved(acme, chart):
-    acme.post(f"/findata/{chart.id}/upload/", {"file": SimpleUploadedFile("o.csv", ODD_CSV.encode())})
+    acme.post(
+        f"/findata/{chart.id}/upload/", {"file": SimpleUploadedFile("o.csv", ODD_CSV.encode())}
+    )
     fresh = Upload.objects.latest("id")
     page = acme.get(f"/findata/uploads/{fresh.id}/map/")
     form = {f"map_{i}": v for i, v in enumerate(page.context["chosen_json"])}
@@ -555,8 +555,14 @@ def test_odd_cells_can_become_blank(acme, chart):
     assert upload.odd_choices == {"opening_balance": "blank"}
     confirm(acme, upload)
     assert _balances() == [
-        ("A1", 100), ("A2", None), ("A3", None), ("A4", None),
-        ("A5", 7), ("A6", 5), ("A7", 6), ("A8", 9),
+        ("A1", 100),
+        ("A2", None),
+        ("A3", None),
+        ("A4", None),
+        ("A5", 7),
+        ("A6", 5),
+        ("A7", 6),
+        ("A8", 9),
     ]
 
 
@@ -570,8 +576,6 @@ def test_a_mostly_odd_column_is_not_offered_a_fix(acme, chart):
     text = "Account Code,Account Name,Opening Balance\nA1,Cash,abc\nA2,Bank,N/A\nA3,Loan,5\n"
     upload, _ = send(acme, chart, text, odd="blank")
     assert "isn't a number" in texts(upload)  # 2 of 3 are odd: probably the wrong column
-
-
 
 
 def test_blank_in_a_required_date_column_is_still_a_problem(acme, chart):

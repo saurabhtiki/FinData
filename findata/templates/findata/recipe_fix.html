@@ -1,0 +1,48 @@
+{% extends base_template %}
+{% block title %}Check inputs · {{ dataset.name }}{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-2xl">
+  {% include "findata/partials/steps.html" with step=1 %}
+  <h1 class="text-2xl font-semibold tracking-tight">Check the inputs</h1>
+  <p class="mb-4 text-sm text-base-content/70">These inputs don't fit what was remembered. Your answers are kept for next month.</p>
+  <form method="post" action="?then={{ then|urlencode }}" class="space-y-3">
+    {% csrf_token %}
+    {% for issue in issues %}
+    <section class="card border border-warning/50 bg-base-100">
+      <div class="card-body gap-2 p-4">
+        <h2 class="font-semibold">{{ issue.input.label }}</h2>
+        <div role="alert" class="alert alert-warning alert-soft py-2 text-sm"><span>{{ issue.text }}</span></div>
+        {% if issue.input.kind == "file" %}
+        <div class="grid gap-3 sm:grid-cols-3">
+          {% if issue.sheets %}
+          <label class="fieldset">
+            <span class="fieldset-legend">Sheet</span>
+            <select name="sheet_{{ issue.input.id }}" class="select w-full" title="The sheet that has the data">
+              {% for sheet in issue.sheets %}<option {% if sheet == issue.input.sheet %}selected{% endif %}>{{ sheet }}</option>{% endfor %}
+            </select>
+          </label>
+          {% endif %}
+          <label class="fieldset">
+            <span class="fieldset-legend">Header row</span>
+            <input type="number" min="0" name="header_{{ issue.input.id }}" class="input w-full" value="{{ issue.input.header_row|default:'' }}" placeholder="1"
+                   title="The row number with the column names, as Excel shows it. Empty: the first row with text.">
+          </label>
+          <label class="fieldset">
+            <span class="fieldset-legend">Bottom rows to skip</span>
+            <input type="number" min="0" name="bottom_{{ issue.input.id }}" class="input w-full" value="{{ issue.input.skip_bottom }}"
+                   title="e.g. 1 for a Total row at the end">
+          </label>
+        </div>
+        {% else %}
+        <p class="text-sm text-base-content/70">Check the input's settings, then start the run again.</p>
+        {% endif %}
+      </div>
+    </section>
+    {% endfor %}
+    <div class="flex justify-between">
+      <a class="btn btn-ghost" href="{% url 'findata:recipe_cancel' upload.id %}" title="Drop this run; nothing was saved">Cancel</a>
+      <button class="btn btn-primary" title="Read the inputs again with these answers">Try again →</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

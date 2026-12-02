@@ -22,6 +22,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django.contrib.humanize",
     "django_datatable",
+    "transform_data",
     "findata",
     "demo",
 ]
@@ -82,6 +83,15 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Reading sample files (data-core). Only the headers and a few thousand rows matter here.
 DATA_CORE = {"MAX_FILE_MB": 20, "MAX_ROWS": 500_000, "SESSION_MEMORY_MB": 150}
+
+# Transform Data cleans uploads with a recipe (FinData Phase 10). Only files: inputs from a
+# database or API are set up on FinData's Recipe inputs page. The server must run as one
+# process (threads are fine) while its page is open: it keeps the tables in memory.
+TRANSFORM_DATA = {
+    "BASE_TEMPLATE": "base.html",
+    "SOURCES": ("file",),
+    "RETURN_HOOK": "findata.recipe_views.take_output",
+}
 
 FINDATA = {
     "BASE_TEMPLATE": "base.html",

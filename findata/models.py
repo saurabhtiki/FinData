@@ -226,6 +226,9 @@ class Upload(models.Model):
     mode = models.CharField(max_length=12, choices=MODE_CHOICES, default=ADD_UPDATE)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=MAPPING)
     mapping = models.JSONField(default=dict, blank=True)  # header -> column name used
+    # A copy of the recipe that cleaned this upload ({} = a plain upload), to see later how
+    # e.g. May was cleaned. The file is then the cleaned output (a CSV).
+    recipe_used = models.JSONField(default=dict, blank=True)
     problems = models.JSONField(default=list, blank=True)  # [{"row": 45, "text": "..."}]
     added = models.PositiveIntegerField(default=0)
     changed = models.PositiveIntegerField(default=0)
@@ -262,3 +265,82 @@ class Upload(models.Model):
     def needs_delete_tick(self) -> bool:
         """Full refresh that deletes more than half the saved rows: ask once more."""
         return self.deleted > 0 and self.deleted * 2 > self.existing
+
+
+class Recipe(models.Model):
+    """How a dataset's upload is cleaned in Transform Data before mapping (Phase 10).
+
+    Example: "Monthly salary" fills Salary report from two inputs, "Salary master" (a file) and
+    "Attendance" (Tally server, table attendance). `steps` is Transform Data's recipe: its
+    tables are named like the inputs' labels, and its one output is what gets loaded.
+    One output per recipe for now; several outputs (one per dataset) come later.
+    """
+
+    company_key = models.CharField(max_length=40, db_index=True)
+    dataset = models.OneToOneField(Dataset, on_delete=models.CASCADE, related_name="recipe")
+    # {} until built in Transform Data, then {"tables": [...], "steps": [...], "outputs": [..]}
+    steps = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Recipe of {self.dataset.name}"
+
+    @property
+    def is_built(self) -> bool:
+        return bool(self.steps.get("outputs"))
+
+    @property
+    def output(self) -> str:
+        outputs = self.steps.get("outputs") or []
+        return outputs[0] if outputs else ""
+
+    @property
+    def step_count(self) -> int:
+        return len(self.steps.get("steps") or [])
+
+
+class RecipeInput(models.Model):
+    """One input of a recipe: a file box, a saved database (password typed per run) or an API."""
+
+    FILE, SERVER, API = "file", "server", "api"
+    KIND_CHOICES = [(FILE, "File (CSV / Excel)"), (SERVER, "Database"), (API, "API")]
+
+    recipe = models.ForeignKey(Recipe, on_delete=models.CASCADE, related_name="inputs")
+    label = models.CharField(max_length=60)  # the table's name in the recipe
+    kind = models.CharField(max_length=6, choices=KIND_CHOICES, default=FILE)
+    position = models.PositiveIntegerField(default=0)
+    # File: remembered from the last run; asked again when they don't fit the new file.
+    sheet = models.CharField(max_length=255, blank=True)
+    header_row = models.PositiveIntegerField(null=True, blank=True)  # None = first row
+    skip_bottom = models.PositiveIntegerField(default=0)
+    # Database: a saved connection and a table or own SELECT.
+    connection = models.ForeignKey(
+        DbConnection, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    source_table = models.CharField(max_length=255, blank=True)
+    own_query = models.TextField(blank=True)
+    # API: never the headers (they hold the key); typed per run when needed.
+    url = models.CharField(max_length=2000, blank=True)
+    method = models.CharField(max_length=4, default="GET")
+    body = models.TextField(blank=True)
+    rows_at = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["recipe", "label"], name="findata_unique_input_label")
+        ]
+
+    def __str__(self):
+        return self.label
+
+    @property
+    def source_text(self) -> str:
+        """e.g. "Tally server › attendance", "GET https://…", "File"."""
+        if self.kind == self.SERVER:
+            name = self.connection.name if self.connection else "(connection removed)"
+            return f"{name} › {self.source_table or 'own query'}"
+        if self.kind == self.API:
+            return f"{self.method} {self.url}"
+        return "File" + (f" · sheet {self.sheet}" if self.sheet else "")

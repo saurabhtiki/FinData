@@ -8,6 +8,25 @@
   <p class="mb-4 text-sm text-base-content/70">{{ company.name }} · nothing is saved until you see the preview and press Confirm.</p>
   {% if error %}<div role="alert" class="alert alert-error alert-soft mb-4"><span>{{ error }}</span></div>{% endif %}
 
+  {# ---------- clean with a Transform Data recipe (Phase 10) ---------- #}
+  {% if recipe.is_built %}
+    <div class="card mb-4 border border-primary/40 bg-primary/5">
+      <div class="card-body flex-row flex-wrap items-center gap-3 p-4">
+        <div class="min-w-0 flex-1">
+          <h2 class="font-semibold">Filled by a recipe</h2>
+          <p class="text-sm text-base-content/70">{{ recipe.inputs.count }} input{{ recipe.inputs.count|pluralize }} → {{ recipe.step_count }} step{{ recipe.step_count|pluralize }} → “{{ recipe.output }}”. Or upload a plain file below.</p>
+        </div>
+        <a class="btn btn-ghost btn-sm" href="{% url 'findata:recipe_inputs' dataset.id %}" title="Where the inputs come from; remove the recipe">Inputs</a>
+        <a class="btn btn-primary btn-sm" href="{% url 'findata:recipe_run' dataset.id %}" title="Drop this month's inputs; the recipe cleans them">Run recipe →</a>
+      </div>
+    </div>
+  {% else %}
+    <div class="mb-4 flex flex-wrap items-center gap-2 rounded-box border border-dashed border-base-300 p-3 text-sm">
+      <span class="flex-1 text-base-content/70">Files need cleaning first (join two files, filter, formulas)? Make a recipe once; it runs every month.</span>
+      <a class="btn btn-soft btn-sm" href="{% url 'findata:recipe_inputs' dataset.id %}" title="Pick the inputs, then build the steps in Transform Data">{% if recipe %}Continue the recipe{% else %}Clean with Transform Data first{% endif %}</a>
+    </div>
+  {% endif %}
+
   {% if dataset.is_snapshot %}
     <div class="card mb-4 border border-base-300 bg-base-100">
       <div class="card-body p-4">

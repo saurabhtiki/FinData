@@ -22,7 +22,7 @@ from . import api_source, conf, db_source, mapping, periods
 from . import company as companies
 from . import upload as uploads
 from .browse_views import page_context
-from .models import Dataset, DatasetColumn, DbConnection, Upload
+from .models import Dataset, DatasetColumn, DbConnection, Recipe, Upload
 from .schema_builder import AS_OF
 from .views import _own_dataset, _page, company_required
 
@@ -210,6 +210,7 @@ def _start_context(request, dataset: Dataset) -> dict:
         "again": request.GET.get("again") == "1",
         "remembered": remembered if remembered.get("kind") == Upload.SERVER else {},
         "limits": db_source.limits(),
+        "recipe": Recipe.objects.filter(dataset=dataset).first(),
         **_as_of_context(request, dataset),
     }
 

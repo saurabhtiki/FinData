@@ -1,0 +1,127 @@
+{% extends base_template %}
+{% block title %}Recipe inputs · {{ dataset.name }}{% endblock %}
+{% block content %}
+<a href="{% url 'findata:upload' dataset.id %}" class="btn btn-ghost btn-sm mb-3">← Upload</a>
+<div class="mx-auto max-w-2xl space-y-4">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">Recipe inputs · {{ dataset.name }}</h1>
+    <p class="text-sm text-base-content/70">The tables the recipe starts from every month, e.g. <b>Salary master</b> (a file) and <b>Attendance</b> (a database). In Transform Data each input is a table with this name; the steps clean and combine them into the one table {{ dataset.name }} loads.</p>
+  </div>
+  {% if error %}<div role="alert" class="alert alert-error alert-soft"><span>{{ error }}</span></div>{% endif %}
+
+  {# ---------- the inputs ---------- #}
+  <section class="card border border-base-300 bg-base-100">
+    <div class="card-body gap-3 p-4">
+      <h2 class="font-semibold">Inputs</h2>
+      {% if inputs %}
+      <ul class="space-y-2">
+        {% for item in inputs %}
+        <li class="flex flex-wrap items-center gap-2 rounded-field border border-base-300 p-2">
+          <span aria-hidden="true">{% if item.kind == "server" %}🗄️{% elif item.kind == "api" %}🌐{% else %}📄{% endif %}</span>
+          <b>{{ item.label }}</b>
+          <span class="min-w-0 truncate text-sm text-base-content/60" title="{{ item.source_text }}">{{ item.source_text }}</span>
+          <span class="ml-auto flex gap-1">
+            <a class="btn btn-ghost btn-xs" href="?edit={{ item.id }}" title="Change where this input comes from">Edit</a>
+            {% if recipe.is_built %}
+            <span class="tooltip tooltip-left" data-tip="The recipe's steps may use it. Remove the recipe to change its inputs."><button class="btn btn-ghost btn-xs" disabled>Remove</button></span>
+            {% else %}
+            <form method="post" action="{% url 'findata:recipe_input_delete' dataset.id item.id %}" onsubmit="return confirm('Remove the input “{{ item.label|escapejs }}”?')">
+              {% csrf_token %}<button class="btn btn-ghost btn-xs" title="Remove this input">Remove</button>
+            </form>
+            {% endif %}
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="text-sm text-base-content/70">No inputs yet. Add the first one below.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {# ---------- add / edit one ---------- #}
+  <form method="post" class="card border border-base-300 bg-base-100" autocomplete="off"
+        x-data="{ kind: '{{ values.kind|escapejs }}', method: '{{ values.method|escapejs }}' }">
+    {% csrf_token %}
+    {% if editing %}<input type="hidden" name="input_id" value="{{ editing.id }}">{% endif %}
+    <div class="card-body gap-2 p-4">
+      <h2 class="font-semibold">{% if editing %}Edit “{{ editing.label }}”{% else %}Add an input{% endif %}</h2>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="fieldset">
+          <span class="fieldset-legend">Name</span>
+          <input name="label" class="input w-full" maxlength="60" required value="{{ values.label }}" placeholder="Salary master"
+                 title="The table's name in Transform Data, and the label of its box every month">
+        </label>
+        <label class="fieldset">
+          <span class="fieldset-legend">Comes from</span>
+          <select name="kind" class="select w-full" x-model="kind" title="A file you drop each month, a saved database (password typed each time) or an API">
+            {% for value, text in kinds %}
+            {% if value == "server" and not servers_on %}{% elif value == "api" and not api_on %}{% else %}<option value="{{ value }}">{{ text }}</option>{% endif %}
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+
+      <div x-show="kind === 'file'" class="text-sm text-base-content/70">Every month you drop a CSV or Excel file in its box. The sheet, header row and bottom rows to skip are asked the first time, then remembered.</div>
+
+      {% if servers_on %}
+      <div x-show="kind === 'server'" x-cloak class="grid gap-3 sm:grid-cols-2">
+        <label class="fieldset">
+          <span class="fieldset-legend">Saved connection</span>
+          <select name="connection" class="select w-full" title="Saved under Connections. The password is typed on every run and never saved.">
+            <option value="">— pick one —</option>
+            {% for connection in connections %}<option value="{{ connection.id }}" {% if values.connection == connection.id|stringformat:"s" %}selected{% endif %}>{{ connection.name }}</option>{% endfor %}
+          </select>
+          {% if not connections %}<a class="label link" href="{% url 'findata:connection_new' %}">Add a connection first</a>{% endif %}
+        </label>
+        <label class="fieldset">
+          <span class="fieldset-legend">Table</span>
+          <input name="source_table" class="input w-full" value="{{ values.source_table }}" placeholder="attendance" title="The table to read, e.g. attendance or sales.orders. Or leave it empty and write your own query.">
+        </label>
+        <label class="fieldset sm:col-span-2">
+          <span class="fieldset-legend">Or your own query <span class="font-normal text-base-content/60">(optional)</span></span>
+          <textarea name="own_query" rows="2" class="textarea w-full font-mono text-sm" placeholder="SELECT * FROM attendance WHERE month = '2026-04'" title="One SELECT. Read-only.">{{ values.own_query }}</textarea>
+        </label>
+      </div>
+      {% endif %}
+
+      {% if api_on %}
+      <div x-show="kind === 'api'" x-cloak class="grid gap-3 sm:grid-cols-[8rem_1fr]">
+        <label class="fieldset">
+          <span class="fieldset-legend">Method</span>
+          <select name="method" class="select w-full" x-model="method" title="GET reads; POST sends a JSON body"><option value="GET">GET</option><option value="POST">POST</option></select>
+        </label>
+        <label class="fieldset">
+          <span class="fieldset-legend">URL</span>
+          <input type="url" name="url" class="input w-full" value="{{ values.url }}" placeholder="https://erp.example.com/api/rates" title="Saved, so don't put a key in it: the headers (the key) are typed on every run">
+        </label>
+        <label class="fieldset sm:col-span-2" x-show="method === 'POST'">
+          <span class="fieldset-legend">Body (JSON)</span>
+          <textarea name="body" rows="2" class="textarea w-full font-mono text-sm" title="Sent with POST">{{ values.body }}</textarea>
+        </label>
+        <label class="fieldset sm:col-span-2">
+          <span class="fieldset-legend">Rows at <span class="font-normal text-base-content/60">(optional)</span></span>
+          <input name="rows_at" class="input w-full sm:w-80" value="{{ values.rows_at }}" placeholder="data.rates" title="Where the list of rows is in the reply. Empty: the first list found.">
+        </label>
+      </div>
+      {% endif %}
+
+      <div class="card-actions mt-2 justify-end">
+        {% if editing %}<a class="btn btn-ghost" href="{% url 'findata:recipe_inputs' dataset.id %}">Cancel</a>{% endif %}
+        <button class="btn {% if inputs %}btn-soft{% else %}btn-primary{% endif %}" title="Save this input">{% if editing %}Save{% else %}Add input{% endif %}</button>
+      </div>
+    </div>
+  </form>
+
+  {% if inputs %}
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    {% if recipe %}
+    <form method="post" action="{% url 'findata:recipe_remove' dataset.id %}" onsubmit="return confirm('Remove the recipe and its inputs? {{ dataset.name|escapejs }} then takes plain uploads again. Data already saved is not touched.')">
+      {% csrf_token %}<button class="btn btn-ghost btn-sm text-error" title="Go back to plain uploads (with Check rows)">Remove recipe</button>
+    </form>
+    {% endif %}
+    <a class="btn btn-primary" href="{% url 'findata:recipe_run' dataset.id %}" title="Drop this month's files and {% if recipe.is_built %}run the recipe{% else %}build the recipe in Transform Data{% endif %}">Next: {% if recipe.is_built %}run the recipe{% else %}build the recipe{% endif %} →</a>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
