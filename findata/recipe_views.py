@@ -17,6 +17,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 from transform_data.host import HostRefused, open_for_host
+from transform_data.screens import TRANSFORM_CHOICES, odd_block
 
 from . import api_source, db_source
 from . import company as companies
@@ -307,21 +308,16 @@ def fix(request, upload_id: int):
         return redirect("findata:upload", upload.dataset_id)
     if request.method == "POST":
         errors = []
+        # Only columns that are asked about right now take an answer (not a stale form)
+        _, asked = recipes.load_inputs(upload, recipe)
+        odd_columns = {
+            issue.input.id: {found["column"] for found in issue.odd}
+            for issue in asked
+            if issue.kind == recipes.ODD
+        }
         for item in recipe.inputs.filter(kind=RecipeInput.FILE):
-            if f"header_{item.id}" not in request.POST:
-                continue
-            try:
-                header = int(request.POST.get(f"header_{item.id}") or 0) or None
-                bottom = int(request.POST.get(f"bottom_{item.id}") or 0)
-            except ValueError:
-                errors.append(f"{item.label}: type whole numbers for the rows.")
-                continue
-            if bottom < 0 or (header or 0) < 0:
-                errors.append(f"{item.label}: the rows can't be negative numbers.")
-                continue
-            item.header_row, item.skip_bottom = header, bottom
-            item.sheet = request.POST.get(f"sheet_{item.id}", item.sheet)[:255]
-            item.save(update_fields=["header_row", "skip_bottom", "sheet"])
+            errors += _take_rows(request.POST, item)
+            errors += _take_odd(request.POST, item, odd_columns.get(item.id, set()))
         if errors:
             logger.warning("Upload %s input answers refused: %s", upload.id, errors)
             messages.error(request, " ".join(errors))
@@ -330,14 +326,76 @@ def fix(request, upload_id: int):
     _, issues = recipes.load_inputs(upload, recipe)
     if not issues:
         return _continue(request, upload, recipe, then)
+    # Rows first: an input's odd cells are only known once its rows are right
+    asking_rows = any(issue.kind == recipes.ROWS for issue in issues)
+    shown = [
+        issue
+        for issue in issues
+        if issue.kind == recipes.OTHER or (issue.kind == recipes.ROWS) == asking_rows
+    ]
+    for issue in shown:
+        issue.picked_key = next(
+            (block["key"] for block in issue.blocks if block["sheet"] == issue.input.sheet), "0"
+        )
+        for block in issue.blocks:  # read back by _take_rows
+            block["header_name"] = f"header_{issue.input.id}_{block['key']}"
+            block["skip_name"] = f"bottom_{issue.input.id}_{block['key']}"
+        issue.fixes = [
+            odd_block(
+                f"odd_{issue.input.id}_{number}",
+                found["column"],
+                found["kind"],
+                found["bad_values"],
+                TRANSFORM_CHOICES,
+            )
+            for number, found in enumerate(issue.odd)
+        ]
     context = {
         "company": request.findata_company,
         "dataset": upload.dataset,
         "upload": upload,
-        "issues": issues,
+        "issues": shown,
+        "asking_rows": asking_rows,
+        "asking_odd": any(issue.kind == recipes.ODD for issue in shown),
         "then": then,
     }
     return _page(request, "findata/recipe_fix.html", context)
+
+
+def _take_rows(post, item: RecipeInput) -> list[str]:
+    """The row picker's answer for one input: sheet_<id> = the picked sheet's block key,
+    header_<id>_<key> / bottom_<id>_<key> its rows, sheetname_<id>_<key> its name."""
+    key = post.get(f"sheet_{item.id}")
+    if key is None:
+        return []  # this input wasn't asked
+    try:
+        header = int(post.get(f"header_{item.id}_{key}", ""))
+        bottom = int(post.get(f"bottom_{item.id}_{key}", "") or 0)
+    except ValueError:
+        return [f"{item.label}: the header row and rows to skip must be whole numbers."]
+    if header < 1 or bottom < 0:
+        return [f"{item.label}: pick a header row, and skip 0 or more rows."]
+    item.header_row, item.skip_bottom, item.rows_checked = header, bottom, True
+    item.sheet = post.get(f"sheetname_{item.id}_{key}", item.sheet)[:255]
+    item.save(update_fields=["header_row", "skip_bottom", "sheet", "rows_checked"])
+    return []
+
+
+def _take_odd(post, item: RecipeInput, asked: set[str]) -> list[str]:
+    """odd_<id>_<n> = blank / zero / keep for the column named in oddcol_<id>_<n>; only
+    columns in `asked` (the ones on the page) are taken."""
+    answers = {}
+    prefix = f"oddcol_{item.id}_"
+    for field_name, column in post.items():
+        if field_name.startswith(prefix) and column in asked:
+            choice = post.get(f"odd_{item.id}_{field_name.removeprefix(prefix)}", "")
+            if choice not in recipes.ODD_INPUT_CHOICES:
+                return [f"{item.label}: choose what to do with the odd cells in “{column}”."]
+            answers[column] = choice
+    if answers:
+        item.odd_choices = {**item.odd_choices, **answers}
+        item.save(update_fields=["odd_choices"])
+    return []
 
 
 # ---------- back from Transform Data ----------

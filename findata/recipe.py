@@ -16,7 +16,7 @@ import io
 import logging
 import shutil
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import openpyxl
@@ -24,10 +24,12 @@ import pandas as pd
 from data_core import conf as data_core_conf
 from data_core import databases
 from data_core.api_fetch import ApiRequest
+from data_core.fixes import FixRejected, bad_values, convert_column
 from data_core.frames import dataset_frame
 from data_core.loading import UploadRejected, load_file, preview_file
 from data_core.store import DataStore
 from transform_data.recipes import RecipeFailed, run_recipe
+from transform_data.screens import sheet_blocks
 
 from . import api_source, db_source
 from .models import Recipe, RecipeInput, Upload
@@ -39,13 +41,27 @@ FILE_TYPES = (".csv", ".xlsx", ".xlsm")
 SNAPSHOT = "snapshot"
 
 
+ROWS, ODD, OTHER = "rows", "odd", "other"
+ODD_INPUT_CHOICES = ("blank", "zero", "keep")
+ANY_COLUMN = "*"  # odd_choices key: the answer for columns never asked about
+
+
 @dataclass
 class Issue:
-    """An input that doesn't fit its remembered settings, e.g. no sheet "Apr" in the file."""
+    """An input that needs an answer before the recipe can use it.
+
+    kind ROWS: month 1, or the remembered rows don't fit (no sheet "Apr", header moved):
+        `blocks` = the row picker, one per sheet (transform_data.screens.sheet_blocks).
+    kind ODD:  a mostly-number column with a few "N/A" cells, never answered before:
+        `odd` = [{"column": "Days", "kind": "number", "bad_values": [("N/A", 5)]}].
+    kind OTHER: e.g. the input is missing; only the text is shown.
+    """
 
     input: RecipeInput
     text: str
-    sheets: list[str]  # Excel: the file's sheets, to pick from ([] for a CSV)
+    kind: str = OTHER
+    blocks: list[dict] = field(default_factory=list)
+    odd: list[dict] = field(default_factory=list)
 
 
 def inputs_folder(upload: Upload) -> Path:
@@ -163,37 +179,74 @@ def load_inputs(upload: Upload, recipe: Recipe) -> tuple[dict[str, pd.DataFrame]
     for recipe_input in recipe.inputs.all():
         path = _input_file(upload, recipe_input)
         if path is None:
-            issues.append(Issue(recipe_input, "This input is missing. Start the run again.", []))
+            issues.append(Issue(recipe_input, "This input is missing. Start the run again."))
             continue
+        is_file = recipe_input.kind == RecipeInput.FILE
+        if is_file and not recipe_input.rows_checked:  # month 1: the user picks the rows once
+            issues.append(_rows_issue(path, recipe_input, "Click the row with the column names."))
+            continue
+        expected = expected_columns(recipe, recipe_input.label)
         try:
             if recipe_input.kind == RecipeInput.SERVER:
                 frame = _snapshot_frame(path)
             elif recipe_input.kind == RecipeInput.API:
                 frame = _api_frame(path, recipe_input)
             else:
-                frame, issue = _file_frame(path, recipe_input)
+                # The header is checked before odd cells: wrong rows give junk columns
+                frame, issue = _file_frame(path, recipe_input, expected)
                 if issue is not None:
                     issues.append(issue)
                     continue
         except (UploadRejected, sqlite3.DatabaseError) as error:
             logger.info("Recipe input %s unreadable: %s", recipe_input.label, error)
-            issues.append(Issue(recipe_input, str(error), _sheets_of(path)))
-            continue
-        expected = expected_columns(recipe, recipe_input.label)
-        if expected and not set(expected) & {str(column) for column in frame.columns}:
-            logger.info("Recipe input %s: no expected column found", recipe_input.label)
             issues.append(
-                Issue(
-                    recipe_input,
-                    "None of the expected columns are here ("
-                    + ", ".join(expected[:5])
-                    + "). Is the header row right?",
-                    _sheets_of(path),
-                )
+                _rows_issue(path, recipe_input, str(error))
+                if is_file
+                else Issue(recipe_input, str(error))
             )
+            continue
+        if not is_file and _misses_expected(expected, frame.columns):
+            logger.info("Recipe input %s: no expected column found", recipe_input.label)
+            issues.append(Issue(recipe_input, _misses_text(expected)))
             continue
         frames[recipe_input.label] = frame
     return frames, issues
+
+
+def _misses_expected(expected: list[str], columns) -> bool:
+    """None of the columns the recipe was made with are here (likely a wrong header row)."""
+    return bool(expected) and not set(expected) & {str(column) for column in columns}
+
+
+def _misses_text(expected: list[str]) -> str:
+    return f"None of the expected columns are here ({', '.join(expected[:5])}). Is the header row right?"
+
+
+def _rows_issue(path: Path, recipe_input: RecipeInput, text: str) -> Issue:
+    """The row picker for every sheet of the file, starting on the remembered pick."""
+    name = _file_name(path)
+    is_csv = path.suffix.lower() == ".csv"
+    store = DataStore(memory_mb=READ_STORE_MB)
+    try:
+        previews = preview_file(store, name, path.read_bytes())
+    except UploadRejected as error:  # not even readable: only the message
+        return Issue(recipe_input, f"{text} {error}" if str(error) not in text else text)
+    finally:
+        store.close()
+    if not previews:
+        return Issue(recipe_input, f"{name} has no rows. Check the file and start the run again.")
+    picks = {
+        str(number): (
+            recipe_input.header_row or preview.suggested_header or 1,
+            recipe_input.skip_bottom,
+        )
+        for number, preview in enumerate(previews)
+        if is_csv or preview.name == recipe_input.sheet
+    }
+    blocks = sheet_blocks(
+        [(name, "" if is_csv else preview.name, preview) for preview in previews], picks
+    )
+    return Issue(recipe_input, text, ROWS, blocks=blocks)
 
 
 def _snapshot_frame(path: Path) -> pd.DataFrame:
@@ -213,52 +266,86 @@ def _api_frame(path: Path, recipe_input: RecipeInput) -> pd.DataFrame:
         store.close()
 
 
-def _sheets_of(path: Path) -> list[str]:
-    if path.suffix.lower() == ".csv" or path.suffix.lower() not in FILE_TYPES:
-        return []
-    store = DataStore(memory_mb=READ_STORE_MB)
-    try:
-        return [item.name for item in preview_file(store, _file_name(path), path.read_bytes())]
-    except UploadRejected:
-        return []
-    finally:
-        store.close()
-
-
-def _file_frame(path: Path, recipe_input: RecipeInput) -> tuple[pd.DataFrame | None, Issue | None]:
-    """A CSV, or the remembered sheet of an Excel file (the only sheet if it has one)."""
+def _file_frame(
+    path: Path, recipe_input: RecipeInput, expected: list[str]
+) -> tuple[pd.DataFrame | None, Issue | None]:
+    """A CSV, or the remembered sheet of an Excel file (the only sheet if it has one), with
+    the remembered fixes for odd cells applied. No expected column → the row picker."""
     name, data = _file_name(path), path.read_bytes()
     header, bottom = recipe_input.header_row, recipe_input.skip_bottom
     store = DataStore(memory_mb=READ_STORE_MB)
     try:
         if path.suffix.lower() == ".csv":
             loaded = load_file(store, name, data, header_row=header, skip_bottom=bottom or 0)
-            return dataset_frame(store, loaded[0]), None
-        sheets = [item.name for item in preview_file(store, name, data, top=1, bottom=0)]
-        sheet = recipe_input.sheet if recipe_input.sheet in sheets else ""
-        if not sheet and len(sheets) == 1:
-            sheet = sheets[0]
-        if not sheet:
-            text = (
-                f"{name} has no sheet “{recipe_input.sheet}”. Pick the sheet to use."
-                if recipe_input.sheet
-                else f"{name} has {len(sheets)} sheets. Pick the sheet to use."
+        else:
+            sheets = [item.name for item in preview_file(store, name, data, top=1, bottom=0)]
+            sheet = recipe_input.sheet if recipe_input.sheet in sheets else ""
+            if not sheet and len(sheets) == 1:
+                sheet = sheets[0]
+            if not sheet:
+                text = (
+                    f"{name} has no sheet “{recipe_input.sheet}”. Pick the sheet to use."
+                    if recipe_input.sheet
+                    else f"{name} has {len(sheets)} sheets. Pick the sheet to use."
+                )
+                return None, _rows_issue(path, recipe_input, text)
+            loaded = load_file(
+                store,
+                name,
+                _only_sheet(data, sheet),  # other sheets (notes, totals) are never read
+                header_row={sheet: header} if header else None,
+                skip_bottom={sheet: bottom} if bottom else None,
             )
-            return None, Issue(recipe_input, text, sheets)
-        loaded = load_file(
-            store,
-            name,
-            _only_sheet(data, sheet),  # other sheets (notes, totals) are never read
-            header_row={sheet: header} if header else None,
-            skip_bottom={sheet: bottom} if bottom else None,
-        )
+            if recipe_input.sheet != sheet:
+                recipe_input.sheet = sheet
+                recipe_input.save(update_fields=["sheet"])
         found = loaded[0]
-        if recipe_input.sheet != sheet:
-            recipe_input.sheet = sheet
-            recipe_input.save(update_fields=["sheet"])
-        return dataset_frame(store, found), None
+        if _misses_expected(expected, [column.name for column in found.columns]):
+            logger.info("Recipe input %s: no expected column found", recipe_input.label)
+            return None, _rows_issue(path, recipe_input, _misses_text(expected))
+        issue = _fix_odd_cells(store, found, recipe_input)
+        return (None, issue) if issue else (dataset_frame(store, found), None)
     finally:
         store.close()
+
+
+def _fix_odd_cells(store: DataStore, loaded, recipe_input: RecipeInput) -> Issue | None:
+    """Apply the remembered choice to each mostly-number (or date) column with odd cells.
+    Columns never answered → an ODD issue. Example: Days has "N/A" ×5 and the input says
+    {"Days": "blank"} → those cells become empty and Days becomes a number column."""
+    asked = []
+    choices = recipe_input.odd_choices
+    for column in loaded.columns:
+        if not (column.mixed and column.mixed_kind):
+            continue
+        # "*": the default for columns never answered (inputs of Phase 10 recipes: "keep")
+        choice = choices.get(column.name, choices.get(ANY_COLUMN))
+        if choice in ("blank", "zero"):
+            try:
+                convert_column(store, loaded, column.name, bad_values=choice)
+                continue
+            except FixRejected as error:  # e.g. "Make 0" on a column that is now dates
+                logger.warning(
+                    "Recipe input %s: %s can't be converted (%s); asking again",
+                    recipe_input.label,
+                    column.name,
+                    error,
+                )
+                choice = None
+        if choice is None:
+            asked.append(
+                {
+                    "column": column.name,
+                    "kind": column.mixed_kind,
+                    "bad_values": bad_values(store, loaded, column.name, limit=8),
+                }
+            )
+    if not asked:
+        return None
+    logger.info(
+        "Recipe input %s: odd cells in %s", recipe_input.label, [a["column"] for a in asked]
+    )
+    return Issue(recipe_input, "A few cells don't fit their column.", ODD, odd=asked)
 
 
 def _only_sheet(data: bytes, sheet: str) -> bytes:
@@ -301,6 +388,10 @@ def write_output(upload: Upload, table: pd.DataFrame, recipe_steps: dict) -> Non
 
 
 __all__ = [
+    "ODD",
+    "ODD_INPUT_CHOICES",
+    "OTHER",
+    "ROWS",
     "Issue",
     "RecipeFailed",
     "expected_columns",

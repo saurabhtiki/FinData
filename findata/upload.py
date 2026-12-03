@@ -435,10 +435,20 @@ def odd_values(sheet: Sheet, plan: Plan, mapping: dict[str, str]) -> list[dict]:
                 "odd": odd,
                 "more": len(seen) - len(top),
                 "can_zero": column.data_type in ODD_NUMBER_TYPES,
+                "kind": _odd_kind(column),
                 "required": column.not_null,
             }
         )
     return found
+
+
+def _odd_kind(column: DatasetColumn) -> str:
+    """ "number", "date" or "boolean": the words on the odd-values screen ("Mostly numbers")."""
+    if column.data_type in ODD_NUMBER_TYPES:
+        return "number"
+    if column.data_type in (DatasetColumn.DATE, DatasetColumn.DATETIME):
+        return "date"
+    return "boolean"
 
 
 def _convert_rows(

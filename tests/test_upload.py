@@ -586,3 +586,46 @@ def test_blank_in_a_required_date_column_is_still_a_problem(acme, chart):
     assert "is blank, but it's required" in texts(upload)
     assert upload.status == Upload.MAPPING
     assert len(upload.problems) == 1  # listed once, not twice
+
+
+# ---------- Phase 11: the row picker and odd values remember last time ----------
+
+
+def test_check_rows_shows_the_row_picker(acme, chart):
+    upload = _post_csv(acme, chart, TITLED_CSV)
+    html = acme.get(f"/findata/uploads/{upload.id}/rows/").content.decode()
+    assert "Click to use row 3 as the column names" in html
+    assert 'name="header_0"' in html and 'name="bottom_0"' in html
+    assert "Which row has your headers?" not in html  # the typed box is gone
+
+
+def test_the_next_upload_starts_on_last_uploads_rows(acme, chart):
+    first = _post_csv(acme, chart, TITLED_CSV)
+    acme.post(f"/findata/uploads/{first.id}/rows/", {"header_0": "3", "bottom_0": "1"})
+    chart.refresh_from_db()
+    assert chart.remembered_rows == {"(csv)": [3, 1]}
+    second = _post_csv(acme, chart, TITLED_CSV, name="next_month.csv")  # a new name each month
+    page = acme.get(f"/findata/uploads/{second.id}/rows/")
+    entry = page.context["shown"][0]
+    assert (entry["header"], entry["bottom"]) == (3, 1)
+    assert "header: 3, skip: 1" in page.content.decode()
+
+
+def test_odd_values_use_the_badge_look_and_preselect_last_time(acme, chart):
+    upload, _ = send(acme, chart, ODD_CSV, odd="zero")
+    chart.refresh_from_db()
+    assert chart.remembered_odd == {"opening_balance": "zero"}
+    acme.post(f"/findata/uploads/{upload.id}/cancel/")
+    acme.post(
+        f"/findata/{chart.id}/upload/", {"file": SimpleUploadedFile("o.csv", ODD_CSV.encode())}
+    )
+    fresh = Upload.objects.latest("id")
+    page = acme.get(f"/findata/uploads/{fresh.id}/map/")
+    form = {f"map_{i}": v for i, v in enumerate(page.context["chosen_json"])}
+    form.update(mode="add_update", sheet=page.context["sheet"].label)
+    asked = acme.post(f"/findata/uploads/{fresh.id}/map/", form)
+    (item,) = asked.context["odd"]
+    assert item["block"]["picked"] == "zero"  # still asked, last answer ticked
+    html = asked.content.decode()
+    assert "×2" in html and 'value="zero" checked' in html
+    assert "Leave as they are (rows refused)" in html

@@ -90,6 +90,28 @@ def run(client, dataset, recipe, action, accounts=ACCOUNTS, name="accounts.csv",
     return client.post(f"/findata/{dataset.id}/recipe/", form)
 
 
+def pick_rows(client, url, item, header, bottom=0, key="0", sheet=""):
+    """The row picker's answer for one input (block `key` = which sheet)."""
+    return client.post(
+        url,
+        {
+            f"sheet_{item.id}": key,
+            f"header_{item.id}_{key}": str(header),
+            f"bottom_{item.id}_{key}": str(bottom),
+            f"sheetname_{item.id}_{key}": sheet,
+        },
+    )
+
+
+def start_build(client, chart, recipe, **kwargs):
+    """Build → month 1 asks for the rows of the file input → Transform Data opens."""
+    response = run(client, chart, recipe, "build", **kwargs)
+    assert "/recipe/fix/?then=build" in response.url
+    page = client.get(response.url).content.decode()
+    assert "Check rows" in page and "Click the row" in page
+    return pick_rows(client, response.url, recipe.inputs.get(label="Accounts"), 1)
+
+
 def chart_rows():
     return sql(
         "SELECT account_code, account_name, group_name, opening_balance "
@@ -99,7 +121,7 @@ def chart_rows():
 
 def build_month_one(client, chart, recipe):
     """Build → Transform Data → join step → Use this table → map → confirm."""
-    response = run(client, chart, recipe, "build")
+    response = start_build(client, chart, recipe)
     assert response.status_code == 302 and response.url.startswith("/transform/")
     page = client.get(response.url).content.decode()
     assert "Opened from FinData" in page and "Accounts" in page and "Groups" in page
@@ -139,11 +161,11 @@ def test_month_one_builds_the_recipe_and_month_two_runs_it(acme, chart, inputs):
     second = Upload.objects.latest("id")
     assert response.url.startswith(f"/findata/uploads/{second.id}/recipe/fix/")
     page = acme.get(response.url).content.decode()
-    assert "header row" in page
+    # Row 1 (picked in month 1) is now a title: the picker shows again, with the reason
+    assert "has data but no name in the header row (row 1)" in page
+    assert "Chart export May" in page and "Click to use row 2" in page
     accounts_input = inputs.inputs.get(label="Accounts")
-    response = acme.post(
-        response.url, {f"header_{accounts_input.id}": "2", f"bottom_{accounts_input.id}": "1"}
-    )
+    response = pick_rows(acme, response.url, accounts_input, 2, 1)
     assert response.url == f"/findata/uploads/{second.id}/"  # same columns: straight to preview
     second.refresh_from_db()
     assert (second.added, second.changed) == (1, 1)
@@ -218,15 +240,26 @@ def test_excel_sheet_is_asked_when_missing_then_remembered(acme, chart, server):
     )
     assert "/recipe/fix/?then=build" in response.url
     page = acme.get(response.url).content.decode()
-    assert "has 2 sheets" in page
-    response = acme.post(response.url, {f"sheet_{item.id}": "April", f"header_{item.id}": ""})
+    assert "Sheet to use" in page and "just notes" in page  # both sheets, ready to pick
+    response = pick_rows(acme, response.url, item, 1, key="1", sheet="April")
     assert response.url.startswith("/transform/")
     item.refresh_from_db()
-    assert item.sheet == "April"
+    assert (item.sheet, item.header_row, item.rows_checked) == ("April", 1, True)
+
+    # Next month the sheet is called May: the picker shows again, with the message
+    book["April"].title = "May"
+    buffer = io.BytesIO()
+    book.save(buffer)
+    excel = SimpleUploadedFile("chart.xlsx", buffer.getvalue())
+    response = acme.post(
+        f"/findata/{chart.id}/recipe/", {"action": "build", f"file_{item.id}": excel}
+    )
+    page = acme.get(response.url).content.decode()
+    assert "no sheet “April”" in page and "Click to use row 1" in page
 
 
 def test_take_output_refuses_a_cancelled_upload(acme, chart, inputs):
-    response = run(acme, chart, inputs, "build")
+    start_build(acme, chart, inputs)
     upload = Upload.objects.latest("id")
     acme.post(f"/findata/uploads/{upload.id}/cancel/")
     response = acme.post("/transform/host/return/", {"output": "Accounts"}, follow=True)
@@ -309,9 +342,17 @@ def test_bad_ids_negative_rows_and_a_refused_first_input(acme, chart, settings):
     )
     assert "/recipe/fix/" in response.url
     page = acme.post(
-        response.url, {f"header_{item.id}": "-2", f"bottom_{item.id}": "0"}, follow=True
+        response.url,
+        {f"sheet_{item.id}": "0", f"header_{item.id}_0": "-2", f"bottom_{item.id}_0": "0"},
+        follow=True,
     )
-    assert "be negative numbers" in page.content.decode()
+    assert "pick a header row, and skip 0 or more rows" in page.content.decode()
+    page = acme.post(
+        response.url, {f"sheet_{item.id}": "0", f"header_{item.id}_0": "x"}, follow=True
+    )
+    assert "must be whole numbers" in page.content.decode()
+    item.refresh_from_db()
+    assert not item.rows_checked  # nothing taken from a refused answer
 
 
 def test_excel_formula_cells_keep_their_values(acme, chart):
@@ -337,7 +378,7 @@ def test_excel_formula_cells_keep_their_values(acme, chart):
                 data = data.replace(b"<f>40+60</f><v></v>", b"<f>40+60</f><v>100</v>")
                 data = data.replace(b"<f>40+60</f>", b"<f>40+60</f><v>100</v>", 1)
             target.writestr(entry, data)
-    item.sheet = "Data"
+    item.sheet, item.rows_checked = "Data", True  # rows already picked once
     item.save()
     excel = SimpleUploadedFile("chart.xlsx", target_buffer.getvalue())
     response = acme.post(
@@ -346,3 +387,93 @@ def test_excel_formula_cells_keep_their_values(acme, chart):
     assert response.url.startswith("/transform/")
     store, _ = registry.for_request(acme)
     assert list(store.uploads["Accounts"].frame["Opening Balance"]) == [100]
+
+
+# ---------- Phase 11: row picker and odd values on the recipe path ----------
+
+BALANCES = "Account Code,Account Name,Opening Balance\n" + "".join(
+    f"A{n},Acct {n},{n * 10}\n" for n in range(1, 21)
+)
+
+
+def test_month_one_asks_rows_only_for_the_file_input(acme, chart, inputs):
+    response = run(acme, chart, inputs, "build")
+    page = acme.get(response.url)
+    asked = [issue.input.label for issue in page.context["issues"]]
+    assert asked == ["Accounts"]  # Groups (database) is never asked about rows
+    assert page.context["asking_rows"]
+
+
+def test_odd_cells_are_asked_once_then_the_choice_is_used_every_month(acme, chart, inputs):
+    with_na = BALANCES.replace("A3,Acct 3,30", "A3,Acct 3,N/A")
+    response = run(acme, chart, inputs, "build", accounts=with_na)
+    fix_url = response.url
+    accounts_input = inputs.inputs.get(label="Accounts")
+    response = pick_rows(acme, fix_url, accounts_input, 1)
+    assert response.url == fix_url  # rows done; now the odd cells
+    page = acme.get(fix_url)
+    assert not page.context["asking_rows"]
+    html = page.content.decode()
+    assert "Fix a few odd values" in html and "N/A" in html and "×1" in html
+    assert "Make them 0" in html and "Keep as text" in html
+    response = acme.post(
+        fix_url,
+        {f"oddcol_{accounts_input.id}_0": "Opening Balance", f"odd_{accounts_input.id}_0": "zero"},
+    )
+    assert response.url.startswith("/transform/")
+    store, _ = registry.for_request(acme)
+    balances = list(store.uploads["Accounts"].frame["Opening Balance"])
+    assert balances[2] == 0 and balances[0] == 10
+    accounts_input.refresh_from_db()
+    assert accounts_input.odd_choices == {"Opening Balance": "zero"}
+
+    # Next run: a new odd value ("nil") in the same column is not asked again
+    with_nil = BALANCES.replace("A5,Acct 5,50", "A5,Acct 5,nil")
+    response = run(acme, chart, inputs, "build", accounts=with_nil)
+    assert response.url.startswith("/transform/")
+    store, _ = registry.for_request(acme)
+    assert list(store.uploads["Accounts"].frame["Opening Balance"])[4] == 0
+
+
+def test_an_odd_answer_must_be_one_of_the_choices(acme, chart, inputs):
+    with_na = BALANCES.replace("A3,Acct 3,30", "A3,Acct 3,N/A")
+    fix_url = run(acme, chart, inputs, "build", accounts=with_na).url
+    accounts_input = inputs.inputs.get(label="Accounts")
+    pick_rows(acme, fix_url, accounts_input, 1)
+    page = acme.post(
+        fix_url, {f"oddcol_{accounts_input.id}_0": "Opening Balance"}, follow=True
+    ).content.decode()
+    assert "choose what to do with the odd cells in “Opening Balance”" in page
+    accounts_input.refresh_from_db()
+    assert accounts_input.odd_choices == {}
+
+
+def test_inputs_of_phase_10_recipes_keep_odd_columns_as_text(acme, chart, inputs):
+    """Migration 0011 gives built recipes' inputs {"*": "keep"}: nothing new is asked."""
+    accounts_input = inputs.inputs.get(label="Accounts")
+    accounts_input.rows_checked, accounts_input.odd_choices = True, {"*": "keep"}
+    accounts_input.header_row = 1
+    accounts_input.save()
+    with_na = BALANCES.replace("A3,Acct 3,30", "A3,Acct 3,N/A")
+    response = run(acme, chart, inputs, "build", accounts=with_na)
+    assert response.url.startswith("/transform/")
+    store, _ = registry.for_request(acme)
+    assert list(store.uploads["Accounts"].frame["Opening Balance"])[2] == "N/A"
+
+
+def test_a_stale_odd_answer_for_another_column_is_ignored(acme, chart, inputs):
+    with_na = BALANCES.replace("A3,Acct 3,30", "A3,Acct 3,N/A")
+    fix_url = run(acme, chart, inputs, "build", accounts=with_na).url
+    accounts_input = inputs.inputs.get(label="Accounts")
+    pick_rows(acme, fix_url, accounts_input, 1)
+    acme.post(
+        fix_url,
+        {
+            f"oddcol_{accounts_input.id}_0": "Opening Balance",
+            f"odd_{accounts_input.id}_0": "blank",
+            f"oddcol_{accounts_input.id}_1": "Not a column",
+            f"odd_{accounts_input.id}_1": "zero",
+        },
+    )
+    accounts_input.refresh_from_db()
+    assert accounts_input.odd_choices == {"Opening Balance": "blank"}

@@ -17,6 +17,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_datatable.datatable import CHOICE, DATE, NUMBER, TEXT, Column, RowsTable, table_response
 from openpyxl import Workbook
+from transform_data.screens import odd_block, sheet_blocks
 
 from . import api_source, conf, db_source, mapping, periods
 from . import company as companies
@@ -29,6 +30,18 @@ from .views import _own_dataset, _page, company_required
 logger = logging.getLogger(__name__)
 
 ODD_CHOICES = ("blank", "zero")  # the third choice, "reject", is today's rule: nothing saved
+# Dataset.remembered_rows key for any CSV (its name changes every month: april.csv, may.csv)
+CSV_KEY = "(csv)"
+# What the odd-values screen offers (Transform Data's look, FinData's choices)
+ODD_SCREEN_CHOICES = (
+    ("blank", "Make them blank", "Save these cells as empty"),
+    ("zero", "Make them 0", "Save these cells as 0"),
+    (
+        "reject",
+        "Leave as they are (rows refused)",
+        "Do not change them: each row with such a cell is listed as a problem and nothing is saved",
+    ),
+)
 FILE_TYPES = (".csv", ".xlsx", ".xlsm", ".json", ".jsonl")
 SQLITE_TYPES = (".db", ".sqlite", ".sqlite3")
 COLUMN_TYPES = {
@@ -113,7 +126,9 @@ def start(request, pk: int):
     logger.info("Upload %s: %s into %s", upload.id, upload.file_name, dataset.name)
     if is_sqlite:
         return redirect("findata:upload_sqlite", upload.id)
-    return redirect("findata:upload_rows" if uploads.has_row_step(upload) else "findata:upload_map", upload.id)
+    return redirect(
+        "findata:upload_rows" if uploads.has_row_step(upload) else "findata:upload_map", upload.id
+    )
 
 
 # ---------- 1b. check the rows (CSV / Excel) ----------
@@ -141,10 +156,15 @@ def check_rows(request, upload_id: int):
         }
         for index, item in enumerate(previews)
     ]
+    dataset = upload.dataset
     for entry in shown:
         key = entry["key"]
-        entry["header"] = upload.header_rows.get(key) or entry["preview"].suggested_header or 1
-        entry["bottom"] = upload.skip_bottoms.get(key, 0)
+        # This upload's answer, else last upload's pick for this sheet, else the guess
+        remembered = dataset.remembered_rows.get(CSV_KEY if is_csv else key) or [None, 0]
+        entry["header"] = (
+            upload.header_rows.get(key) or remembered[0] or entry["preview"].suggested_header or 1
+        )
+        entry["bottom"] = upload.skip_bottoms.get(key, remembered[1] or 0)
     if request.method == "POST":
         header_rows, skip_bottoms = {}, {}
         for entry in shown:
@@ -177,11 +197,28 @@ def check_rows(request, upload_id: int):
                 upload.save(
                     update_fields=["header_rows", "skip_bottoms", "mapping", "sheet", "odd_choices"]
                 )
+                dataset.remembered_rows = {
+                    **dataset.remembered_rows,
+                    **{
+                        CSV_KEY if is_csv else key: [header_rows[key], skip_bottoms[key]]
+                        for key in header_rows
+                    },
+                }
+                dataset.save(update_fields=["remembered_rows"])
                 return redirect("findata:upload_map", upload.id)
         logger.warning("Upload %s rows refused: %s", upload.id, errors)
+    blocks = sheet_blocks(
+        [
+            (upload.file_name, "" if is_csv else entry["preview"].name, entry["preview"])
+            for entry in shown
+        ],
+        picks={str(entry["index"]): (entry["header"], entry["bottom"]) for entry in shown},
+    )
+    for entry, block in zip(shown, blocks, strict=True):
+        entry["block"] = block
     context = {
         "company": request.findata_company,
-        "dataset": upload.dataset,
+        "dataset": dataset,
         "upload": upload,
         "shown": shown,
         "errors": errors,
@@ -271,9 +308,13 @@ def map_columns(request, upload_id: int):
                 else:
                     # Odd cells (N/A, -, nil in a number or date column): ask once what to do
                     odd = uploads.odd_values(sheet, uploads.plan_for(dataset, chosen), chosen)
-                    answers = {item["name"]: request.POST.get(f"odd_{item['name']}") for item in odd}
+                    answers = {
+                        item["name"]: request.POST.get(f"odd_{item['name']}") for item in odd
+                    }
                     if odd and None in answers.values():
-                        odd_found = odd  # shown on this page; the next "Next: preview" has the answers
+                        odd_found = (
+                            odd  # shown on this page; the next "Next: preview" has the answers
+                        )
                         logger.info(
                             "Upload %s: odd values in %s, asking what to do",
                             upload.id,
@@ -281,8 +322,18 @@ def map_columns(request, upload_id: int):
                         )
                     else:
                         upload.odd_choices = {
-                            name: answer for name, answer in answers.items() if answer in ODD_CHOICES
+                            name: answer
+                            for name, answer in answers.items()
+                            if answer in ODD_CHOICES
                         }
+                        remembered = {
+                            name: answer
+                            for name, answer in answers.items()
+                            if answer in (*ODD_CHOICES, "reject")
+                        }
+                        if remembered:  # pre-selected next time
+                            dataset.remembered_odd = {**dataset.remembered_odd, **remembered}
+                            dataset.save(update_fields=["remembered_odd"])
                         mapping.remember(dataset, chosen)
                         upload.sheet, upload.mode, upload.mapping = sheet.label, mode, chosen
                         uploads.stage(upload, sheet, chosen, mode)
@@ -320,7 +371,19 @@ def map_columns(request, upload_id: int):
         "rows": rows,
         "problems": problems,
         "odd": [
-            {**item, "picked": upload.odd_choices.get(item["name"], "reject")} for item in odd_found
+            {
+                **item,
+                "block": odd_block(
+                    f"odd_{item['name']}",
+                    item["label"],
+                    item["kind"],
+                    item["values"],
+                    ODD_SCREEN_CHOICES,
+                    picked=upload.odd_choices.get(item["name"])
+                    or dataset.remembered_odd.get(item["name"], "reject"),
+                ),
+            }
+            for item in odd_found
         ],
         "columns_json": [
             {"name": name, "label": label, "required": required, "type": types.get(name, "Date")}

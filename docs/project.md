@@ -7,7 +7,7 @@ controlling and analysis. Later, queries and dashboards (My Insights) read from 
 Unlike Transform Data and My Insights (data only in memory), **FinData keeps data at rest** in PostgreSQL.
 
 ```
-define datasets → upload files (CSV/Excel get a "Check rows" step: which row has the headers, how many bottom rows to skip) (or a SQL database, or another app's JSON API) → map columns (odd cells like N/A or - in a number or date column: pick blank, 0 or refuse) → check → preview changes → confirm → saved
+define datasets → upload files (CSV/Excel get a "Check rows" step: click the row that has the headers, how many bottom rows to skip; Transform Data's row picker, starting on last upload's pick) (or a SQL database, or another app's JSON API) → map columns (odd cells like N/A or - in a number or date column: pick blank, 0 or refuse) → check → preview changes → confirm → saved
 ```
 
 ## Three kinds of dataset
@@ -75,5 +75,9 @@ FINDATA = {
 7. Browser tests (done).
 8. New datasets from a database (server or SQLite file), with keys and links (done).
 9. Periodic reports: expected-dates schedule (daily / weekly / monthly, every N), set while defining the dataset (done).
+10. Transform Data recipes (done). 11. Row picker and odd-values screens (done).
+12. Preview shows every row, with colours and filter buttons (`plan.md`).
+13. On-screen editing: add, change and delete rows; bulk delete; "set a column for all". Saved through the same preview, change log and undo.
+On hold: one recipe → several datasets.
 
 Every phase: plan → questions (grill-me) → user confirms → build → test.

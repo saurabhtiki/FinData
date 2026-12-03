@@ -67,3 +67,26 @@ def test_broken_link_is_blocked_with_a_clear_message(acme_page, site, tmp_path):
     expect(acme_page.get_by_text("is not in Chart of Accounts")).to_be_visible()
     expect(acme_page.get_by_text("Upload Chart of Accounts first.")).to_be_visible()
     expect(acme_page.get_by_role("button", name="Confirm")).to_have_count(0)
+
+
+def test_click_the_header_row_and_fix_odd_values(acme_page, site, tmp_path):
+    """Phase 11: Transform Data's row picker and odd-values look on a plain upload."""
+    page = acme_page
+    dataset = define_chart(page, site, tmp_path)
+    titled = "Chart export April,,,\n" + CHART_CSV + "A4,Loan,Liabilities,N/A\nTotal,,,5100.50\n"
+    data_file = write_csv(tmp_path, "april.csv", titled)
+    page.goto(f"{site}/findata/{dataset.id}/upload/")
+    page.locator("input[name=file]").first.set_input_files(str(data_file))
+    page.get_by_role("button", name="Next: match columns").click()
+    expect(page.get_by_role("heading", name="Check rows")).to_be_visible()
+    page.get_by_title("Click to use row 2 as the column names").click()
+    page.locator("input[name=bottom_0]").fill("1")
+    expect(page.locator("tr", has_text="Total").first).to_have_class(re.compile("line-through"))
+    page.get_by_role("button", name="Next: match columns").click()
+    page.get_by_role("button", name="Next: preview").click()
+    expect(page.get_by_text("Mostly numbers, but these values are not:")).to_be_visible()
+    expect(page.get_by_text("×1")).to_be_visible()
+    page.get_by_label("Make them 0").check()
+    page.get_by_role("button", name="Next: preview").click()
+    expect(page.get_by_role("heading", name="Check before saving")).to_be_visible()
+    expect(page.locator(".stat", has_text="New").locator(".stat-value")).to_have_text("4")

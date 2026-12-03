@@ -18,6 +18,11 @@ def test_recipe_month_one_then_month_two(acme_page, site, tmp_path):
     page.get_by_role("link", name="Next: build the recipe").click()
     page.locator("input[type=file]").set_input_files(str(write_csv(tmp_path, "apr.csv", CHART_CSV)))
     page.get_by_role("button", name="Build recipe in Transform Data").click()
+    # Phase 11: month 1 asks for the rows with Transform Data's row picker
+    expect(page.get_by_role("heading", name="Check rows")).to_be_visible()
+    page.get_by_title("Click to use row 1 as the column names").click()
+    expect(page.get_by_label("Row 1 is the header")).to_be_checked()
+    page.get_by_role("button", name="Next →").click()
     expect(page.get_by_text("Opened from FinData")).to_be_visible()
     page.get_by_role("button", name="Use this table in FinData").click()
     page.get_by_role("button", name="Next: preview").click()

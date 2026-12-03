@@ -36,6 +36,12 @@ class Dataset(models.Model):
     # or the last API fetch: {"kind": "api", "url": ..., "method": "GET", "body": "",
     # "rows_at": "data.orders"} (never the headers: they hold the key).
     remembered_source = models.JSONField(default=dict, blank=True)
+    # Check rows, last upload: sheet name (or "(csv)" for any CSV) -> [header row, bottom rows
+    # to skip], e.g. {"Processes": [3, 0]}. The row picker starts there next time.
+    remembered_rows = models.JSONField(default=dict, blank=True)
+    # Odd cells (N/A in a number column), last answer per column: {"amount": "zero"}.
+    # Pre-selected next time; the question is still shown.
+    remembered_odd = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)  # the definition's last change
 
@@ -314,6 +320,11 @@ class RecipeInput(models.Model):
     sheet = models.CharField(max_length=255, blank=True)
     header_row = models.PositiveIntegerField(null=True, blank=True)  # None = first row
     skip_bottom = models.PositiveIntegerField(default=0)
+    # False until the user has picked the rows once on the row picker (month 1).
+    rows_checked = models.BooleanField(default=False)
+    # Odd cells in a mostly-number / date column, per column: {"Days": "blank"}
+    # ("blank", "zero" or "keep"). Applied every month; a newly odd column is asked.
+    odd_choices = models.JSONField(default=dict, blank=True)
     # Database: a saved connection and a table or own SELECT.
     connection = models.ForeignKey(
         DbConnection, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"

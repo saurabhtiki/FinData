@@ -739,7 +739,7 @@ wheels = [
 [[package]]
 name = "transform-data"
 version = "0.1.0"
-source = { git = "https://github.com/saurabhtiki/transform-data#1d4e2d92ab7d1ca721cc5cfec2461b42e305893e" }
+source = { git = "https://github.com/saurabhtiki/transform-data#018340b3f06c332c477aa0150a987fa7ff672731" }
 dependencies = [
     { name = "data-core" },
     { name = "django" },

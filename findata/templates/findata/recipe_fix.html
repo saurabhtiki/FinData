@@ -1,48 +1,69 @@
 {% extends base_template %}
 {% block title %}Check inputs · {{ dataset.name }}{% endblock %}
 {% block content %}
-<div class="mx-auto max-w-2xl">
-  {% include "findata/partials/steps.html" with step=1 %}
+{% include "findata/partials/steps.html" with step=1 %}
+{% if asking_rows %}
+  <h1 class="text-2xl font-semibold tracking-tight">Check rows</h1>
+  <p class="mb-4 text-sm text-base-content/70">For each file, click the row that has the <b>column names</b>; rows above it are skipped. If the last rows are a “Total”, skip them too. Your answers are kept for next month.</p>
+{% elif asking_odd %}
+  <h1 class="text-2xl font-semibold tracking-tight">Fix a few odd values</h1>
+  <p class="mb-4 text-sm text-base-content/70">These columns are almost all numbers (or dates), but a few cells hold something else, like “N/A”. Choose what they become. Your choice is used every month for that column.</p>
+{% else %}
   <h1 class="text-2xl font-semibold tracking-tight">Check the inputs</h1>
-  <p class="mb-4 text-sm text-base-content/70">These inputs don't fit what was remembered. Your answers are kept for next month.</p>
-  <form method="post" action="?then={{ then|urlencode }}" class="space-y-3">
-    {% csrf_token %}
-    {% for issue in issues %}
-    <section class="card border border-warning/50 bg-base-100">
-      <div class="card-body gap-2 p-4">
-        <h2 class="font-semibold">{{ issue.input.label }}</h2>
-        <div role="alert" class="alert alert-warning alert-soft py-2 text-sm"><span>{{ issue.text }}</span></div>
-        {% if issue.input.kind == "file" %}
-        <div class="grid gap-3 sm:grid-cols-3">
-          {% if issue.sheets %}
-          <label class="fieldset">
-            <span class="fieldset-legend">Sheet</span>
-            <select name="sheet_{{ issue.input.id }}" class="select w-full" title="The sheet that has the data">
-              {% for sheet in issue.sheets %}<option {% if sheet == issue.input.sheet %}selected{% endif %}>{{ sheet }}</option>{% endfor %}
-            </select>
-          </label>
-          {% endif %}
-          <label class="fieldset">
-            <span class="fieldset-legend">Header row</span>
-            <input type="number" min="0" name="header_{{ issue.input.id }}" class="input w-full" value="{{ issue.input.header_row|default:'' }}" placeholder="1"
-                   title="The row number with the column names, as Excel shows it. Empty: the first row with text.">
-          </label>
-          <label class="fieldset">
-            <span class="fieldset-legend">Bottom rows to skip</span>
-            <input type="number" min="0" name="bottom_{{ issue.input.id }}" class="input w-full" value="{{ issue.input.skip_bottom }}"
-                   title="e.g. 1 for a Total row at the end">
-          </label>
-        </div>
-        {% else %}
-        <p class="text-sm text-base-content/70">Check the input's settings, then start the run again.</p>
-        {% endif %}
-      </div>
-    </section>
-    {% endfor %}
-    <div class="flex justify-between">
-      <a class="btn btn-ghost" href="{% url 'findata:recipe_cancel' upload.id %}" title="Drop this run; nothing was saved">Cancel</a>
-      <button class="btn btn-primary" title="Read the inputs again with these answers">Try again →</button>
+  <p class="mb-4 text-sm text-base-content/70">Some inputs could not be read. See the message under each one.</p>
+{% endif %}
+
+<form method="post" action="?then={{ then|urlencode }}" x-data="{ tab: 0, busy: false }" @submit="busy = true">
+  {% csrf_token %}
+  {% if issues|length > 1 %}
+    <div role="tablist" class="tabs tabs-border mb-3">
+      {% for issue in issues %}
+        <button type="button" role="tab" class="tab" :class="tab === {{ forloop.counter0 }} && 'tab-active'" @click="tab = {{ forloop.counter0 }}" title="Each input has its own answers">{{ issue.input.label }}</button>
+      {% endfor %}
     </div>
-  </form>
-</div>
+  {% endif %}
+
+  {% for issue in issues %}
+    <section class="space-y-3" x-show="tab === {{ forloop.counter0 }}" {% if not forloop.first %}x-cloak{% endif %}>
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="font-semibold">{{ issue.input.label }}</h2>
+        <span class="text-sm text-base-content/70">{{ issue.text }}</span>
+      </div>
+
+      {% if issue.kind == "rows" %}
+        <div x-data="{ sheet: '{{ issue.picked_key }}' }" class="space-y-3">
+          <input type="hidden" name="sheet_{{ issue.input.id }}" value="{{ issue.picked_key }}" :value="sheet">
+          {% if issue.blocks|length > 1 %}
+            <label class="flex flex-wrap items-center gap-2 text-sm" title="The sheet that has the data. Other sheets are never read.">
+              Sheet to use
+              <select class="select select-sm w-auto" x-model="sheet">
+                {% for block in issue.blocks %}<option value="{{ block.key }}">{{ block.sheet }}</option>{% endfor %}
+              </select>
+            </label>
+          {% endif %}
+          {% for block in issue.blocks %}
+            <div x-show="sheet === '{{ block.key }}'" {% if block.key != issue.picked_key %}x-cloak{% endif %}>
+              <input type="hidden" name="sheetname_{{ issue.input.id }}_{{ block.key }}" value="{{ block.sheet }}">
+              {% include "transform_data/partials/row_picker.html" with sheet=block header_name=block.header_name skip_name=block.skip_name %}
+            </div>
+          {% endfor %}
+        </div>
+      {% elif issue.kind == "odd" %}
+        {% for fix in issue.fixes %}
+          <input type="hidden" name="oddcol_{{ issue.input.id }}_{{ forloop.counter0 }}" value="{{ fix.column }}">
+          {% include "transform_data/partials/odd_values.html" with fix=fix %}
+        {% endfor %}
+      {% else %}
+        <div role="alert" class="alert alert-warning alert-soft py-2 text-sm"><span>Check the input's settings, then start the run again.</span></div>
+      {% endif %}
+    </section>
+  {% endfor %}
+
+  <div class="mt-4 flex justify-between">
+    <a class="btn btn-ghost" href="{% url 'findata:recipe_cancel' upload.id %}" title="Drop this run; nothing was saved">Cancel</a>
+    <button class="btn btn-primary" :disabled="busy" title="Read the inputs again with these answers">
+      <span class="loading loading-spinner loading-sm" x-show="busy" x-cloak></span> Next →
+    </button>
+  </div>
+</form>
 {% endblock %}
