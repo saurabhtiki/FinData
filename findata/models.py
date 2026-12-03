@@ -264,6 +264,11 @@ class Upload(models.Model):
         return f"_stage_{self.id}"
 
     @property
+    def preview_table(self) -> str:
+        """Every row of the preview with its status (new, changed...), next to the stage table."""
+        return f"_preview_{self.id}"
+
+    @property
     def has_changes(self) -> bool:
         return bool(self.added or self.changed or self.deleted)
 

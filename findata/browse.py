@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 _registry = Apps()
 _versions = count(1)
 _row_models: dict[int, tuple] = {}
+_preview_models: dict[int, tuple] = {}  # upload id -> (stamp, model), the newest few
+PREVIEW_MODELS_KEPT = 20
 _change_models: dict[str, type] = {}
 # Names a Django model can't use as a field: such columns get the name col<id> on the model.
 _TAKEN = {
@@ -174,6 +176,43 @@ def changes(dataset: Dataset):
 
 
 # ---------- keys ----------
+
+
+def preview_model(upload: Upload) -> type:
+    """A read-only model of an upload's preview table (upload._build_preview): its columns
+    plus _status, _changed (names) and _old (their old values). Kept per upload, so two
+    previews of one dataset don't replace each other's model; only the newest few are kept."""
+    dataset = upload.dataset
+    columns = list(dataset.columns.all())
+    stamp = (dataset.updated_at, dataset.schema, len(columns))
+    cached = _preview_models.get(upload.id)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    fields = {
+        "_line": models.BigIntegerField(primary_key=True, db_column="_line"),
+        "_row_no": models.BigIntegerField(null=True, db_column="_row_no"),
+        "_status": models.TextField(db_column="_status"),
+        "_changed": models.JSONField(db_column="_changed"),
+        "_old": models.JSONField(null=True, db_column="_old", decoder=_DecimalJSON),
+    }
+    if dataset.is_snapshot:
+        fields[AS_OF] = models.DateField(db_column=AS_OF)
+    for column in columns:
+        fields[attr(column)] = _field(column)
+    model = _model(
+        f"Preview{dataset.id}v{next(_versions)}",
+        _table(dataset.schema, upload.preview_table),
+        fields,
+    )
+    _preview_models[upload.id] = (stamp, model)
+    old = [cached[1]] if cached else []
+    while len(_preview_models) > PREVIEW_MODELS_KEPT:
+        old.append(_preview_models.pop(min(_preview_models))[1])
+    if old:
+        for gone in old:
+            _registry.all_models["findata_browse"].pop(gone._meta.model_name, None)
+        _registry.clear_cache()
+    return model
 
 
 def _plain(value):

@@ -10,8 +10,6 @@
 
 {% if dates|length == 1 %}
   <p class="mb-3 text-sm" title="Only this date is replaced; other dates stay as they are">As-of date <strong>{{ dates.0.day|date:"d-m-Y" }}</strong>{% if not dates.0.existing %} <span class="badge badge-sm badge-info badge-soft">new date</span>{% else %} · {{ dates.0.existing|intcomma }} row{{ dates.0.existing|pluralize }} saved before{% endif %}</p>
-{% elif dates %}
-  <p class="mb-3 text-sm" title="Only these dates are replaced; other dates stay as they are"><strong>{{ dates|length }}</strong> As-of dates, {{ dates.0.day|date:"d-m-Y" }} – {% with final=dates|last %}{{ final.day|date:"d-m-Y" }}{% endwith %}. See “Per date” below.</p>
 {% endif %}
 
 <div class="stats stats-vertical mb-4 w-full border border-base-300 bg-base-100 sm:stats-horizontal">
@@ -21,17 +19,19 @@
   <div class="stat" title="Rows in the file that match the saved rows exactly"><div class="stat-title">Unchanged</div><div class="stat-value text-base-content/50">{{ upload.unchanged|intcomma }}</div></div>
 </div>
 
-{% if has_changes %}
-  <div role="tablist" class="tabs tabs-border mb-2">
-    {% for key, label, count in tabs %}
-      <a role="tab" href="?tab={{ key }}" class="tab {% if key == tab %}tab-active{% endif %}" title="{% if key == 'changed' %}Only the cells that change are shown, as old → new{% elif key == 'dates' %}New, changed and removed rows for each As-of date{% else %}{{ label }} rows{% endif %}">{{ label }} <span class="badge badge-sm ml-1">{{ count|intcomma }}</span></a>
-    {% endfor %}
-  </div>
-  {% if total > shown_limit %}<p class="mb-2 text-xs text-base-content/60">Showing the first {{ shown_limit|intcomma }} of {{ total|intcomma }} rows. All of them are saved when you confirm.</p>{% endif %}
-  <div x-data>{% include "findata/partials/values_table.html" %}</div>
-{% else %}
-  <div role="alert" class="alert alert-info alert-soft"><span>Nothing to update: the file matches what is already saved.</span></div>
+{% if dates_table %}
+  <details class="collapse collapse-arrow mb-4 border border-base-300 bg-base-100" title="New, changed and removed rows for each As-of date">
+    <summary class="collapse-title text-sm font-medium"><strong>{{ dates|length }}</strong> As-of dates, {{ dates.0.day|date:"d-m-Y" }} – {% with final=dates|last %}{{ final.day|date:"d-m-Y" }}{% endwith %} · per date</summary>
+    <div class="collapse-content overflow-x-auto">
+      {% include "django_datatable/list_table.html" with table=dates_table row_template="findata/partials/plain_row.html" empty_text="No dates." %}
+    </div>
+  </details>
 {% endif %}
+
+{% if not upload.has_changes %}
+  <div role="alert" class="alert alert-info alert-soft mb-3 py-2 text-sm"><span>Nothing to update: the file matches what is already saved. Its rows are listed below.</span></div>
+{% endif %}
+<div x-data>{% include "findata/partials/preview_table.html" %}</div>
 
 <form method="post" class="sticky bottom-0 mt-4 flex flex-wrap items-center justify-end gap-3 border-t border-base-300 bg-base-200/95 py-3" x-data="{ ok: {% if upload.needs_delete_tick %}false{% else %}true{% endif %}, busy: false }" @submit="busy = true">
   {% csrf_token %}

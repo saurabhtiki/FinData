@@ -1,0 +1,26 @@
+{% load humanize %}{% comment %}
+  The preview's buttons (All / New / Changed...) and its table. The buttons sit outside the table's
+  box, so a click inside the table (sort, page, filter) also sends them back with hx-swap-oob.
+{% endcomment %}
+<div id="findata-preview-views" hx-swap-oob="true" class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+  <div class="join flex-wrap" role="group" aria-label="Show rows">
+    {% for link in view_links %}
+      {% if link.count or link.active %}
+        <a href="{{ link.url }}" hx-get="{{ link.url }}" hx-target="#findata-preview" hx-swap="outerHTML" hx-push-url="true" title="{{ link.tip }}"
+           class="join-item btn btn-sm {% if link.active %}btn-primary{% else %}btn-outline btn-primary{% endif %}"{% if link.active %} aria-current="true"{% endif %}>{{ link.label }} <span class="badge badge-sm {% if link.active %}badge-neutral{% else %}badge-ghost{% endif %}">{{ link.count|intcomma }}</span></a>
+      {% else %}
+        <span class="join-item btn btn-sm btn-disabled" aria-disabled="true" title="{{ link.tip }} (none in this upload)">{{ link.label }} <span class="badge badge-sm badge-ghost">0</span></span>
+      {% endif %}
+    {% endfor %}
+  </div>
+  <label class="flex cursor-pointer items-center gap-2 text-sm" title="Hide the columns where no row changes. Status and the key columns always stay.">
+    <input type="checkbox" class="toggle toggle-sm toggle-primary" {% if only_changed %}checked{% endif %} aria-label="Only changed columns"
+           hx-get="{{ only_changed_url }}" hx-trigger="change" hx-target="#findata-preview" hx-swap="outerHTML" hx-push-url="true">
+    Only changed columns
+  </label>
+  <p class="flex flex-wrap items-center gap-3 text-xs text-base-content/70">
+    <span title="A cell that changes shows the saved value crossed out, then the new value"><span class="rounded bg-warning/25 px-1"><span class="line-through">old</span> → <strong>new</strong></span> changes</span>
+    {% if any_unfilled %}<span title="This file has no column for these: Add / update keeps the saved values"><span class="italic text-base-content/45">grey italics</span> = not in this file, saved value stays</span>{% endif %}
+  </p>
+</div>
+{% include "django_datatable/list_table.html" with row_template="findata/partials/preview_row.html" empty_text="This upload has no rows to show." %}

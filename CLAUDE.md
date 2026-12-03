@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading comes from 
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 11 done: Transform Data's row picker and odd-values screens (`transform_data.screens`, `partials/row_picker.html`, `partials/odd_values.html`) are used in plain uploads (remembered rows / N/A choice per dataset) and in the recipe path (month 1 asks per file input, then remembered on `RecipeInput`). 277 normal + 11 e2e tests pass. Next: Phase 12, one recipe → several datasets.
+Phase 12 done: the preview lists every row (preview table `_preview_<id>`, built in `upload.stage`, read via `browse.preview_model`) with buttons All/New/Changed/Deleted/Unchanged/Not in file, yellow old → new cells, "Only changed columns", CSV. 289 normal + 12 e2e tests pass. Next: Phase 13, on-screen editing (one recipe → several datasets is on hold).

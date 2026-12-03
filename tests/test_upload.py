@@ -144,7 +144,10 @@ def test_add_update_preview_confirm_and_history(acme, chart):
     assert (upload.added, upload.changed, upload.deleted) == (2, 0, 0)
     page = acme.get(f"/findata/uploads/{upload.id}/")
     assert "Check before saving" in page.content.decode()
-    assert [row["account_code"] for row in page.context["table"].page] == ["A1", "A2"]
+    assert [(row.status, row.account_code) for row in page.context["table"].page] == [
+        ("new", "A1"),
+        ("new", "A2"),
+    ]
     assert chart_rows() == []  # nothing saved before confirm
 
     confirm(acme, upload)
@@ -159,8 +162,9 @@ def test_add_update_preview_confirm_and_history(acme, chart):
 
     second, _ = send(acme, chart, "Account Code,Account Name\nA1,Cash in hand\nA3,Petty cash\n")
     assert (second.added, second.changed, second.unchanged) == (1, 1, 0)
-    changed = acme.get(f"/findata/uploads/{second.id}/?tab=changed").context["table"].page
-    assert changed[0]["account_name"] == "Cash → Cash in hand"
+    changed = acme.get(f"/findata/uploads/{second.id}/").context["table"].page  # opens on Changed
+    cell = {cell["name"]: cell for cell in changed[0].cells}["account_name"]
+    assert (cell["kind"], cell["old"], cell["text"]) == ("changed", "Cash", "Cash in hand")
     confirm(acme, second)
     # Group and Opening balance weren't in the file: saved rows keep them.
     assert chart_rows()[0] == ("A1", "Cash in hand", "Assets", Decimal("100.00"))

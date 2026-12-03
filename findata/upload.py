@@ -6,7 +6,9 @@ Example (Chart of Accounts, mode Add / update):
 3. Rows go into a stage table next to the dataset, e.g. co_acme._stage_12.
 4. SQL checks: repeated keys, Unique columns, links ("4010 is not in Chart of Accounts"),
    rows a Full refresh would delete that another dataset still uses.
-5. Counts for the preview: 12 new · 3 changed · 0 deleted · 480 unchanged.
+5. Counts for the preview: 12 new · 3 changed · 0 deleted · 480 unchanged. A preview table
+   (co_acme._preview_12) lists every row with its status and the old value of each changed cell,
+   so the preview screen can page, filter and colour all of them.
 6. Confirm: one transaction writes the change log (_changes: old / new values per row),
    then deletes, updates and adds rows. The stage table and the file are removed.
 Keys, links and Unique columns ignore capitals: acc01 matches ACC01, and the saved spelling stays.
@@ -19,6 +21,7 @@ replaced: rows of 31-03-2026 not in the file are removed, 28-02-2026 is never to
 import logging
 import shutil
 import tempfile
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -49,7 +52,6 @@ LOCK_SPACE = 4207  # advisory-lock namespace for "one upload per dataset at a ti
 READ_STORE_MB = 300
 MAX_PROBLEMS = 10_000
 SHOWN_PROBLEMS = 50
-PREVIEW_ROWS = 2_000
 STALE_AFTER = timedelta(days=1)
 CHANGES = "_changes"
 # The As-of date of a periodic report, handled like a key column of the upload.
@@ -267,6 +269,12 @@ def _json(columns, alias: str) -> sql.Composable:
             for column in columns
         )
     )
+
+
+def drop_work_tables(upload: Upload) -> None:
+    """The upload's stage and preview tables, if there."""
+    for table in (upload.stage_table, upload.preview_table):
+        _run(sql.SQL("DROP TABLE IF EXISTS {}").format(_ident(upload.dataset, table)))
 
 
 def _lock(dataset: Dataset) -> None:
@@ -528,7 +536,7 @@ def stage(upload: Upload, sheet: Sheet, mapping: dict[str, str], mode: str) -> N
         if look_alikes:
             raise UploadProblems([problem(text) for text in look_alikes])
         _ensure_changes_table(dataset)
-        _run(sql.SQL("DROP TABLE IF EXISTS {}").format(plan.stage(upload)))
+        drop_work_tables(upload)
         _run(
             sql.SQL("CREATE UNLOGGED TABLE {} (_row_no bigint NOT NULL, {})").format(
                 plan.stage(upload),
@@ -551,6 +559,7 @@ def stage(upload: Upload, sheet: Sheet, mapping: dict[str, str], mode: str) -> N
             problems.sort(key=lambda item: (item["row"] is None, item["row"] or 0))
             raise UploadProblems(problems[:MAX_PROBLEMS])
         _count(upload, plan, mode)
+        _build_preview(upload, plan, mode)
         previous = latest_done(dataset)
         upload.sheet = sheet.label
         upload.mapping = mapping
@@ -818,81 +827,134 @@ def _date_counts(upload: Upload, plan: Plan) -> list[dict]:
     return [{"date": day.isoformat(), **counts} for day, counts in sorted(by_day.items())]
 
 
-# ---------- preview rows ----------
+# ---------- preview table ----------
+
+# Statuses in the preview table. "kept" = saved, not in the file, and Add / update keeps it.
+NEW, CHANGED, DELETED, UNCHANGED, KEPT = "new", "changed", "deleted", "unchanged", "kept"
 
 
-def preview_rows(upload: Upload, tab: str) -> tuple[list[ColumnSpec], list[dict], int]:
-    """(columns, rows, total) for the New / Changed / Deleted tab, at most PREVIEW_ROWS rows.
-    Changed rows hold "old → new" text for the cells that change, "" for the others."""
-    plan = plan_for(upload.dataset, upload.mapping)
+def _build_preview(upload: Upload, plan: Plan, mode: str) -> None:
+    """Fill co_acme._preview_12: one line per file row (new / changed / unchanged) and per
+    saved row the upload removes (deleted) or leaves alone (kept), in the dataset's columns.
+    A changed line also lists its changed columns and their old values, e.g.
+    _changed ["city"], _old {"city": "Delhi"}. Columns the file doesn't fill show the saved value."""
+    started = time.monotonic()
     stage_table, target = plan.stage(upload), plan.target
-    match = _match(plan.keys, "s", "t")
-    if tab == "deleted":
-        columns = plan.all_columns
-        query = sql.SQL(
-            "SELECT {cols} FROM {target} t WHERE {scope} AND NOT EXISTS "
-            "(SELECT 1 FROM {stage} s WHERE {match}) ORDER BY {order} LIMIT %s"
+    preview = _ident(plan.dataset, upload.preview_table)
+    columns, mapped = plan.all_columns, {column.name for column in plan.mapped}
+    _run(
+        sql.SQL(
+            "CREATE UNLOGGED TABLE {} (_line bigserial PRIMARY KEY, _row_no bigint, "
+            "_status text NOT NULL, _changed jsonb NOT NULL DEFAULT '[]', _old jsonb, {})"
         ).format(
-            cols=sql.SQL(", ").join(sql.Identifier("t", c.name) for c in columns),
+            preview,
+            sql.SQL(", ").join(
+                sql.SQL("{} {}").format(sql.Identifier(column.name), sql.SQL(column.pg_type))
+                for column in columns
+            ),
+        )
+    )
+    names = sql.SQL(", ").join(
+        [sql.Identifier(name) for name in ("_row_no", "_status", "_changed", "_old")]
+        + [sql.Identifier(column.name) for column in columns]
+    )
+    found = sql.SQL("{} IS NOT NULL").format(sql.Identifier("t", plan.keys[0].name))
+    changed_names = sql.SQL("'[]'::jsonb")
+    if plan.values:
+        changed_names = sql.SQL("to_jsonb(array_remove(ARRAY[{}]::text[], NULL))").format(
+            sql.SQL(", ").join(
+                sql.SQL("CASE WHEN {found} AND s.{0} IS DISTINCT FROM t.{0} THEN {1} END").format(
+                    sql.Identifier(column.name), sql.Literal(column.name), found=found
+                )
+                for column in plan.values
+            )
+        )
+    _run(
+        sql.SQL(
+            "INSERT INTO {preview} ({names}) SELECT s._row_no, "
+            "CASE WHEN NOT {found} THEN {new} WHEN {differs} THEN {changed} ELSE {unchanged} END, "
+            "{changed_names}, CASE WHEN {found} AND {differs} THEN {old} END, {cells} "
+            "FROM {stage} s LEFT JOIN {target} t ON {match} ORDER BY s._row_no"
+        ).format(
+            preview=preview,
+            names=names,
+            found=found,
+            new=sql.Literal(NEW),
+            changed=sql.Literal(CHANGED),
+            unchanged=sql.Literal(UNCHANGED),
+            differs=plan.differs(),
+            changed_names=changed_names,
+            old=_json(plan.values, "t"),
+            cells=sql.SQL(", ").join(_preview_cell(column, mapped) for column in columns),
+            stage=stage_table,
+            target=target,
+            match=_match(plan.keys, "s", "t"),
+        )
+    )
+    _run(
+        sql.SQL(
+            "INSERT INTO {preview} ({names}) SELECT NULL, {status}, '[]'::jsonb, NULL, {cells} "
+            "FROM {target} t WHERE {scope} AND NOT EXISTS (SELECT 1 FROM {stage} s WHERE {match}) "
+            "ORDER BY {order}"
+        ).format(
+            preview=preview,
+            names=names,
+            status=sql.Literal(DELETED if _replaces(mode) else KEPT),
+            cells=sql.SQL(", ").join(sql.Identifier("t", column.name) for column in columns),
             target=target,
             scope=plan.in_scope(upload, "t"),
             stage=stage_table,
-            match=match,
-            order=sql.SQL(", ").join(sql.Identifier("t", c.name) for c in plan.keys),
+            match=_match(plan.keys, "s", "t"),
+            order=sql.SQL(", ").join(sql.Identifier("t", column.name) for column in plan.keys),
         )
-        rows = [
-            dict(zip((c.name for c in columns), row, strict=True))
-            for row in _run(query, (PREVIEW_ROWS,))
-        ]
-        return columns, rows, upload.deleted
-    if tab == "changed":
-        pairs = sql.SQL(", ").join(
-            sql.SQL("t.{0}, s.{0}").format(sql.Identifier(c.name)) for c in plan.values
-        )
-        keys = sql.SQL(", ").join(sql.Identifier("t", c.name) for c in plan.keys)
-        found = _run(
-            sql.SQL(
-                "SELECT {keys}{comma}{pairs} FROM {stage} s JOIN {target} t ON {match} "
-                "WHERE {differs} ORDER BY s._row_no LIMIT %s"
-            ).format(
-                keys=keys,
-                comma=sql.SQL(", ") if plan.values else sql.SQL(""),
-                pairs=pairs,
-                stage=stage_table,
-                target=target,
-                match=match,
-                differs=plan.differs(),
-            ),
-            (PREVIEW_ROWS,),
-        )
-        rows, touched = [], set()
-        for record in found:
-            row = {c.name: value for c, value in zip(plan.keys, record, strict=False)}
-            rest = record[len(plan.keys) :]
-            for index, column in enumerate(plan.values):
-                old, new = rest[index * 2], rest[index * 2 + 1]
-                if old != new:
-                    row[column.name] = f"{display(old)} → {display(new)}"
-                    touched.add(column.name)
-                else:
-                    row[column.name] = ""
-            rows.append(row)
-        columns = plan.keys + [c for c in plan.values if c.name in touched]
-        return columns, rows, upload.changed
-    query = sql.SQL(
-        "SELECT {cols} FROM {stage} s WHERE NOT EXISTS (SELECT 1 FROM {target} t WHERE {match}) "
-        "ORDER BY s._row_no LIMIT %s"
-    ).format(
-        cols=sql.SQL(", ").join(sql.Identifier("s", c.name) for c in plan.mapped),
-        stage=stage_table,
-        target=target,
-        match=match,
     )
-    rows = [
-        dict(zip((c.name for c in plan.mapped), row, strict=True))
-        for row in _run(query, (PREVIEW_ROWS,))
-    ]
-    return plan.mapped, rows, upload.added
+    _run(sql.SQL("CREATE INDEX ON {} (_status)").format(preview))
+    logger.info("Upload %s: preview table built in %.1f s", upload.id, time.monotonic() - started)
+
+
+def _preview_cell(column: ColumnSpec, mapped: set[str]) -> sql.Composable:
+    """A preview cell: the file's value; a key keeps the saved spelling (acc01 matches ACC01,
+    and ACC01 stays); a column the file doesn't fill shows the saved value."""
+    if column.name not in mapped:
+        return sql.Identifier("t", column.name)
+    if column.is_key:
+        return sql.SQL("COALESCE(t.{0}, s.{0})").format(sql.Identifier(column.name))
+    return sql.Identifier("s", column.name)
+
+
+@dataclass
+class PreviewSummary:
+    counts: dict[str, int]  # status -> rows, e.g. {"new": 12, "changed": 3, ...}
+    changed_columns: set[str]  # columns where at least one row changes
+
+
+def preview_summary(upload: Upload) -> PreviewSummary:
+    """Counts come from the upload (worked out at staging), so a big preview table is not
+    counted again on every page; only its changed lines are read for the changed columns."""
+    preview = _ident(upload.dataset, upload.preview_table)
+    kept = 0
+    if not _replaces(upload.mode):  # saved rows the file doesn't have: Add / update keeps them
+        kept = upload.existing - upload.changed - upload.unchanged
+    counts = {
+        NEW: upload.added,
+        CHANGED: upload.changed,
+        DELETED: upload.deleted,
+        UNCHANGED: upload.unchanged,
+        KEPT: kept,
+    }
+    changed_columns = {
+        name
+        for (name,) in _run(
+            sql.SQL(
+                "SELECT DISTINCT jsonb_array_elements_text(_changed) FROM {} WHERE _status = {}"
+            ).format(preview, sql.Literal(CHANGED))
+        )
+    }
+    return PreviewSummary(counts, changed_columns)
+
+
+def has_preview_table(upload: Upload) -> bool:
+    return table_exists(upload.dataset.schema, upload.preview_table)
 
 
 def display(value) -> str:
@@ -911,7 +973,7 @@ def display(value) -> str:
 # ---------- confirm / cancel ----------
 
 
-def _stale_reason(upload: Upload) -> str:
+def stale_reason(upload: Upload) -> str:
     dataset = Dataset.objects.get(pk=upload.dataset_id)
     previous = latest_done(dataset)
     if (previous.id if previous else None) != upload.base_upload_id:
@@ -933,7 +995,7 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
                 )
             ]
         )
-    reason = _stale_reason(upload)
+    reason = stale_reason(upload)
     if reason:  # back to the mapping, so one click on "Next" gives a fresh preview
         logger.warning("Upload %s refused at confirm: %s", upload.id, reason)
         reopen(upload)
@@ -952,7 +1014,7 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
     try:
         with transaction.atomic():
             _lock(plan.dataset)
-            reason = _stale_reason(upload)  # again, now that no one else can upload
+            reason = stale_reason(upload)  # again, now that no one else can upload
             if reason:
                 logger.warning("Upload %s refused at confirm: %s", upload.id, reason)
                 raise UploadProblems([problem(f"{reason} Upload the file again.")])
@@ -1015,7 +1077,7 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
                 ),
                 (upload.id,),
             )
-            _run(sql.SQL("DROP TABLE {}").format(stage_table))
+            drop_work_tables(upload)
             upload.status = Upload.DONE
             upload.user = user or upload.user
             upload.confirmed_at = timezone.now()
@@ -1032,15 +1094,15 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
 
 
 def reopen(upload: Upload) -> None:
-    """Back from the preview to the mapping: the stage table goes, the file stays."""
-    _run(sql.SQL("DROP TABLE IF EXISTS {}").format(_ident(upload.dataset, upload.stage_table)))
+    """Back from the preview to the mapping: the stage and preview tables go, the file stays."""
+    drop_work_tables(upload)
     upload.status = Upload.MAPPING
     upload.save(update_fields=["status"])
 
 
 def cancel(upload: Upload) -> None:
     if upload.status in (Upload.MAPPING, Upload.PREVIEW):
-        _run(sql.SQL("DROP TABLE IF EXISTS {}").format(_ident(upload.dataset, upload.stage_table)))
+        drop_work_tables(upload)
         upload.status = Upload.CANCELLED
         upload.save(update_fields=["status"])
     _remove_file(upload)

@@ -393,12 +393,18 @@ def test_periodic_reports_cant_be_linked_to(report):
 
 
 @pytest.mark.django_db
-def test_many_dates_preview_opens_on_per_date(acme, report):
+def test_many_dates_preview_has_a_per_date_summary_and_a_date_column(acme, report):
     text = "Report date,Party,Amount\n31-01-2026,P1,10\n28-02-2026,P1,11\n"
     upload, _ = send(acme, report, text, map_as_of="Report date")
     page = acme.get(f"/findata/uploads/{upload.id}/")
-    assert page.context["tab"] == "dates"
-    assert [row["day"] for row in page.context["table"].page] == [D("2026-01-31"), D("2026-02-28")]
+    assert [item["day"] for item in page.context["dates"]] == [D("2026-01-31"), D("2026-02-28")]
+    assert "per date" in page.content.decode()
+    assert [row.as_of for row in page.context["table"].page] == [D("2026-01-31"), D("2026-02-28")]
+    one_date = acme.get(f"/findata/uploads/{upload.id}/?_as_of_date_min=2026-02-01")
+    assert [row.as_of for row in one_date.context["table"].page] == [D("2026-02-28")]
+    dates_csv = acme.get(f"/findata/uploads/{upload.id}/?part=dates&export=csv")
+    lines = b"".join(dates_csv.streaming_content).decode("utf-8-sig").splitlines()
+    assert lines[0].startswith("As-of date,,New") and lines[1].startswith("2026-01-31,new date,1")
 
 
 @pytest.mark.django_db

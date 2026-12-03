@@ -90,3 +90,33 @@ def test_click_the_header_row_and_fix_odd_values(acme_page, site, tmp_path):
     page.get_by_role("button", name="Next: preview").click()
     expect(page.get_by_role("heading", name="Check before saving")).to_be_visible()
     expect(page.locator(".stat", has_text="New").locator(".stat-value")).to_have_text("4")
+
+
+def test_preview_shows_every_row_with_the_change_in_yellow(acme_page, site, tmp_path):
+    """Phase 12: one change → the preview opens on Changed with old → new; All lists every row."""
+    page = acme_page
+    dataset = define_chart(page, site, tmp_path)
+    upload_file_to_preview(page, site, dataset.id, write_csv(tmp_path, "chart.csv", CHART_CSV))
+    confirm_upload(page)
+
+    changed_csv = CHART_CSV.replace("A1,Cash,", "A1,Cash box,")
+    upload_file_to_preview(page, site, dataset.id, write_csv(tmp_path, "may.csv", changed_csv))
+    table = page.locator("#findata-preview tbody")
+    expect(table.locator("tr")).to_have_count(1)
+    cell = table.locator("td", has_text="Cash box")
+    expect(cell).to_have_class(re.compile("bg-warning"))
+    expect(cell.locator(".line-through")).to_have_text("Cash")
+    expect(cell).to_have_attribute("title", "was Cash, now Cash box")
+
+    page.locator("#findata-preview-views").get_by_role("link", name=re.compile("^All")).click()
+    expect(table.locator("tr")).to_have_count(3)
+    expect(table.locator("tr", has_text="Bank").locator(".badge")).to_have_text("Unchanged")
+
+    header = page.locator("#findata-preview thead")
+    opening = header.locator("a.sort-button", has_text="Opening Balance")
+    expect(opening).to_be_visible()
+    page.get_by_label("Only changed columns").check()
+    expect(opening).to_have_count(0)
+    expect(table.locator("tr")).to_have_count(3)
+
+    confirm_upload(page)

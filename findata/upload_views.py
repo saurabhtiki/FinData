@@ -10,19 +10,27 @@ from pathlib import Path
 from data_core import conf as data_core_conf
 from data_core.databases import KINDS
 from django.contrib import messages
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
-from django_datatable.datatable import CHOICE, DATE, NUMBER, TEXT, Column, RowsTable, table_response
+from django_datatable.datatable import (
+    CHOICE,
+    DATE,
+    NUMBER,
+    Column,
+    DataTable,
+    RowsTable,
+    table_response,
+)
 from openpyxl import Workbook
 from transform_data.screens import odd_block, sheet_blocks
 
-from . import api_source, conf, db_source, mapping, periods
+from . import api_source, browse, conf, db_source, mapping, periods
 from . import company as companies
 from . import upload as uploads
-from .browse_views import page_context
+from .browse_views import FILTER_TYPES, YES_NO, page_context
 from .models import Dataset, DatasetColumn, DbConnection, Recipe, Upload
 from .schema_builder import AS_OF
 from .views import _own_dataset, _page, company_required
@@ -49,7 +57,33 @@ COLUMN_TYPES = {
     DatasetColumn.DECIMAL: NUMBER,
     DatasetColumn.DATE: DATE,
 }
-TABS = [("new", "New"), ("changed", "Changed"), ("deleted", "Deleted"), ("dates", "Per date")]
+# Preview buttons: (status, label, tooltip). "all" shows every row.
+PREVIEW_VIEWS = [
+    ("all", "All", "Every row: the file's rows, and saved rows the upload removes or keeps"),
+    ("new", "New", "Rows in the file that aren't saved yet"),
+    ("changed", "Changed", "Saved rows whose values change. Changed cells show old → new"),
+    ("deleted", "Deleted", "Saved rows that aren't in the file: this upload deletes them"),
+    ("unchanged", "Unchanged", "Rows in the file that match the saved rows exactly"),
+    (
+        "kept",
+        "Not in file (kept)",
+        "Saved rows that aren't in the file. Add / update keeps them as saved",
+    ),
+]
+PREVIEW_STATUS_LABELS = {
+    "new": "New",
+    "changed": "Changed",
+    "deleted": "Deleted",
+    "unchanged": "Unchanged",
+    "kept": "Not in file",
+}
+PREVIEW_STATUS_TIPS = {
+    "new": "Not saved yet: Confirm adds this row",
+    "changed": "Saved before: Confirm changes the yellow cells",
+    "deleted": "Not in the file: Confirm deletes this saved row",
+    "unchanged": "Same as the saved row: nothing changes",
+    "kept": "Not in the file: it stays as saved",
+}
 
 
 def _user(request) -> str:
@@ -534,79 +568,212 @@ def problems_file(request, upload_id: int):
 @require_GET
 @company_required(upload=True)
 def preview(request, upload_id: int):
+    """Every row of the upload with its status (preview table), filtered by one button:
+    All · New · Changed · Deleted (or Not in file) · Unchanged. Changed cells show old → new."""
     upload = _own_upload(request, upload_id)
     if upload.status != Upload.PREVIEW:
         return redirect("findata:history", upload.dataset_id)
-    counts = _tab_counts(upload)
-    tab = request.GET.get("tab", "")
-    if tab not in dict(counts):
-        many_dates = len(upload.dates) > 1
-        tab = "dates" if many_dates else next((key for key, count in counts if count), "new")
-    if tab == "dates":
-        rows = [
-            {
-                **item,
-                "day": date.fromisoformat(item["date"]),
-                "note": "" if item["existing"] else "new date",
-            }
-            for item in upload.dates
-        ]
-        columns = [
-            Column("day", "As-of date", type=DATE),
-            Column("note", ""),
-            Column("added", "New", type=NUMBER),
-            Column("changed", "Changed", type=NUMBER),
-            Column("deleted", "Removed", type=NUMBER),
-            Column("existing", "Saved before", type=NUMBER),
-        ]
-        total, search_fields = len(rows), ()
-    else:
-        specs, rows, total = uploads.preview_rows(upload, tab)
-        columns = [
-            Column(
-                spec.name,
-                spec.label,
-                type=TEXT if tab == "changed" else COLUMN_TYPES.get(spec.data_type, TEXT),
-            )
-            for spec in specs
-        ]
-        search_fields = tuple(spec.name for spec in specs)
-    table = RowsTable(
-        request.GET,
-        rows,
-        columns,
-        table_id="findata-preview",
-        base_url=request.path,
-        default_sort=(),
-        search_fields=search_fields,
-        search_placeholder="Find a row",
-        noun="dates" if tab == "dates" else "rows",
-        keep=("tab",),
+    dataset = upload.dataset
+    # Another upload was confirmed, the definition changed, or the preview was made before
+    # preview tables existed: its rows would be wrong, so it is made again from the mapping.
+    reason = uploads.stale_reason(upload) or (
+        "" if uploads.has_preview_table(upload) else "This preview is from an older version."
     )
+    if reason:
+        logger.warning(
+            "Upload %s: preview out of date (%s), back to the mapping", upload.id, reason
+        )
+        uploads.reopen(upload)
+        messages.warning(request, f"{reason} Press “Next: preview” to make the preview again.")
+        return redirect("findata:upload_map", upload.id)
+    summary = uploads.preview_summary(upload)
+    counts = summary.counts
+    replaces = upload.mode in (Upload.FULL_REFRESH, Upload.DATES)
+    views = [
+        (key, label, tip)
+        for key, label, tip in PREVIEW_VIEWS
+        if key != (uploads.KEPT if replaces else uploads.DELETED)
+    ]
+    params = request.GET.copy()
+    view = params.get("view", "")
+    if view not in {key for key, _, _ in views}:
+        view = next(
+            (key for key in (uploads.CHANGED, uploads.NEW, uploads.DELETED) if counts[key]), "all"
+        )
+        params["view"] = view
+    only_changed = params.get("only_changed") == "1"
+    columns = list(dataset.columns.all())
+    shown = [
+        column
+        for column in columns
+        if not only_changed or column.is_key or column.name in summary.changed_columns
+    ]
+    model = browse.preview_model(upload)
+    queryset = model.objects.all() if view == "all" else model.objects.filter(_status=view)
+    table_columns = [
+        Column(
+            "_status",
+            "Status",
+            type=CHOICE,
+            choices=PREVIEW_STATUS_LABELS,
+            sortable=False,
+            filterable=False,
+        )
+    ]
+    if dataset.is_snapshot:
+        table_columns.append(Column(AS_OF, "As-of date", type=DATE))
+    table_columns += [
+        Column(
+            browse.attr(column),
+            column.label,
+            type=FILTER_TYPES[column.data_type],
+            choices=YES_NO if column.data_type == DatasetColumn.BOOLEAN else None,
+            csv_value=_preview_csv_value(column),
+        )
+        for column in shown
+    ]
+    table = DataTable(
+        params,
+        queryset,
+        table_columns,
+        table_id="findata-preview",
+        default_sort=("_line",),
+        search_fields=[
+            browse.attr(column) for column in columns if column.data_type == DatasetColumn.TEXT
+        ],
+        search_placeholder="Find a row",
+        base_url=request.path,
+        keep=("view", "only_changed"),
+        noun="rows",
+        default_per_page=50,
+        striped=False,
+        column_toggle=True,
+    )
+    dates_table = _dates_table(request, upload)
+    if dates_table and table.wants_csv and request.GET.get("part") == "dates":
+        return dates_table.csv_response(filename=f"{dataset.table_name}_dates_{upload.id}.csv")
+    if table.wants_csv:
+        logger.info("%s downloaded the preview of upload %s", _user(request), upload.id)
+        return table.csv_response(filename=f"{dataset.table_name}_preview_{upload.id}.csv")
+    filled = set(upload.mapping.values())
+    for row in table.page:
+        _decorate_preview_row(row, shown, filled)
+    view_links = [
+        {
+            "key": key,
+            "label": label,
+            "tip": tip,
+            "count": sum(counts.values()) if key == "all" else counts[key],
+            "active": key == view,
+            "url": table.url(drop={"view", "page"}, add=[("view", key)]),
+        }
+        for key, label, tip in views
+    ]
     context = {
         "base_template": conf.get("BASE_TEMPLATE"),
         "company": request.findata_company,
-        "dataset": upload.dataset,
+        "dataset": dataset,
         "upload": upload,
         "table": table,
-        "tab": tab,
-        "tabs": [(key, label, dict(counts)[key]) for key, label in TABS if key in dict(counts)],
-        "total": total,
-        "shown_limit": uploads.PREVIEW_ROWS,
+        "view_links": view_links,
+        "only_changed": only_changed,
+        "only_changed_url": table.url(
+            drop={"only_changed", "page"}, add=[] if only_changed else [("only_changed", "1")]
+        ),
+        "any_unfilled": any(column.name not in filled for column in shown if not column.is_key),
         "mode_label": upload.get_mode_display(),
         "mode_help": Upload.MODE_HELP[upload.mode],
         "dates": [{**item, "day": date.fromisoformat(item["date"])} for item in upload.dates],
-        "has_changes": upload.has_changes or len(upload.dates) > 1,
+        "dates_table": dates_table,
     }
     return table_response(
-        request, table, "findata/upload_preview.html", "findata/partials/values_table.html", context
+        request,
+        table,
+        "findata/upload_preview.html",
+        "findata/partials/preview_table.html",
+        context,
     )
 
 
-def _tab_counts(upload: Upload) -> list[tuple[str, int]]:
-    """(tab, rows) for the preview tabs; a periodic report adds "Per date"."""
-    counts = [("new", upload.added), ("changed", upload.changed), ("deleted", upload.deleted)]
-    return counts + ([("dates", len(upload.dates))] if upload.dates else [])
+def _dates_table(request, upload: Upload) -> RowsTable | None:
+    """The "per date" summary of a periodic upload with several As-of dates: a small fixed
+    table (no sort or filters: its clicks would clash with the rows table), with its own CSV."""
+    if len(upload.dates) < 2:
+        return None
+    rows = [
+        {
+            **item,
+            "day": date.fromisoformat(item["date"]),
+            "note": "" if item["existing"] else "new date",
+        }
+        for item in upload.dates
+    ]
+    fixed = {"sortable": False, "filterable": False}
+    columns = [
+        Column("day", "As-of date", type=DATE, **fixed),
+        Column("note", "", **fixed),
+        Column("added", "New", type=NUMBER, **fixed),
+        Column("changed", "Changed", type=NUMBER, **fixed),
+        Column("deleted", "Removed", type=NUMBER, **fixed),
+        Column("existing", "Saved before", type=NUMBER, **fixed),
+    ]
+    return RowsTable(
+        QueryDict(),
+        rows,
+        columns,
+        table_id="findata-dates",
+        base_url=request.path,
+        default_sort=(),
+        noun="dates",
+        page_sizes=(1000,),
+        csv_params=(("part", "dates"),),
+        push_url=False,
+        density_switch=False,
+        border_toggle=False,
+        sticky_header=False,
+    )
+
+
+def _preview_csv_value(column: DatasetColumn):
+    """CSV cell of a preview row: "Delhi → Mumbai" when the cell changes, else its value."""
+    name = browse.attr(column)
+
+    def value(row):
+        new = getattr(row, name)
+        if column.name not in row._changed:
+            return new
+        old = browse.shown(column, (row._old or {}).get(column.name))
+        return f"{old} → {uploads.display(new)}"
+
+    return value
+
+
+def _decorate_preview_row(row, shown: list[DatasetColumn], filled: set[str]) -> None:
+    """The row's cells for the template: text, and for a changed cell its old value. A column
+    the file doesn't fill is marked (its saved value stays)."""
+    row.status = row._status  # templates can't read names that start with _
+    row.as_of = getattr(row, AS_OF, None)
+    row.status_label = PREVIEW_STATUS_LABELS[row._status]
+    row.status_tip = PREVIEW_STATUS_TIPS[row._status]
+    cells = []
+    for column in shown:
+        value = getattr(row, browse.attr(column))
+        cell = {
+            "name": browse.attr(column),
+            "text": "" if value is None or value == "" else uploads.display(value),
+            "right": column.data_type in (DatasetColumn.INTEGER, DatasetColumn.DECIMAL),
+            "kind": "",
+            "old": "",
+            "tip": "",
+        }
+        if column.name in row._changed:
+            old = browse.shown(column, (row._old or {}).get(column.name))
+            new = uploads.display(value)
+            cell.update(kind="changed", old=old, text=new, tip=f"was {old}, now {new}")
+        elif column.name not in filled and row._status in (uploads.CHANGED, uploads.UNCHANGED):
+            cell.update(kind="unfilled", tip="Not in this file: the saved value stays")
+        cells.append(cell)
+    row.cells = cells
 
 
 @require_POST

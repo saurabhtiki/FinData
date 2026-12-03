@@ -184,7 +184,12 @@
   <p>FinData checks every row and shows you what <em>will</em> happen, before anything is saved. For example:</p>
   <p class="ex">12 new · 3 changed (old → new) · 2 will be deleted</p>
   <ol class="steps">
-    <li><strong>Read the summary.</strong> Do the numbers look right? Open the "changed" list to see old and new values side by side.</li>
+    <li><strong>Read the summary.</strong> Do the numbers look right?</li>
+    <li><strong>Look at the rows.</strong> The table below lists every row, with a colour for each:
+      green = new, yellow cell = changes (<s>Cash</s> → <b>Cash box</b>), red and crossed out = deleted, grey = unchanged,
+      grey italics = saved but not in your file (Add / update keeps it). The buttons above the table
+      (<b class="btn">All</b> <b class="btn">New</b> <b class="btn">Changed</b> …) show one kind at a time.
+      <b>Only changed columns</b> hides the columns where nothing changes. Search, sort, pages and CSV download work as on the Data screen.</li>
     <li>If everything looks good, press <b class="btn">Confirm</b>. The data is saved.</li>
     <li>If something looks wrong, press <b class="btn">← Change mapping</b> to go back, or <b class="btn">Cancel</b> to stop. <strong>Nothing is saved.</strong></li>
   </ol>
