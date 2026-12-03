@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading comes from 
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 12 done: the preview lists every row (preview table `_preview_<id>`, built in `upload.stage`, read via `browse.preview_model`) with buttons All/New/Changed/Deleted/Unchanged/Not in file, yellow old → new cells, "Only changed columns", CSV. 289 normal + 12 e2e tests pass. Next: Phase 13, on-screen editing (one recipe → several datasets is on hold).
+Phase 13 done: on-screen editing. Data tab "Edit rows": a per-person draft (Upload source "screen", mode "edits", status "draft", table `_edits_<id>`, engine `edits.py`). Review builds the stage table and `_drop_<id>`, then the usual preview / confirm / undo. 319 normal + 13 e2e tests pass. Next: plan the next phase (one recipe → several datasets is on hold).

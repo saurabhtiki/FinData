@@ -56,6 +56,7 @@
     <li><a href="#reports">Periodic reports (as-of date)</a></li>
     <li><a href="#sources">Database &amp; API as a source</a></li>
     <li><a href="#browse">View data &amp; changes</a></li>
+    <li><a href="#rows">Add, change or delete rows on screen</a></li>
     <li><a href="#undo">Undo a mistake</a></li>
     <li><a href="#edit">Edit or delete a dataset</a></li>
     <li><a href="#help">Common messages</a></li>
@@ -261,6 +262,21 @@
     <li><strong>Row history:</strong> open one row to see everything that ever happened to it.</li>
     <li><b class="btn">Recent uploads</b> (top of the Datasets page): every upload for the whole company, newest first.</li>
   </ul>
+</section>
+
+<section id="rows">
+  <h2>Add, change or delete rows on screen</h2>
+  <p>For a small fix you don't need a file. On a dataset's <b>Data</b> tab, switch on <b class="btn">Edit rows</b>. For example, to fix one city:</p>
+  <p class="ex">Edit on row C001 → City: <s>Delhi</s> Mumbai → Keep this change → Review &amp; save → Confirm</p>
+  <ol class="steps">
+    <li><strong>One row:</strong> <b class="btn">Edit</b> opens a form with one box per column (date picker, numbers, Yes / No). For a linked column such as Account code, type a code or a name and pick it from the list (<code>A100 · Cash in hand</code>). <b class="btn">Delete</b> marks the row to delete. <b class="btn">+ Add row</b> types in a new row.</li>
+    <li><strong>Many rows:</strong> tick them on the left. <b class="btn">Delete ticked</b> marks them all, and <b class="btn">Set a column…</b> gives one column the same value in each ticked row, e.g. Region = West. After ticking a whole page you can tick <b>all rows that match your filter</b> (up to 10,000).</li>
+    <li><strong>Nothing is saved yet.</strong> A yellow bar counts your edits: <span class="ex">5 changes not saved</span>. Edited rows show an <b>edited</b> badge (hover it to see the new values), and rows to delete show <b>to delete</b>. <b class="btn">Undo edit</b> takes one row out of your edits.</li>
+    <li>Press <b class="btn">Review &amp; save</b>. You get the same preview as an upload (green new, yellow old → new, red deleted). Press <b class="btn">Confirm</b> to save, <b class="btn">← Back to editing</b> to change more, or <b class="btn">Discard edits</b> to throw them away.</li>
+  </ol>
+  <p>The saved edits appear in History as <b>Screen edits</b>, with the change log, and can be undone like any upload. Your edits wait until you save or discard them, even after you log out, and other people don't see them.</p>
+  <div class="warn">If a dataset is usually filled by <b>Full refresh</b> or a recipe, the next upload may overwrite edits made here. FinData shows this warning when you switch on Edit rows.</div>
+  <div class="tip">Changing a key (e.g. A100 → A101) deletes the old row and adds a new one, so FinData asks you to tick “Yes, change the key”. A row that other data uses (e.g. an account used in Sales) can't be deleted or get a new key. In a periodic report, edits go into the As-of date shown on the Data tab.</div>
 </section>
 
 <section id="undo">

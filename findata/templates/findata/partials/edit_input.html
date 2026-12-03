@@ -1,0 +1,15 @@
+{% comment %}One typed input of the row form / "Set a column". Needs `f` (edit_forms.field).{% endcomment %}
+{% if f.input_type == "yesno" %}
+  <select name="{{ f.input_name }}" class="select select-sm w-full{% if f.error %} select-error{% endif %}" title="{{ f.tip }}">
+    {% if not f.required %}<option value="">(blank)</option>{% endif %}
+    <option{% if f.value == "Yes" %} selected{% endif %}>Yes</option>
+    <option{% if f.value == "No" %} selected{% endif %}>No</option>
+  </select>
+{% else %}
+  <input type="{{ f.input_type }}" name="{{ f.input_name }}" value="{{ f.value }}"{% if f.step %} step="{{ f.step }}"{% endif %}{% if f.required %} required{% endif %}
+         class="input input-sm w-full{% if f.error %} input-error{% endif %}" title="{{ f.tip }}"
+         {% if f.pick_url %}list="pick-{{ f.input_name }}" autocomplete="off" placeholder="Type a code or name"
+         hx-get="{{ f.pick_url }}" hx-trigger="input changed delay:250ms, focus once" hx-target="#pick-{{ f.input_name }}" hx-swap="innerHTML" hx-push-url="false" hx-indicator="this"{% endif %}>
+  {% if f.pick_url %}<datalist id="pick-{{ f.input_name }}"></datalist>{% endif %}
+{% endif %}
+{% if f.error %}<p class="mt-1 text-xs text-error">{{ f.error }}</p>{% endif %}

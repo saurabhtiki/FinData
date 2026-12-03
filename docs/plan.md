@@ -1,6 +1,14 @@
 # Phase 13: Edit rows on screen (add, change, delete)
 
-**Status: planned, grill-me done** (waiting for the go-ahead to build).
+**Status: built and tested** (319 normal + 13 e2e).
+After `/code-review`:
+- Editing one cell no longer rewrites a date-time column (the form has no seconds, so 10:30:45 was saved as 10:30).
+- "Set a column" on every matching row leaves rows marked to delete as "to delete".
+- Problems found at Review name rows by their key ("is in rows C1, C2"), with "Remove from draft".
+- Edits that no longer fit a changed column type give a clear problem, not an error page.
+- Two clicks at once can't start two drafts (the dataset row is locked while the draft is made).
+- A periodic Add with a bad As-of date is refused. A key retyped only in other capitals (c001 → C001) gets a message instead of nothing.
+- Not changed: drafts are never cleaned up by age (decision 2). Deleting a dataset drops its drafts' tables.
 Phase 12 plan: `docs/plan-phase-12.md`. "One recipe → several datasets" stays **on hold**.
 
 ## Context

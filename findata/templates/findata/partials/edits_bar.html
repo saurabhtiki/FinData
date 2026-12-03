@@ -1,0 +1,32 @@
+{% comment %}Data screen, above the table: the "Edit rows" switch, the overwrite warning and the "not saved" bar.{% endcomment %}
+{% load humanize %}
+{% if can_upload %}
+  <div class="mb-3 flex flex-wrap items-center gap-3">
+    <label class="flex cursor-pointer items-center gap-2 text-sm font-medium" title="Add, change and delete rows on this screen. Changes are saved only when you press Review &amp; save.">
+      <input type="checkbox" class="toggle toggle-sm toggle-primary"{% if editing %} checked{% endif %} onchange="window.location = this.checked ? '{{ edit_on_url|escapejs }}' : '{{ edit_off_url|escapejs }}'">
+      Edit rows
+    </label>
+    {% if editing and edit_warning %}<span role="alert" class="alert alert-warning alert-soft px-3 py-1 text-sm"><span>{{ edit_warning }}</span></span>{% endif %}
+  </div>
+  {% if draft %}
+    {% with total=draft_counts.add|add:draft_counts.change|add:draft_counts.delete %}
+      <div role="alert" class="alert alert-warning mb-3 flex flex-wrap items-center justify-between gap-2">
+        <span><strong>{{ total|intcomma }} change{{ total|pluralize }} not saved</strong>
+          <span class="text-sm opacity-80">· {{ draft_counts.add|intcomma }} new · {{ draft_counts.change|intcomma }} changed · {{ draft_counts.delete|intcomma }} to delete</span></span>
+        <span class="flex flex-wrap gap-2">
+          {% if not editing %}<a class="btn btn-sm btn-ghost" href="{{ edit_on_url }}" title="Turn on Edit rows to see which rows you edited">Show my edits</a>{% endif %}
+          <form method="post" action="{% url 'findata:edit_discard' dataset.id %}" onsubmit="return confirm('Throw away all {{ total }} unsaved change{{ total|pluralize }}? Nothing in {{ dataset.name|escapejs }} changes.')">
+            {% csrf_token %}<input type="hidden" name="back" value="{{ back }}">
+            <button class="btn btn-sm btn-ghost" title="Throw your edits away. Nothing is saved.">Discard</button>
+          </form>
+          <form method="post" action="{% url 'findata:edit_review' dataset.id %}" x-data="{ busy: false }" @submit="busy = true">
+            {% csrf_token %}<input type="hidden" name="back" value="{{ back }}">
+            <button class="btn btn-sm btn-primary" :disabled="busy{% if not total %} || true{% endif %}" title="See every edited row (old → new) before saving. Nothing is saved until you press Confirm there.">
+              <span x-show="busy" class="loading loading-spinner loading-xs"></span>Review &amp; save
+            </button>
+          </form>
+        </span>
+      </div>
+    {% endwith %}
+  {% endif %}
+{% endif %}

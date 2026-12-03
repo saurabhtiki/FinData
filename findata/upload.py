@@ -272,9 +272,14 @@ def _json(columns, alias: str) -> sql.Composable:
 
 
 def drop_work_tables(upload: Upload) -> None:
-    """The upload's stage and preview tables, if there."""
-    for table in (upload.stage_table, upload.preview_table):
+    """The upload's stage and preview tables (and the keys screen edits delete), if there."""
+    for table in (upload.stage_table, upload.preview_table, upload.deletes_table):
         _run(sql.SQL("DROP TABLE IF EXISTS {}").format(_ident(upload.dataset, table)))
+
+
+def drop_draft_table(upload: Upload) -> None:
+    """Screen edits: the table of edits not saved yet (kept while the preview is open)."""
+    _run(sql.SQL("DROP TABLE IF EXISTS {}").format(_ident(upload.dataset, upload.edits_table)))
 
 
 def _lock(dataset: Dataset) -> None:
@@ -316,10 +321,16 @@ def latest_done(dataset: Dataset) -> Upload | None:
 
 
 def sweep_stale() -> None:
-    """Uploads left half-way for a day: drop their stage table and file."""
-    for old in Upload.objects.filter(
-        status__in=[Upload.MAPPING, Upload.PREVIEW], created_at__lt=timezone.now() - STALE_AFTER
-    ).select_related("dataset"):
+    """Uploads left half-way for a day: drop their stage table and file. Screen edits stay until
+    they are saved or discarded."""
+    for old in (
+        Upload.objects.filter(
+            status__in=[Upload.MAPPING, Upload.PREVIEW],
+            created_at__lt=timezone.now() - STALE_AFTER,
+        )
+        .exclude(source_kind=Upload.SCREEN)
+        .select_related("dataset")
+    ):
         cancel(old)
         logger.info("Cleaned up unfinished upload %s", old.id)
 
@@ -361,8 +372,12 @@ class Plan:
         return _ident(self.dataset, upload.stage_table)
 
     def in_scope(self, upload: Upload, alias: str) -> sql.Composable:
-        """Saved rows this upload may remove: all of them (Full refresh), or only those of the
-        dates in the upload (periodic reports)."""
+        """Saved rows this upload may remove: all of them (Full refresh), only those of the
+        dates in the upload (periodic reports), or the rows deleted on screen (screen edits)."""
+        if upload.mode == Upload.EDITS:
+            return sql.SQL("EXISTS (SELECT 1 FROM {} d WHERE {})").format(
+                _ident(self.dataset, upload.deletes_table), _match(self.keys, "d", alias)
+            )
         if not self.by_date:
             return sql.SQL("TRUE")
         return sql.SQL("{} IN (SELECT DISTINCT {} FROM {})").format(
@@ -627,14 +642,17 @@ def _check(upload: Upload, plan: Plan, mode: str, cells_ok: bool) -> list[dict]:
                     rows[0],
                 )
             )
-        if mode == Upload.ADD_UPDATE:
+        if mode in (Upload.ADD_UPDATE, Upload.EDITS):
+            # A saved row that is deleted in the same screen edits frees its value.
+            kept = plan.in_scope(upload, "t") if mode == Upload.EDITS else sql.SQL("FALSE")
             for row_no, shown in _run(
                 sql.SQL(
                     "SELECT s._row_no, s.{name}::text FROM {stage} s JOIN {target} t "
                     "ON {same} WHERE NOT ({key}) "
-                    "AND NOT EXISTS (SELECT 1 FROM {stage} s2 WHERE {key2}) "
+                    "AND NOT EXISTS (SELECT 1 FROM {stage} s2 WHERE {key2}) AND NOT {kept} "
                     "ORDER BY 1 LIMIT %s"
                 ).format(
+                    kept=kept,
                     name=name,
                     stage=stage_table,
                     target=plan.target,
@@ -700,18 +718,20 @@ def _check(upload: Upload, plan: Plan, mode: str, cells_ok: bool) -> list[dict]:
                 )
             )
 
-    # 4. Full refresh: rows it would delete that another dataset still uses.
+    # 4. Full refresh / screen edits: rows it would delete that another dataset still uses.
     # (Skipped while some keys are unreadable: those rows would look "deleted".)
-    if mode == Upload.FULL_REFRESH and len(plan.keys) == 1 and cells_ok:
+    if mode in (Upload.FULL_REFRESH, Upload.EDITS) and len(plan.keys) == 1 and cells_ok:
         key = sql.Identifier(plan.keys[0].name)
         for link in plan.dataset.linked_from.select_related("dataset"):
             other = link.dataset
             for shown, uses in _run(
                 sql.SQL(
                     "SELECT t.{key}::text, count(*) FROM {target} t JOIN {other} o "
-                    "ON o.{link} = t.{key} WHERE NOT EXISTS (SELECT 1 FROM {stage} s WHERE {match}) "
+                    "ON o.{link} = t.{key} WHERE {scope} "
+                    "AND NOT EXISTS (SELECT 1 FROM {stage} s WHERE {match}) "
                     "GROUP BY t.{key} ORDER BY 1 LIMIT %s"
                 ).format(
+                    scope=plan.in_scope(upload, "t"),
                     key=key,
                     target=plan.target,
                     other=sql.Identifier(other.schema, other.table_name),
@@ -721,13 +741,18 @@ def _check(upload: Upload, plan: Plan, mode: str, cells_ok: bool) -> list[dict]:
                 ),
                 (MAX_PROBLEMS,),
             ):
-                found.append(
-                    problem(
+                if mode == Upload.EDITS:
+                    text = (
+                        f"“{shown}” can't be deleted: {other.name} uses it in {uses:,} row(s). "
+                        f"Remove those {other.name} rows first."
+                    )
+                else:
+                    text = (
                         f"“{shown}” isn't in the file, so Full refresh would delete it, but "
                         f"{other.name} uses it in {uses:,} row(s). Keep it in the file, or "
                         f"remove those {other.name} rows first."
                     )
-                )
+                found.append(problem(text, key=shown))
     return found
 
 
@@ -768,7 +793,7 @@ def _count(upload: Upload, plan: Plan, mode: str) -> None:
     scope = plan.in_scope(upload, "t")
     existing = _run(sql.SQL("SELECT count(*) FROM {} t WHERE {}").format(plan.target, scope))[0][0]
     deleted = 0
-    if _replaces(mode):
+    if replaces(mode):
         deleted = _run(
             sql.SQL(
                 "SELECT count(*) FROM {target} t WHERE {scope} AND NOT EXISTS "
@@ -784,9 +809,10 @@ def _count(upload: Upload, plan: Plan, mode: str) -> None:
     upload.deleted, upload.existing = deleted, existing
 
 
-def _replaces(mode: str) -> bool:
-    """Does this mode remove saved rows that aren't in the upload?"""
-    return mode in (Upload.FULL_REFRESH, Upload.DATES)
+def replaces(mode: str) -> bool:
+    """Does this mode remove saved rows that aren't in the upload? (Screen edits: only the rows
+    deleted on screen, see Plan.in_scope.)"""
+    return mode in (Upload.FULL_REFRESH, Upload.DATES, Upload.EDITS)
 
 
 def _date_counts(upload: Upload, plan: Plan) -> list[dict]:
@@ -823,7 +849,9 @@ def _date_counts(upload: Upload, plan: Plan) -> list[dict]:
             scope=plan.in_scope(upload, "t"),
         )
     ):
-        by_day[day].update(existing=existing, deleted=deleted)
+        # A date with only deleted rows (screen edits) has no rows in the stage table.
+        counts = by_day.setdefault(day, {"rows": 0, "added": 0, "changed": 0})
+        counts.update(existing=existing, deleted=deleted)
     return [{"date": day.isoformat(), **counts} for day, counts in sorted(by_day.items())]
 
 
@@ -899,7 +927,7 @@ def _build_preview(upload: Upload, plan: Plan, mode: str) -> None:
         ).format(
             preview=preview,
             names=names,
-            status=sql.Literal(DELETED if _replaces(mode) else KEPT),
+            status=sql.Literal(DELETED if replaces(mode) else KEPT),
             cells=sql.SQL(", ").join(sql.Identifier("t", column.name) for column in columns),
             target=target,
             scope=plan.in_scope(upload, "t"),
@@ -933,7 +961,7 @@ def preview_summary(upload: Upload) -> PreviewSummary:
     counted again on every page; only its changed lines are read for the changed columns."""
     preview = _ident(upload.dataset, upload.preview_table)
     kept = 0
-    if not _replaces(upload.mode):  # saved rows the file doesn't have: Add / update keeps them
+    if not replaces(upload.mode):  # saved rows the file doesn't have: Add / update keeps them
         kept = upload.existing - upload.changed - upload.unchanged
     counts = {
         NEW: upload.added,
@@ -1018,7 +1046,7 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
             if reason:
                 logger.warning("Upload %s refused at confirm: %s", upload.id, reason)
                 raise UploadProblems([problem(f"{reason} Upload the file again.")])
-            full = _replaces(upload.mode)
+            full = replaces(upload.mode)
             if full:
                 _run(
                     log
@@ -1078,6 +1106,7 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
                 (upload.id,),
             )
             drop_work_tables(upload)
+            drop_draft_table(upload)
             upload.status = Upload.DONE
             upload.user = user or upload.user
             upload.confirmed_at = timezone.now()
@@ -1094,15 +1123,17 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
 
 
 def reopen(upload: Upload) -> None:
-    """Back from the preview to the mapping: the stage and preview tables go, the file stays."""
+    """Back from the preview to the mapping: the stage and preview tables go, the file stays.
+    Screen edits go back to editing: the draft stays."""
     drop_work_tables(upload)
-    upload.status = Upload.MAPPING
+    upload.status = Upload.DRAFT if upload.is_screen else Upload.MAPPING
     upload.save(update_fields=["status"])
 
 
 def cancel(upload: Upload) -> None:
-    if upload.status in (Upload.MAPPING, Upload.PREVIEW):
+    if upload.status in (Upload.DRAFT, Upload.MAPPING, Upload.PREVIEW):
         drop_work_tables(upload)
+        drop_draft_table(upload)
         upload.status = Upload.CANCELLED
         upload.save(update_fields=["status"])
     _remove_file(upload)
@@ -1340,7 +1371,7 @@ def remove_date(dataset: Dataset, day: date, user: str) -> Upload:
 
 def forget_dataset(dataset: Dataset) -> None:
     """Before a dataset is deleted: its change log rows and unfinished stage tables."""
-    for upload in dataset.uploads.filter(status__in=[Upload.MAPPING, Upload.PREVIEW]):
+    for upload in dataset.uploads.filter(status__in=[Upload.DRAFT, Upload.MAPPING, Upload.PREVIEW]):
         cancel(upload)
     changes = _ident(dataset, CHANGES)
     if _run(sql.SQL("SELECT to_regclass(%s)"), (f'"{dataset.schema}"."{CHANGES}"',))[0][0]:

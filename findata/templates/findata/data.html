@@ -23,6 +23,16 @@
     <a class="btn btn-sm" href="{% url 'findata:data' dataset.id %}" title="Show every row of {{ dataset.name }}">Show all rows</a>
   </div>
 {% endif %}
+{% include "findata/partials/edits_bar.html" %}
 <div x-data>{% include "findata/partials/data_table.html" %}</div>
 {% include "findata/partials/row_history_dialog.html" %}
+{% if editing %}
+<dialog id="findata-row-form" class="modal" aria-labelledby="findata-row-form-title">
+  <div class="modal-box max-w-3xl">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" title="Close" aria-label="Close">✕</button></form>
+    <div id="findata-row-form-body"><span class="loading loading-spinner loading-sm" aria-label="Loading"></span></div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endif %}
 {% endblock %}

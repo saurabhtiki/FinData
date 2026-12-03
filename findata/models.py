@@ -170,7 +170,9 @@ class Upload(models.Model):
     (the old / new values themselves live in the company's schema, table _changes)."""
 
     MAPPING, PREVIEW, DONE, CANCELLED, UNDONE = "mapping", "preview", "done", "cancelled", "undone"
+    DRAFT = "draft"  # screen edits not saved yet (Phase 13)
     STATUS_CHOICES = [
+        (DRAFT, "Editing on screen"),
         (MAPPING, "Mapping columns"),
         (PREVIEW, "Waiting for confirm"),
         (DONE, "Saved"),
@@ -179,11 +181,13 @@ class Upload(models.Model):
     ]
     ADD_UPDATE, FULL_REFRESH = "add_update", "full_refresh"
     DATES, REMOVE_DATE = "dates", "remove_date"  # periodic reports
+    EDITS = "edits"  # rows added, changed or deleted on the Data screen
     MODE_CHOICES = [
         (ADD_UPDATE, "Add / update"),
         (FULL_REFRESH, "Full refresh"),
         (DATES, "Replace dates"),
         (REMOVE_DATE, "Remove a date"),
+        (EDITS, "Screen edits"),
     ]
     MODE_HELP = {
         ADD_UPDATE: "Adds new rows and updates changed ones. Rows not in your file are kept. "
@@ -193,14 +197,16 @@ class Upload(models.Model):
         DATES: "Each As-of date in the upload is replaced: rows of that date not in your file are "
         "removed. Other dates are not touched.",
         REMOVE_DATE: "Every row of one As-of date was removed.",
+        EDITS: "Rows added, changed or deleted on the Data screen. Only those rows change.",
     }
 
-    FILE, SQLITE, SERVER, API = "file", "sqlite", "server", "api"
+    FILE, SQLITE, SERVER, API, SCREEN = "file", "sqlite", "server", "api", "screen"
     SOURCE_CHOICES = [
         (FILE, "File"),
         (SQLITE, "SQLite file"),
         (SERVER, "Database server"),
         (API, "API"),
+        (SCREEN, "Typed on screen"),
     ]
 
     dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="uploads")
@@ -269,12 +275,28 @@ class Upload(models.Model):
         return f"_preview_{self.id}"
 
     @property
+    def edits_table(self) -> str:
+        """Screen edits not saved yet: one line per row (key, add / change / delete, cells)."""
+        return f"_edits_{self.id}"
+
+    @property
+    def deletes_table(self) -> str:
+        """Screen edits under review: the keys of the rows to delete."""
+        return f"_drop_{self.id}"
+
+    @property
+    def is_screen(self) -> bool:
+        return self.source_kind == self.SCREEN
+
+    @property
     def has_changes(self) -> bool:
         return bool(self.added or self.changed or self.deleted)
 
     @property
     def needs_delete_tick(self) -> bool:
         """Full refresh that deletes more than half the saved rows: ask once more."""
+        if self.mode == self.EDITS:  # each deleted row was picked one by one
+            return False
         return self.deleted > 0 and self.deleted * 2 > self.existing
 
 

@@ -1,7 +1,24 @@
-<tr>
-  {% for cell in row.cells %}<td class="{% if forloop.first %}dt-sticky {% endif %}{% if cell.right %}text-right tabular-nums {% endif %}max-w-72 truncate" data-dt-col="{{ cell.name }}">{% if cell.url %}<a class="link link-hover link-primary" href="{{ cell.url }}" title="{{ cell.tip }}">{{ cell.text }}</a>{% else %}<span title="{{ cell.text }}">{{ cell.text }}</span>{% endif %}</td>{% endfor %}
+<tr class="{% if row.edit_action == 'delete' %}bg-error/10 text-error line-through{% elif row.edit_action %}bg-warning/10{% endif %}">
+  {% if editing %}<td class="dt-lead dt-sticky"><input type="checkbox" name="row_tick" value="{{ row.key_json }}" x-model="ticked" @change="all = false" class="checkbox checkbox-xs" aria-label="Tick this row"></td>{% endif %}
+  {% for cell in row.cells %}<td class="{% if forloop.first %}dt-sticky {% if editing %}dt-after-lead {% endif %}{% endif %}{% if cell.right %}text-right tabular-nums {% endif %}max-w-72 truncate" data-dt-col="{{ cell.name }}">{% if cell.url %}<a class="link link-hover link-primary" href="{{ cell.url }}" title="{{ cell.tip }}">{{ cell.text }}</a>{% else %}<span title="{{ cell.text }}">{{ cell.text }}</span>{% endif %}</td>{% endfor %}
   <td data-dt-col="_updated_at" class="whitespace-nowrap text-base-content/70" title="{{ row.changed_tip }}">{{ row.last_changed|date:"d-m-Y H:i" }}</td>
-  <td class="text-right"><button type="button" class="btn btn-ghost btn-xs" title="Everything that happened to this row: when it was added, each change (old → new) and who uploaded it"
+  <td class="whitespace-nowrap text-right no-underline">
+    {% if row.edit_action %}<span class="badge badge-xs {% if row.edit_action == 'delete' %}badge-error{% else %}badge-warning{% endif %} badge-soft" title="{{ row.edit_tip }}">{% if row.edit_action == 'delete' %}to delete{% else %}edited{% endif %}</span>{% endif %}
+    {% if editing %}
+      {% if row.edit_action %}
+        <form method="post" action="{% url 'findata:edit_forget' dataset.id %}" class="inline">{% csrf_token %}<input type="hidden" name="key" value="{{ row.key_json }}"><input type="hidden" name="back" value="{{ back }}">
+          <button class="btn btn-ghost btn-xs" title="Take this row out of your edits: it stays as saved">Undo edit</button></form>
+      {% endif %}
+      {% if row.edit_action != 'delete' %}
+        <button type="button" class="btn btn-ghost btn-xs" title="Change this row's values"
+            hx-get="{% url 'findata:edit_row' dataset.id %}?key={{ row.key_json|urlencode }}&back={{ back|urlencode }}" hx-target="#findata-row-form-body" hx-swap="innerHTML" hx-push-url="false"
+            onclick="document.getElementById('findata-row-form').showModal()">Edit</button>
+        <form method="post" action="{% url 'findata:edit_delete' dataset.id %}" class="inline" onsubmit="return confirm('Mark this row to delete? It goes only when you save your edits.')">{% csrf_token %}<input type="hidden" name="keys" value="{{ row.key_json }}"><input type="hidden" name="back" value="{{ back }}">
+          <button class="btn btn-ghost btn-xs text-error" title="Mark this row to delete (saved only with Review &amp; save)">Delete</button></form>
+      {% endif %}
+    {% endif %}
+    <button type="button" class="btn btn-ghost btn-xs" title="Everything that happened to this row: when it was added, each change (old → new) and who uploaded it"
       hx-get="{% url 'findata:row_history' dataset.id %}?key={{ row.key_json|urlencode }}" hx-target="#findata-row-history-body" hx-swap="innerHTML" hx-push-url="false"
-      onclick="document.getElementById('findata-row-history').showModal()">History</button></td>
+      onclick="document.getElementById('findata-row-history').showModal()">History</button>
+  </td>
 </tr>

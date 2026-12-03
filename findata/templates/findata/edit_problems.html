@@ -1,0 +1,12 @@
+{% extends base_template %}
+{% block title %}Edits can't be saved · {{ dataset.name }}{% endblock %}
+{% block content %}
+<div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">Your edits can't be saved yet</h1>
+    <p class="max-w-2xl text-sm text-base-content/70">{{ count }} problem{{ count|pluralize }}. Nothing was saved and your edits are kept. Fix the rows on the Data screen, or take a row out of your edits, then press <strong>Review &amp; save</strong> again.</p>
+  </div>
+  <a class="btn btn-sm btn-primary" href="{% url 'findata:data' dataset.id %}?edit=1" title="Back to the Data screen to fix the rows">← Back to editing</a>
+</div>
+<div x-data>{% include "findata/partials/edit_problems_table.html" %}</div>
+{% endblock %}

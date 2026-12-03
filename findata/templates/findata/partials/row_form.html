@@ -1,0 +1,33 @@
+{% comment %}The Add / Edit row form, drawn inside the #findata-row-form pop-up.{% endcomment %}
+{% if message %}
+  <div role="alert" class="alert alert-info alert-soft"><span>{{ message }}</span></div>
+{% else %}
+  <h3 id="findata-row-form-title" class="mb-1 text-lg font-semibold">{% if adding %}Add a row{% else %}Edit row{% endif %} · {{ dataset.name }}</h3>
+  <p class="mb-3 text-xs text-base-content/60">Nothing is saved yet: this goes into your edits until you press <strong>Review &amp; save</strong>.{% if as_of %} As-of date <strong>{{ as_of }}</strong>.{% endif %}</p>
+  <form hx-post="{% url 'findata:edit_row' dataset.id %}" hx-target="#findata-row-form-body" hx-swap="innerHTML" hx-push-url="false" x-data="{ busy: false }" @submit="busy = true" @htmx:after-request="busy = false">
+    {% csrf_token %}
+    <input type="hidden" name="key" value="{{ key_json }}">
+    <input type="hidden" name="as_of" value="{{ as_of|default:'' }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    {% if refused %}<div role="alert" class="alert alert-error alert-soft mb-3 py-2 text-sm"><span>{{ refused }}</span></div>{% elif has_errors %}<div role="alert" class="alert alert-error alert-soft mb-3 py-2 text-sm"><span>Some values need a fix: see the red notes below.</span></div>{% endif %}
+    <div class="grid gap-x-4 sm:grid-cols-2">
+      {% for f in fields %}
+        <fieldset class="fieldset py-1">
+          <legend class="fieldset-legend py-1"><span title="{{ f.tip }}">{{ f.label }}{% if f.required %} <span class="text-error" title="Required">*</span>{% endif %}</span>{% if f.is_key %} <span class="badge badge-ghost badge-xs" title="Part of the row's key. Changing it deletes this row and adds a new one.">key</span>{% endif %}</legend>
+          {% include "findata/partials/edit_input.html" %}
+        </fieldset>
+      {% endfor %}
+    </div>
+    {% if needs_key_ok %}
+      <label class="mt-2 flex items-center gap-2 rounded-box bg-warning/15 p-2 text-sm" title="A new key means a new row: the old row is deleted and a new one is added with these values">
+        <input type="checkbox" name="key_ok" value="yes" class="checkbox checkbox-warning checkbox-sm"> Yes, change the key
+      </label>
+    {% endif %}
+    <div class="modal-action">
+      <button type="button" class="btn btn-ghost" onclick="this.closest('dialog').close()" title="Close without changing anything">Cancel</button>
+      <button class="btn btn-primary" :disabled="busy" title="Add this to your edits. Nothing is saved until Review &amp; save.">
+        <span x-show="busy" class="loading loading-spinner loading-sm"></span>{% if adding %}Add to my edits{% else %}Keep this change{% endif %}
+      </button>
+    </div>
+  </form>
+{% endif %}

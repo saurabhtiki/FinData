@@ -23,9 +23,10 @@ from django_datatable.datatable import (
     table_response,
 )
 
-from . import api_source, browse, conf
+from . import api_source, browse, conf, edits
 from . import company as companies
 from . import upload as uploads
+from .edit_forms import field as edit_field
 from .models import Dataset, DatasetColumn, DbConnection, Upload
 from .schema_builder import AS_OF
 from .views import _own_dataset, company_required
@@ -96,9 +97,24 @@ def _cell_text(value) -> str:
     return "" if value is None or value == "" else uploads.display(value)
 
 
-def _decorate_rows(dataset: Dataset, columns: list[DatasetColumn], page) -> None:
-    """Gives each row on the page its cells (with link names and links), its key for History
-    and the upload that last changed it."""
+def _edit_tip(action: str, cells: dict, columns: list[DatasetColumn]) -> str:
+    """The hover text of an "edited" badge, e.g. "Will be: City Mumbai · Region West"."""
+    if action == edits.DELETE:
+        return "Will be deleted when you save your edits"
+    by_name = {column.name: column for column in columns}
+    parts = [
+        f"{by_name[name].label} {browse.shown(by_name[name], value)}"
+        for name, value in cells.items()
+        if name in by_name
+    ]
+    return "Will be: " + " · ".join(parts) if parts else "Edited"
+
+
+def _decorate_rows(
+    dataset: Dataset, columns: list[DatasetColumn], page, draft: Upload | None = None
+) -> None:
+    """Gives each row on the page its cells (with link names and links), its key for History,
+    the upload that last changed it, and its edit not saved yet (if any)."""
     rows = list(page)
     names, target_keys = {}, {}
     for column in columns:
@@ -131,7 +147,8 @@ def _decorate_rows(dataset: Dataset, columns: list[DatasetColumn], page) -> None
                 )
             cells.append(cell)
         row.cells = cells
-        row.key_json = browse.key_json(browse.row_key(dataset, row))
+        row.key = browse.row_key(dataset, row)
+        row.key_json = browse.key_json(row.key)
         row.last_changed = row._updated_at  # templates can't read names starting with _
         batch = batches.get(row._batch_id)
         row.changed_tip = (
@@ -139,17 +156,20 @@ def _decorate_rows(dataset: Dataset, columns: list[DatasetColumn], page) -> None
             if batch
             else "Last changed time"
         )
+    pending = edits.entries(draft, [row.key for row in rows]) if draft else {}
+    for row in rows:
+        action, cells = pending.get(edits.key_match(row.key), ("", {}))
+        row.edit_action = action
+        row.edit_tip = _edit_tip(action, cells, columns) if action else ""
 
 
-@require_GET
-@company_required()
-def data(request, pk: int):
-    dataset = _own_dataset(request, pk)
-    columns = list(dataset.columns.select_related("references"))
+def data_table(params, dataset: Dataset, columns: list[DatasetColumn], path: str):
+    """The Data tab's table: (table, As-of date, loaded dates, one key). Also used by the bulk
+    edits ("Tick all 240 rows that match your filter") with the same filters."""
     queryset = browse.rows(dataset)
     loaded, as_of, one_key = [], None, None
-    if request.GET.get("key"):  # one row, e.g. the account a Sales line links to
-        one_key = browse.read_key(dataset, request.GET["key"])
+    if params.get("key"):  # one row, e.g. the account a Sales line links to
+        one_key = browse.read_key(dataset, params["key"])
         if one_key is None:
             raise Http404("That row's key isn't one of this dataset's keys.")
         queryset = queryset.filter(
@@ -157,10 +177,10 @@ def data(request, pk: int):
         )
     if dataset.is_snapshot:
         loaded = [day for day, _ in uploads.loaded_dates(dataset)]
-        as_of = _pick_as_of(request.GET.get("as_of", ""), loaded)
+        as_of = _pick_as_of(params.get("as_of", ""), loaded)
         queryset = queryset.filter(**{AS_OF: as_of}) if as_of else queryset.none()
     table = DataTable(
-        request.GET,
+        params,
         queryset,
         _data_columns(columns),
         table_id="findata-data",
@@ -169,17 +189,34 @@ def data(request, pk: int):
             browse.attr(column) for column in columns if column.data_type == DatasetColumn.TEXT
         ],
         search_placeholder="Find a row",
-        base_url=request.path,
-        keep=("as_of", "key"),
+        base_url=path,
+        keep=("as_of", "key", "edit"),
         noun="rows",
         default_per_page=50,
         column_toggle=True,
     )
+    return table, as_of, loaded, one_key
+
+
+def _user(request) -> str:
+    user = getattr(request, "user", None)
+    return user.get_username() if user is not None and user.is_authenticated else ""
+
+
+@require_GET
+@company_required()
+def data(request, pk: int):
+    dataset = _own_dataset(request, pk)
+    columns = list(dataset.columns.select_related("references"))
+    table, as_of, loaded, one_key = data_table(request.GET, dataset, columns, request.path)
     if table.wants_csv:
         suffix = f"_{as_of.isoformat()}" if as_of else ""
         logger.info("%s downloaded the rows of %s", request.user, dataset.name)
         return table.csv_response(filename=f"{dataset.table_name}{suffix}.csv")
-    _decorate_rows(dataset, columns, table.page)
+    can_upload = companies.can_upload(request)
+    editing = can_upload and request.GET.get("edit") == "1"
+    draft = edits.draft_of(dataset, _user(request)) if can_upload else None
+    _decorate_rows(dataset, columns, table.page, draft)
     context = page_context(request, dataset, "data")
     context.update(
         table=table,
@@ -188,7 +225,23 @@ def data(request, pk: int):
         as_of_loaded=as_of in loaded,
         one_key=browse.key_text(dataset, one_key) if one_key else "",
         empty_text=(f"No rows for {as_of:%d-%m-%Y}." if as_of else "No rows yet."),
+        editing=editing,
+        draft=draft,
+        draft_counts=edits.counts(draft) if draft else None,
+        edit_on_url=table.url(drop={"edit"}, add=[("edit", "1")]),
+        edit_off_url=table.url(drop={"edit"}),
+        # where the edit forms send you back to: this page, with its filters and page
+        back="?" + request.GET.urlencode() if request.GET else "?edit=1",
     )
+    if editing:
+        context.update(
+            edit_warning=edits.overwrite_warning(dataset),
+            set_fields=[
+                edit_field(column, prefix="set_") for column in columns if not column.is_key
+            ],
+            max_ticked=edits.MAX_TICKED,
+            can_add=not dataset.is_snapshot or as_of is not None,
+        )
     return table_response(
         request, table, "findata/data.html", "findata/partials/data_table.html", context
     )

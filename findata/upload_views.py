@@ -99,6 +99,11 @@ def _own_upload(request, upload_id: int) -> Upload:
     )
 
 
+def _editing_url(upload: Upload) -> str:
+    """The Data screen in editing mode, where screen edits are made."""
+    return reverse("findata:data", args=[upload.dataset_id]) + "?edit=1"
+
+
 def dates_text(upload: Upload) -> str:
     """The As-of dates an upload touched: "31-03-2026", or "3 dates: 31-01-2026 – 31-03-2026"."""
     days = [date.fromisoformat(item["date"]) for item in upload.dates]
@@ -584,11 +589,14 @@ def preview(request, upload_id: int):
             "Upload %s: preview out of date (%s), back to the mapping", upload.id, reason
         )
         uploads.reopen(upload)
+        if upload.is_screen:
+            messages.warning(request, f"{reason} Your edits are kept: press “Review & save” again.")
+            return redirect(_editing_url(upload))
         messages.warning(request, f"{reason} Press “Next: preview” to make the preview again.")
         return redirect("findata:upload_map", upload.id)
     summary = uploads.preview_summary(upload)
     counts = summary.counts
-    replaces = upload.mode in (Upload.FULL_REFRESH, Upload.DATES)
+    replaces = uploads.replaces(upload.mode)
     views = [
         (key, label, tip)
         for key, label, tip in PREVIEW_VIEWS
@@ -789,6 +797,8 @@ def confirm(request, upload_id: int):
             return redirect("findata:upload_preview", upload.id)
         if upload.status == Upload.MAPPING:  # the preview was out of date
             return redirect("findata:upload_map", upload.id)
+        if upload.status == Upload.DRAFT:  # screen edits: the preview was out of date
+            return redirect(_editing_url(upload))
         return redirect("findata:history", upload.dataset_id)
     when = f" ({dates_text(upload)})" if upload.dates else ""
     messages.success(
@@ -805,6 +815,8 @@ def cancel(request, upload_id: int):
     upload = _own_upload(request, upload_id)
     uploads.cancel(upload)
     messages.info(request, f"Cancelled. Nothing in {upload.dataset.name} was changed.")
+    if upload.is_screen:
+        return redirect("findata:data", upload.dataset_id)
     return redirect("findata:datasets")
 
 

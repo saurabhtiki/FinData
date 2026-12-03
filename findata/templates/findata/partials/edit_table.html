@@ -1,0 +1,96 @@
+{% comment %}
+  The Data table with "Edit rows" on: tick boxes on the left, Add row, and for ticked rows
+  "Delete ticked" and "Set a column…". Built from django-datatable's own parts (toolbar, head
+  cells with lead_column, pager), like its list_table.html. Ticks are per page; after ticking a
+  whole page, "Tick all N rows that match" sends the table's filters instead of the keys.
+{% endcomment %}
+{% load humanize %}
+<div id="{{ table.table_id }}" class="dt-wrap" hx-target="#{{ table.table_id }}" hx-swap="outerHTML" hx-indicator="this"
+     x-data="{ ticked: [], all: false, onPage: {{ table.page|length }}, setCol: '' }">
+  <div class="mb-2 flex min-h-9 flex-wrap items-center gap-2">
+    {% if can_add %}
+      <button type="button" class="btn btn-sm btn-primary" title="Type a new row into {{ dataset.name }}"
+              hx-get="{% url 'findata:edit_row' dataset.id %}?as_of={{ as_of|date:'Y-m-d' }}&back={{ back|urlencode }}" hx-target="#findata-row-form-body" hx-swap="innerHTML" hx-push-url="false"
+              onclick="document.getElementById('findata-row-form').showModal()">+ Add row</button>
+    {% else %}
+      <span class="btn btn-sm btn-disabled" title="Pick an As-of date first: new rows go into that date">+ Add row</span>
+    {% endif %}
+    <template x-if="ticked.length">
+      <div class="flex flex-wrap items-center gap-2 rounded-box bg-base-100 px-2 py-1 shadow-sm">
+        <span class="text-sm font-medium" x-text="(all ? '{{ table.page.paginator.count|intcomma }}' : ticked.length) + ' ticked'"></span>
+        <button type="button" class="btn btn-xs" title="Give one column the same value in every ticked row" @click="$refs.setDialog.showModal()">Set a column…</button>
+        <form method="post" action="{% url 'findata:edit_delete' dataset.id %}" @submit="if (!confirm('Mark ' + (all ? '{{ table.page.paginator.count }}' : ticked.length) + ' row(s) to delete? They go only when you save your edits.')) $event.preventDefault()">
+          {% csrf_token %}
+          <input type="hidden" name="back" value="{{ back }}">
+          <input type="hidden" name="filters" value="{{ table.filter_query }}">
+          <input type="hidden" name="all" :value="all ? '1' : ''">
+          <template x-for="key in ticked"><input type="hidden" name="keys" :value="key"></template>
+          <button class="btn btn-xs btn-error btn-soft" title="Mark the ticked rows to delete (saved only with Review &amp; save)">Delete ticked</button>
+        </form>
+        <button type="button" class="btn btn-ghost btn-xs" title="Untick every row" @click="ticked = []; all = false">Clear</button>
+      </div>
+    </template>
+    {% if table.page.paginator.count > table.page|length %}
+      <span x-show="ticked.length && ticked.length === onPage" x-cloak class="text-sm">
+        <template x-if="!all"><button type="button" class="link link-primary" @click="all = true"{% if table.page.paginator.count > max_ticked %} disabled title="At most {{ max_ticked|intcomma }} rows at once: narrow the filter"{% else %} title="Tick every row that passes the search and filters, on every page"{% endif %}>Tick all {{ table.page.paginator.count|intcomma }} rows that match your filter</button></template>
+        <template x-if="all"><span>All {{ table.page.paginator.count|intcomma }} matching rows are ticked.</span></template>
+      </span>
+    {% endif %}
+  </div>
+
+  {% if table.has_any_rows %}
+    {% include "django_datatable/toolbar.html" %}
+    <div class="dt-scroll overflow-x-auto rounded-box bg-base-100{% if table.sticky_header %} dt-scroll-sticky{% endif %}">
+      <table class="table table-sm data-table{% if table.striped %} table-zebra{% endif %}{% if table.bordered %} dt-bordered{% endif %}">
+        <thead><tr>
+          <th class="dt-lead dt-sticky"><input type="checkbox" class="checkbox checkbox-xs" aria-label="Tick every row on this page" title="Tick every row on this page"
+              :checked="onPage && ticked.length === onPage"
+              @change="ticked = $event.target.checked ? [...$root.querySelectorAll('input[name=row_tick]')].map(box => box.value) : []; all = false"></th>
+          {% include "django_datatable/head_cells.html" with lead_column=True %}<th class="text-right">Actions</th>
+        </tr></thead>
+        <tbody>
+          {% for row in table.page %}
+            {% include "findata/partials/data_row.html" %}
+          {% empty %}
+            <tr><td colspan="{{ table.columns|length|add:2 }}" class="py-6 text-center text-base-content/70">Nothing matches your filters. <a href="{{ table.clear_all_url }}" hx-get="{{ table.clear_all_url }}" hx-push-url="true" class="link link-primary" title="Remove every filter and the search">Clear all filters</a></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% include "django_datatable/pager.html" %}
+  {% else %}
+    <div role="alert" class="alert alert-soft alert-info"><span>{{ empty_text }} Use <strong>+ Add row</strong> to type one in.</span></div>
+  {% endif %}
+
+  <dialog x-ref="setDialog" class="modal" aria-labelledby="findata-set-title">
+    <div class="modal-box">
+      <h3 id="findata-set-title" class="mb-1 text-lg font-semibold">Set a column</h3>
+      <p class="mb-3 text-sm text-base-content/70">One value for every ticked row (<span x-text="all ? '{{ table.page.paginator.count|intcomma }}' : ticked.length"></span>). Nothing is saved until <strong>Review &amp; save</strong>.</p>
+      <form method="post" action="{% url 'findata:edit_set' dataset.id %}" class="space-y-3">
+        {% csrf_token %}
+        <input type="hidden" name="back" value="{{ back }}">
+        <input type="hidden" name="filters" value="{{ table.filter_query }}">
+        <input type="hidden" name="all" :value="all ? '1' : ''">
+        <template x-for="key in ticked"><input type="hidden" name="keys" :value="key"></template>
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">Column</legend>
+          <select name="column" class="select select-sm w-full" x-model="setCol" required title="Key columns can't be set for many rows: each row needs its own key">
+            <option value="">Pick a column…</option>
+            {% for f in set_fields %}<option value="{{ f.name }}">{{ f.label }}</option>{% endfor %}
+          </select>
+        </fieldset>
+        {% for f in set_fields %}
+          <fieldset class="fieldset" x-show="setCol === '{{ f.name }}'" x-cloak :disabled="setCol !== '{{ f.name }}'">
+            <legend class="fieldset-legend"><span title="{{ f.tip }}">New {{ f.label }}</span> <span class="text-xs font-normal text-base-content/60">{{ f.type_label }}{% if not f.required %} · leave empty for blank{% endif %}</span></legend>
+            {% include "findata/partials/edit_input.html" %}
+          </fieldset>
+        {% endfor %}
+        <div class="modal-action">
+          <button type="button" class="btn btn-ghost" @click="$refs.setDialog.close()">Cancel</button>
+          <button class="btn btn-primary" :disabled="!setCol" title="Put this value into your edits for every ticked row">Set it</button>
+        </div>
+      </form>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+  </dialog>
+</div>

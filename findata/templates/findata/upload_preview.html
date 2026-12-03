@@ -2,9 +2,9 @@
 {% load humanize %}
 {% block title %}Preview · {{ dataset.name }}{% endblock %}
 {% block content %}
-{% include "findata/partials/steps.html" with step=3 %}
+{% if not upload.is_screen %}{% include "findata/partials/steps.html" with step=3 %}{% endif %}
 <div class="mb-4">
-  <h1 class="text-2xl font-semibold tracking-tight">Check before saving</h1>
+  <h1 class="text-2xl font-semibold tracking-tight">{% if upload.is_screen %}Check your edits{% else %}Check before saving{% endif %}</h1>
   <p class="text-sm text-base-content/70"><strong>{{ upload.file_name }}</strong> → {{ dataset.name }} · <span class="tooltip" data-tip="{{ mode_help }}"><span class="badge badge-sm badge-soft">{{ mode_label }}</span></span> · nothing is saved until you press Confirm.</p>
 </div>
 
@@ -15,7 +15,7 @@
 <div class="stats stats-vertical mb-4 w-full border border-base-300 bg-base-100 sm:stats-horizontal">
   <div class="stat" title="Rows in the file that aren't saved yet"><div class="stat-title">New</div><div class="stat-value text-success">{{ upload.added|intcomma }}</div></div>
   <div class="stat" title="Saved rows whose values change"><div class="stat-title">Changed</div><div class="stat-value text-warning">{{ upload.changed|intcomma }}</div></div>
-  <div class="stat" title="{% if upload.mode == 'full_refresh' %}Saved rows not in the file: Full refresh deletes them{% elif upload.mode == 'dates' %}Saved rows of these dates that aren't in the file are removed{% else %}Add / update never deletes rows{% endif %}"><div class="stat-title">Deleted</div><div class="stat-value text-error">{{ upload.deleted|intcomma }}</div></div>
+  <div class="stat" title="{% if upload.mode == 'full_refresh' %}Saved rows not in the file: Full refresh deletes them{% elif upload.mode == 'dates' %}Saved rows of these dates that aren't in the file are removed{% elif upload.mode == 'edits' %}Rows you marked to delete{% else %}Add / update never deletes rows{% endif %}"><div class="stat-title">Deleted</div><div class="stat-value text-error">{{ upload.deleted|intcomma }}</div></div>
   <div class="stat" title="Rows in the file that match the saved rows exactly"><div class="stat-title">Unchanged</div><div class="stat-value text-base-content/50">{{ upload.unchanged|intcomma }}</div></div>
 </div>
 
@@ -41,8 +41,13 @@
       <span><strong>This deletes {{ upload.deleted|intcomma }} of {{ upload.existing|intcomma }} saved rows{% if upload.mode == 'dates' %} of these dates{% endif %}.</strong> Yes, delete {{ upload.deleted|intcomma }} rows.</span>
     </label>
   {% endif %}
-  <a href="{% url 'findata:upload_map' upload.id %}" class="btn btn-ghost" title="Go back and change the mapping or the mode">← Change mapping</a>
-  <button formaction="{% url 'findata:upload_cancel' upload.id %}" class="btn btn-ghost" title="Stop here. Nothing is saved.">Cancel</button>
+  {% if upload.is_screen %}
+    <button formaction="{% url 'findata:edit_back' upload.id %}" class="btn btn-ghost" title="Back to the Data screen to change more. Your edits are kept.">← Back to editing</button>
+    <button formaction="{% url 'findata:upload_cancel' upload.id %}" class="btn btn-ghost" title="Throw your edits away. Nothing is saved." onclick="return confirm('Throw away all your edits? Nothing is saved.')">Discard edits</button>
+  {% else %}
+    <a href="{% url 'findata:upload_map' upload.id %}" class="btn btn-ghost" title="Go back and change the mapping or the mode">← Change mapping</a>
+    <button formaction="{% url 'findata:upload_cancel' upload.id %}" class="btn btn-ghost" title="Stop here. Nothing is saved.">Cancel</button>
+  {% endif %}
   {% if upload.has_changes %}
     <button formaction="{% url 'findata:upload_confirm' upload.id %}" class="btn btn-primary" :disabled="!ok || busy" title="Save these changes. You can undo this upload later from History.">
       <span x-show="busy" class="loading loading-spinner loading-sm"></span>Confirm

@@ -76,8 +76,8 @@ FINDATA = {
 8. New datasets from a database (server or SQLite file), with keys and links (done).
 9. Periodic reports: expected-dates schedule (daily / weekly / monthly, every N), set while defining the dataset (done).
 10. Transform Data recipes (done). 11. Row picker and odd-values screens (done).
-12. Preview shows every row, with colours and filter buttons (`plan.md`).
-13. On-screen editing: add, change and delete rows; bulk delete; "set a column for all". Saved through the same preview, change log and undo.
+12. Preview shows every row, with colours and filter buttons. Done (`plan-phase-12.md`).
+13. On-screen editing: add, change and delete rows; bulk delete; "set a column for all". Saved through the same preview, change log and undo. Done (`plan.md`).
 On hold: one recipe → several datasets.
 
 Every phase: plan → questions (grill-me) → user confirms → build → test.

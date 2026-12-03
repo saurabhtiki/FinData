@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import api_views, browse_views, db_views, recipe_views, upload_views, views
+from . import api_views, browse_views, db_views, edit_views, recipe_views, upload_views, views
 
 app_name = "findata"
 
@@ -20,6 +20,15 @@ urlpatterns = [
     path("<int:pk>/changes/", browse_views.changes, name="changes"),
     path("<int:pk>/row-history/", browse_views.row_history, name="row_history"),
     path("uploads/", browse_views.recent_uploads, name="recent_uploads"),
+    path("<int:pk>/edits/row/", edit_views.row_form, name="edit_row"),
+    path("<int:pk>/edits/delete/", edit_views.delete_rows, name="edit_delete"),
+    path("<int:pk>/edits/set/", edit_views.set_column, name="edit_set"),
+    path("<int:pk>/edits/forget/", edit_views.forget, name="edit_forget"),
+    path("<int:pk>/edits/review/", edit_views.review, name="edit_review"),
+    path("<int:pk>/edits/problems/", edit_views.problems, name="edit_problems"),
+    path("<int:pk>/edits/discard/", edit_views.discard, name="edit_discard"),
+    path("<int:pk>/edits/pick/<int:column_id>/", edit_views.pick, name="edit_pick"),
+    path("uploads/<int:upload_id>/back-to-editing/", edit_views.back_to_editing, name="edit_back"),
     path("<int:pk>/edit/", views.edit, name="edit"),
     path("<int:pk>/delete/", views.delete, name="delete"),
     path("<int:pk>/template/", views.template, name="template"),
