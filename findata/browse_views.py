@@ -7,7 +7,7 @@ from datetime import date
 from urllib.parse import urlencode
 
 from django.db.models.functions import Coalesce
-from django.http import Http404, StreamingHttpResponse
+from django.http import Http404, HttpRequest, StreamingHttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
@@ -165,11 +165,13 @@ def _decorate_rows(
 
 def data_table(params, dataset: Dataset, columns: list[DatasetColumn], path: str):
     """The Data tab's table: (table, As-of date, loaded dates, one key). Also used by the bulk
-    edits ("Tick all 240 rows that match your filter") with the same filters."""
+    edits ("Tick all 240 rows that match your filter") with the same filters. Given the
+    request (not its GET), the table remembers its filters in the session."""
+    query = params.GET if isinstance(params, HttpRequest) else params
     queryset = browse.rows(dataset)
     loaded, as_of, one_key = [], None, None
-    if params.get("key"):  # one row, e.g. the account a Sales line links to
-        one_key = browse.read_key(dataset, params["key"])
+    if query.get("key"):  # one row, e.g. the account a Sales line links to
+        one_key = browse.read_key(dataset, query["key"])
         if one_key is None:
             raise Http404("That row's key isn't one of this dataset's keys.")
         queryset = queryset.filter(
@@ -177,7 +179,7 @@ def data_table(params, dataset: Dataset, columns: list[DatasetColumn], path: str
         )
     if dataset.is_snapshot:
         loaded = [day for day, _ in uploads.loaded_dates(dataset)]
-        as_of = _pick_as_of(params.get("as_of", ""), loaded)
+        as_of = _pick_as_of(query.get("as_of", ""), loaded)
         queryset = queryset.filter(**{AS_OF: as_of}) if as_of else queryset.none()
     table = DataTable(
         params,
@@ -208,7 +210,7 @@ def _user(request) -> str:
 def data(request, pk: int):
     dataset = _own_dataset(request, pk)
     columns = list(dataset.columns.select_related("references"))
-    table, as_of, loaded, one_key = data_table(request.GET, dataset, columns, request.path)
+    table, as_of, loaded, one_key = data_table(request, dataset, columns, request.path)
     if table.wants_csv:
         suffix = f"_{as_of.isoformat()}" if as_of else ""
         logger.info("%s downloaded the rows of %s", request.user, dataset.name)
@@ -333,7 +335,7 @@ def changes(request, pk: int):
         columns.append(Column("as_of", "As-of date", type=DATE))
     columns.append(Column("detail", "What changed", sortable=False, filterable=False))
     table = DataTable(
-        request.GET,
+        request,
         queryset,
         columns,
         table_id="findata-changes",
@@ -413,7 +415,7 @@ def recent_uploads(request):
     )
     names = dict(Dataset.objects.filter(company_key=current.key).values_list("id", "name"))
     table = DataTable(
-        request.GET,
+        request,
         queryset,
         [
             Column("when", "When", type=DATE),

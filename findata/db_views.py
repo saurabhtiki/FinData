@@ -67,7 +67,7 @@ def connections(request):
         for item in DbConnection.objects.filter(company_key=request.findata_company.key)
     ]
     table = RowsTable(
-        request.GET,
+        request,
         rows,
         [
             Column("name", "Name"),

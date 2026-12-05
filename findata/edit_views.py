@@ -278,7 +278,7 @@ def problems(request, pk: int):
     if draft is None or not draft.problems:
         return redirect(reverse("findata:data", args=[dataset.id]) + "?edit=1")
     table = RowsTable(
-        request.GET,
+        request,
         draft.problems,
         [Column("key", "Row"), Column("text", "Problem")],
         table_id="findata-edit-problems",

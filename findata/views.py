@@ -117,7 +117,7 @@ def datasets(request):
             }
         )
     table = RowsTable(
-        request.GET,
+        request,
         rows,
         [
             Column("name", "Dataset"),

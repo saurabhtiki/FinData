@@ -504,7 +504,7 @@ def _straight_to_preview(upload: Upload):
 
 def _problems_page(request, upload: Upload, problems: list[dict]):
     table = RowsTable(
-        request.GET,
+        request,
         problems,
         [
             Column("row", "Result row" if upload.from_database else "Row", type=NUMBER),
@@ -849,7 +849,7 @@ def history(request, pk: int):
         for item in dataset.uploads.exclude(status=Upload.CANCELLED)
     ]
     table = RowsTable(
-        request.GET,
+        request,
         rows,
         [
             Column("when", "When", type=DATE),
@@ -967,7 +967,7 @@ def dates(request, pk: int):
             }
         )
     table = RowsTable(
-        request.GET,
+        request,
         rows,
         [
             Column("date", "As-of date", type=DATE),
