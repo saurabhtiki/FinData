@@ -438,6 +438,22 @@ def recent_uploads(request):
         base_url=request.path,
         noun="uploads",
         default_per_page=50,
+        formats=[
+            {
+                "apply_to": "row",
+                "when": [["status", "in", [Upload.DRAFT, Upload.MAPPING, Upload.PREVIEW]]],
+                "fill": "warning",
+                "note": "Not saved yet",
+            },
+            {
+                "apply_to": "deleted",
+                "when": [["deleted", ">", 0]],
+                "icon": "red",
+                "note": "Rows were deleted",
+            },
+            {"apply_to": "added", "bar": "success"},
+        ],
+        format_legend=True,
     )
     context = {
         "base_template": conf.get("BASE_TEMPLATE"),
