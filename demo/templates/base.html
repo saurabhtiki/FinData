@@ -1,4 +1,4 @@
-{% load static %}<!doctype html>
+{% load static findata_tags %}<!doctype html>
 <html lang="en" data-theme="findata">
 <head>
   <meta charset="utf-8">
@@ -6,8 +6,8 @@
   <title>{% block title %}Demo{% endblock %} · FinData demo</title>
   <link href="{% static 'css/tailwind.css' %}?v={{ css_version }}" rel="stylesheet">
   <script src="{% static 'vendor/htmx-2.0.6.min.js' %}"></script>
-  <link href="{% static 'django_datatable/datatable.css' %}" rel="stylesheet">
-  <script defer src="{% static 'django_datatable/datatable.js' %}"></script>
+  <link href="{% static 'django_datatable/datatable.css' %}?v={% datatable_version %}" rel="stylesheet">
+  <script defer src="{% static 'django_datatable/datatable.js' %}?v={% datatable_version %}"></script>
   {% block extra_head %}{% endblock %}
   <script defer src="{% static 'vendor/alpine-3.14.9.min.js' %}"></script>
   <style>[x-cloak]{display:none!important}</style>

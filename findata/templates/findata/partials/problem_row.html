@@ -1,1 +1,1 @@
-<tr><td class="w-16 text-right tabular-nums">{{ row.row|default:"—" }}</td><td class="max-w-40 truncate" title="The row's key">{{ row.key|default:"—" }}</td><td>{{ row.text }}</td></tr>
+{% load datatable %}<tr {% dt_row row %}><td {% dt_cell row "row" "w-16 text-right tabular-nums" %}>{{ row.row|default:"—" }}</td><td {% dt_cell row "key" "max-w-40 truncate" %} title="The row's key">{{ row.key|default:"—" }}</td><td {% dt_cell row "text" %}>{{ row.text }}</td></tr>

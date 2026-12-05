@@ -1,6 +1,6 @@
 {% comment %}Fallback page frame, used only when the host sets no FINDATA["BASE_TEMPLATE"].
 Loads the libraries from a CDN. Hosts should point BASE_TEMPLATE at their own base.html.{% endcomment %}
-{% load static %}<!doctype html>
+{% load static findata_tags %}<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -9,8 +9,8 @@ Loads the libraries from a CDN. Hosts should point BASE_TEMPLATE at their own ba
   <link href="https://cdn.jsdelivr.net/npm/daisyui@5.0.43/daisyui.css" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.11"></script>
   <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.6/dist/htmx.min.js"></script>
-  <link href="{% static 'django_datatable/datatable.css' %}" rel="stylesheet">
-  <script defer src="{% static 'django_datatable/datatable.js' %}"></script>
+  <link href="{% static 'django_datatable/datatable.css' %}?v={% datatable_version %}" rel="stylesheet">
+  <script defer src="{% static 'django_datatable/datatable.js' %}?v={% datatable_version %}"></script>
   {% block extra_head %}{% endblock %}
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
   <style>[x-cloak]{display:none!important}</style>

@@ -1,6 +1,6 @@
-<tr>
-  <td class="dt-sticky max-w-48 truncate" title="The row's key">{{ row.key|default:"—" }}</td>
-  <td>{{ row.text }}</td>
+{% load datatable %}<tr {% dt_row row %}>
+  <td {% dt_cell row "key" "dt-sticky max-w-48 truncate" %} title="The row's key">{{ row.key|default:"—" }}</td>
+  <td {% dt_cell row "text" %}>{{ row.text }}</td>
   <td class="text-right">{% if row.edit_key %}<form method="post" action="{% url 'findata:edit_forget' dataset.id %}">{% csrf_token %}<input type="hidden" name="key" value="{{ row.edit_key }}"><input type="hidden" name="to" value="problems">
     <button class="btn btn-xs" title="Take this row out of your edits and try saving the rest again">Remove from draft</button></form>{% endif %}</td>
 </tr>

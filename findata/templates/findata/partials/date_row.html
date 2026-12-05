@@ -1,8 +1,8 @@
-{% load humanize %}<tr>
-  <td class="whitespace-nowrap font-medium"><a class="link link-hover link-primary" href="{% url 'findata:data' dataset.id %}?as_of={{ row.iso }}" title="See the rows of {{ row.date|date:'d-m-Y' }}">{{ row.date|date:"d-m-Y" }}</a></td>
-  <td class="text-right tabular-nums">{{ row.rows|intcomma }}</td>
-  <td>{{ row.by|default:"—" }}</td>
-  <td class="whitespace-nowrap">{{ row.when|date:"d-m-Y H:i"|default:"—" }}</td>
+{% load humanize datatable %}<tr {% dt_row row %}>
+  <td {% dt_cell row "date" "whitespace-nowrap font-medium" %}><a class="link link-hover link-primary" href="{% url 'findata:data' dataset.id %}?as_of={{ row.iso }}" title="See the rows of {{ row.date|date:'d-m-Y' }}">{{ row.date|date:"d-m-Y" }}</a></td>
+  <td {% dt_cell row "rows" "text-right tabular-nums" %}>{{ row.rows|intcomma }}</td>
+  <td {% dt_cell row "by" %}>{{ row.by|default:"—" }}</td>
+  <td {% dt_cell row "when" "whitespace-nowrap" %}>{{ row.when|date:"d-m-Y H:i"|default:"—" }}</td>
   <td class="whitespace-nowrap text-right">
     {% if can_upload %}
       <a class="btn btn-ghost btn-xs" href="{% url 'findata:upload' dataset.id %}?as_of={{ row.iso }}" title="Upload a corrected file for {{ row.date|date:'d-m-Y' }}: it replaces this date">Replace</a>

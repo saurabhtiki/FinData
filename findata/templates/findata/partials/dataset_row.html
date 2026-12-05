@@ -1,14 +1,14 @@
-{% load humanize %}<tr>
-  <td>
+{% load humanize datatable %}<tr {% dt_row row %}>
+  <td {% dt_cell row "name" %}>
     <a class="link link-hover font-medium" href="{% url 'findata:data' row.id %}" title="Open {{ row.name }}: its rows, changes, uploads{% if row.kind == 'snapshot' %} and dates{% endif %}">{{ row.name }}</a>
     <div class="text-xs text-base-content/50" title="Table in the database">{{ row.table }}</div>
   </td>
-  <td><span class="badge badge-sm badge-soft {% if row.kind == 'master' %}badge-primary{% elif row.kind == 'transaction' %}badge-secondary{% else %}badge-accent{% endif %}">{% if row.kind == 'master' %}Master{% elif row.kind == 'transaction' %}Transaction{% else %}Periodic report{% endif %}</span></td>
-  <td class="max-w-48 truncate" title="Columns that identify one row">{{ row.key|default:"—" }}</td>
-  <td class="max-w-48 truncate" title="Values in this dataset must exist in these datasets">{{ row.links|default:"—" }}</td>
-  <td class="text-right tabular-nums">{{ row.columns }}</td>
-  <td class="text-right tabular-nums">{{ row.rows|intcomma }}</td>
-  <td class="whitespace-nowrap">{{ row.updated|date:"d-m-Y" }}</td>
+  <td {% dt_cell row "kind" %}><span class="badge badge-sm badge-soft {% if row.kind == 'master' %}badge-primary{% elif row.kind == 'transaction' %}badge-secondary{% else %}badge-accent{% endif %}">{% if row.kind == 'master' %}Master{% elif row.kind == 'transaction' %}Transaction{% else %}Periodic report{% endif %}</span></td>
+  <td {% dt_cell row "key" "max-w-48 truncate" %} title="Columns that identify one row">{{ row.key|default:"—" }}</td>
+  <td {% dt_cell row "links" "max-w-48 truncate" %} title="Values in this dataset must exist in these datasets">{{ row.links|default:"—" }}</td>
+  <td {% dt_cell row "columns" "text-right tabular-nums" %}>{{ row.columns }}</td>
+  <td {% dt_cell row "rows" "text-right tabular-nums" %}>{{ row.rows|intcomma }}</td>
+  <td {% dt_cell row "updated" "whitespace-nowrap" %}>{{ row.updated|date:"d-m-Y" }}</td>
   <td class="whitespace-nowrap text-right">
     {% if can_upload %}<a class="btn btn-primary btn-soft btn-xs" href="{% url 'findata:upload' row.id %}" title="{% if row.kind == 'snapshot' %}Pick the As-of date, then upload a file or read from a database: it replaces that date only{% else %}Upload a CSV, Excel or JSON file, or read from a database: match columns, preview, then confirm{% endif %}">Upload</a>{% endif %}
     {% if can_upload and row.pull_again == "api" %}<a class="btn btn-secondary btn-soft btn-xs" href="{% url 'findata:upload' row.id %}?tab=api&amp;again=1" title="Ask the same API as last time: type the headers (the key), then preview">Fetch again</a>{% elif can_upload and row.pull_again %}<a class="btn btn-secondary btn-soft btn-xs" href="{% url 'findata:upload' row.id %}?tab=database&amp;again=1" title="Read the same table or query from the same database as last time: type the password, then preview">Pull again</a>{% endif %}
