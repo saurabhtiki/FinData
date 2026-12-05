@@ -62,8 +62,8 @@ wheels = [
 
 [[package]]
 name = "django-datatable"
-version = "0.8.0"
-source = { git = "https://github.com/saurabhtiki/django-datatable#cc0c4394baccc69a52d67a01ef4bca7cc99d45f6" }
+version = "0.9.0"
+source = { git = "https://github.com/saurabhtiki/django-datatable#224573c87f71cfe77a829f66d3571275707b32aa" }
 dependencies = [
     { name = "django" },
 ]
