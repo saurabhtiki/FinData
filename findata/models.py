@@ -42,6 +42,10 @@ class Dataset(models.Model):
     # Odd cells (N/A in a number column), last answer per column: {"amount": "zero"}.
     # Pre-selected next time; the question is still shown.
     remembered_odd = models.JSONField(default=dict, blank=True)
+    # "Add Row ID": a row_id column that numbers itself (1, 2, 3…), for other apps to point at a
+    # row. No key: it is the key (uploads only add rows). 2+ key columns: an extra fixed number.
+    # Not with a 1-column key: that column already names the row.
+    has_row_id = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)  # the definition's last change
 
@@ -74,8 +78,37 @@ class Dataset(models.Model):
 
         return describe(self.schedule)
 
-    def key_columns(self) -> list["DatasetColumn"]:
+    def own_key_columns(self) -> list["DatasetColumn"]:
+        """The columns ticked Key (none when Row ID is the key)."""
         return [column for column in self.columns.all() if column.is_key]
+
+    def key_columns(self) -> list["DatasetColumn"]:
+        """What finds one row: the Key columns, or Row ID when no column is ticked Key."""
+        own = self.own_key_columns()
+        if not own and self.has_row_id:
+            return [self.row_id_column()]
+        return own
+
+    @property
+    def keyed_by_row_id(self) -> bool:
+        return self.has_row_id and not self.own_key_columns()
+
+    def row_id_column(self) -> "DatasetColumn":
+        """Row ID as an (unsaved) column, so screens can show, sort and filter it."""
+        return DatasetColumn(
+            id=0,
+            dataset=self,
+            name=ROW_ID,
+            label="Row ID",
+            data_type=DatasetColumn.INTEGER,
+            is_key=self.keyed_by_row_id,
+            required=True,
+            help_text="A fixed number FinData gives each row (1, 2, 3…). Other apps can point "
+            "to a row by it.",
+        )
+
+
+ROW_ID = "row_id"  # the column "Add Row ID" adds
 
 
 class DatasetColumn(models.Model):
@@ -247,6 +280,8 @@ class Upload(models.Model):
     deleted = models.PositiveIntegerField(default=0)
     unchanged = models.PositiveIntegerField(default=0)
     existing = models.PositiveIntegerField(default=0)  # rows in the table at preview time
+    # Row ID is the key: file rows exactly like a saved row (uploading again adds them twice)
+    repeated = models.PositiveIntegerField(default=0)
     # What the preview was worked out against; confirm refuses if either moved on.
     base_upload_id = models.BigIntegerField(null=True, blank=True)
     definition_at = models.DateTimeField(null=True, blank=True)

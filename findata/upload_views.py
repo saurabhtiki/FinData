@@ -31,7 +31,7 @@ from . import api_source, browse, conf, db_source, mapping, periods
 from . import company as companies
 from . import upload as uploads
 from .browse_views import FILTER_TYPES, YES_NO, page_context
-from .models import Dataset, DatasetColumn, DbConnection, Recipe, Upload
+from .models import ROW_ID, Dataset, DatasetColumn, DbConnection, Recipe, Upload
 from .schema_builder import AS_OF
 from .views import _own_dataset, _page, company_required
 
@@ -614,8 +614,11 @@ def preview(request, upload_id: int):
     columns = list(dataset.columns.all())
     shown = [
         column
-        for column in columns
-        if not only_changed or column.is_key or column.name in summary.changed_columns
+        for column in browse.with_row_id(dataset, columns)
+        if not only_changed
+        or column.is_key
+        or column.name in summary.changed_columns
+        or column.name == ROW_ID  # tells the user which saved row it is
     ]
     model = browse.preview_model(upload)
     queryset = model.objects.all() if view == "all" else model.objects.filter(_status=view)
@@ -664,7 +667,7 @@ def preview(request, upload_id: int):
     if table.wants_csv:
         logger.info("%s downloaded the preview of upload %s", _user(request), upload.id)
         return table.csv_response(filename=f"{dataset.table_name}_preview_{upload.id}.csv")
-    filled = set(upload.mapping.values())
+    filled = set(upload.mapping.values()) | {ROW_ID}  # Row ID never comes from the file
     for row in table.page:
         _decorate_preview_row(row, shown, filled)
     view_links = [

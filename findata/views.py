@@ -107,7 +107,8 @@ def datasets(request):
                 "table": f"{dataset.schema}.{dataset.table_name}",
                 "kind": dataset.kind,
                 "columns": len(columns),
-                "key": " + ".join(column.label for column in columns if column.is_key),
+                "key": " + ".join(column.label for column in columns if column.is_key)
+                or ("Row ID" if dataset.has_row_id else ""),
                 "links": ", ".join(sorted({c.references.name for c in columns if c.references_id})),
                 "linked_from": sorted({c.dataset.name for c in dataset.linked_from.all()}),
                 "rows": counts.get(dataset.table_name, 0),

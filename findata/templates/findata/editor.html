@@ -86,6 +86,11 @@
           <h2 class="font-semibold">Columns <span class="font-normal text-base-content/50" x-text="`(${columns.length})`"></span></h2>
           <p class="text-xs text-base-content/60"><strong>Key</strong> = identifies one row (e.g. Account code, or Voucher no + Line no).</p>
         </div>
+        <label class="flex w-fit cursor-pointer items-center gap-2 rounded-box border border-base-300 px-3 py-2 text-sm" :class="keyCount() === 1 && !hasRowId ? 'opacity-50 cursor-not-allowed' : ''"
+               :title="keyCount() === 1 && !hasRowId ? 'Not needed: the one Key column already names each row. Tick Key on 2+ columns, or on none, to use Row ID.' : 'Gives every row a fixed number (1, 2, 3…) that other apps can point to. Use it when no column is unique, e.g. bank entries with only Account, Date and Amount. With no Key, uploads only add rows.'">
+          <input type="checkbox" class="checkbox checkbox-sm checkbox-primary" x-model="hasRowId" :disabled="keyCount() === 1 && !hasRowId">
+          <span><strong>Add Row ID</strong> <span class="text-base-content/60" x-text="keyCount() ? '(an extra fixed number per row)' : '(becomes the key: no column needs to be unique)'"></span></span>
+        </label>
         <div class="overflow-x-auto">
           <table class="table table-sm">
             <thead>
@@ -174,6 +179,7 @@ function datasetEditor() {
   const sheets = read("fd-sheets");
   return {
     name: payload.name, kind: payload.kind, description: payload.description,
+    hasRowId: !!payload.has_row_id, savedRowId: {{ dataset.has_row_id|yesno:"true,false" }},
     schedule: findataSchedule.normalize(payload.schedule, "{{ today }}"),
     columns, rowErrors, targets: read("fd-targets"), types: read("fd-types"),
     reserved: read("fd-reserved"), sheets, sheetIndex: 0, keyNote: sheets.length ? sheets[0].key_note : "",
@@ -198,9 +204,13 @@ function datasetEditor() {
       const sheet = this.sheets[this.sheetIndex];
       this.name = sheet.name; this.columns = sheet.columns.map(prepare); this.keyNote = sheet.key_note; this.rowErrors = {};
     },
+    keyCount() { return this.columns.filter((c) => c.is_key).length; },
     warnings() {
       const found = [];
-      if (!this.columns.some((c) => c.is_key)) found.push("No key yet: tick Key on the column(s) that identify one row.");
+      if (!this.keyCount() && !this.hasRowId) found.push("No key yet: tick Key on the column(s) that identify one row, or tick Add Row ID if no column is unique.");
+      if (this.hasRowId && this.keyCount() === 1) found.push(this.savedRowId ? "This table has a Row ID. Keep 2+ key columns, or remove Row ID first (links from other apps will break)." : "Row ID isn't needed with a one-column key. Untick Add Row ID, or tick Key on 2+ columns.");
+      if (this.savedRowId && !this.hasRowId) found.push("Removing Row ID deletes every row's number: links from other apps to these rows will break.");
+      if (this.hasRowId && this.columns.some((c) => c.name === "row_id")) found.push("“row_id” is the Row ID's own column. Rename that column.");
       const names = this.columns.map((c) => c.name).filter(Boolean);
       const repeated = names.filter((n, i) => names.indexOf(n) !== i);
       if (repeated.length) found.push(`Database name used twice: ${[...new Set(repeated)].join(", ")}.`);
@@ -209,7 +219,7 @@ function datasetEditor() {
     },
     serialize() {
       const columns = this.columns.map(({ _uid, _nameTouched, ...column }) => ({ ...column, references: column.references || null }));
-      this.$refs.definition.value = JSON.stringify({ name: this.name, kind: this.kind, description: this.description, schedule: this.schedule, columns });
+      this.$refs.definition.value = JSON.stringify({ name: this.name, kind: this.kind, description: this.description, schedule: this.schedule, has_row_id: this.hasRowId, columns });
     },
   };
 }

@@ -22,7 +22,7 @@ from django.db.models import Func, OuterRef, Subquery, TextField, Value
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast
 
-from .models import Dataset, DatasetColumn, Upload
+from .models import ROW_ID, Dataset, DatasetColumn, Upload
 from .schema_builder import AS_OF, table_exists
 from .upload import CHANGES, display
 
@@ -48,7 +48,7 @@ _TAKEN = {
 }
 ACTION_LABELS = {"added": "New", "changed": "Changed", "deleted": "Deleted"}
 SYSTEM = {"_batch_id", "_updated_at", AS_OF}
-ROW_ID = "_rowid"  # PostgreSQL's ctid: unique per row, so counts and the tie-break sort are right
+_CTID = "_rowid"  # PostgreSQL's ctid: unique per row, so counts and the tie-break sort are right
 
 
 class _DecimalJSON(json.JSONDecoder):
@@ -99,11 +99,15 @@ def _table(schema: str, name: str) -> str:
 def row_model(dataset: Dataset) -> type:
     """A read-only model of the dataset's table, rebuilt when the definition changes."""
     columns = list(dataset.columns.all())
-    stamp = (dataset.updated_at, dataset.schema, dataset.table_name, len(columns))
+    stamp = (
+        dataset.updated_at, dataset.schema, dataset.table_name, len(columns), dataset.has_row_id,
+    )  # fmt: skip
     cached = _row_models.get(dataset.id)
     if cached and cached[0] == stamp:
         return cached[1]
-    fields = {ROW_ID: models.CharField(primary_key=True, db_column="ctid", max_length=40)}
+    fields = {_CTID: models.CharField(primary_key=True, db_column="ctid", max_length=40)}
+    if dataset.has_row_id:
+        fields[ROW_ID] = models.BigIntegerField(db_column=ROW_ID)
     if dataset.is_snapshot:
         fields[AS_OF] = models.DateField(db_column=AS_OF)
     for column in columns:
@@ -184,7 +188,7 @@ def preview_model(upload: Upload) -> type:
     previews of one dataset don't replace each other's model; only the newest few are kept."""
     dataset = upload.dataset
     columns = list(dataset.columns.all())
-    stamp = (dataset.updated_at, dataset.schema, len(columns))
+    stamp = (dataset.updated_at, dataset.schema, len(columns), dataset.has_row_id)
     cached = _preview_models.get(upload.id)
     if cached and cached[0] == stamp:
         return cached[1]
@@ -195,6 +199,8 @@ def preview_model(upload: Upload) -> type:
         "_changed": models.JSONField(db_column="_changed"),
         "_old": models.JSONField(null=True, db_column="_old", decoder=_DecimalJSON),
     }
+    if dataset.has_row_id:  # blank for a new row: it gets its number at Confirm
+        fields[ROW_ID] = models.BigIntegerField(null=True, db_column=ROW_ID)
     if dataset.is_snapshot:
         fields[AS_OF] = models.DateField(db_column=AS_OF)
     for column in columns:
@@ -301,7 +307,9 @@ class Labels:
     """Column name -> column, also for columns removed since ("gst_no (removed column)")."""
 
     def __init__(self, dataset: Dataset):
-        self.columns = {column.name: column for column in dataset.columns.all()}
+        self.columns = {
+            column.name: column for column in with_row_id(dataset, dataset.columns.all())
+        }
         self.order = {name: index for index, name in enumerate(self.columns)}
 
     def _in_order(self, values: dict) -> list:
@@ -334,6 +342,11 @@ class Labels:
             text = shown(column, value)
             detail.values.append(ColumnChange(self.label(name), text, text))
         return detail
+
+
+def with_row_id(dataset: Dataset, columns) -> list[DatasetColumn]:
+    """The columns a screen shows: Row ID first when the dataset has one."""
+    return ([dataset.row_id_column()] if dataset.has_row_id else []) + list(columns)
 
 
 # ---------- one row's story ----------

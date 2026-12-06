@@ -1,7 +1,7 @@
 """The dataset editor's data: checking what the user typed, saving it, and pre-filling the grid.
 
 The editor posts the whole definition as JSON, e.g.
-    {"name": "Sales", "kind": "transaction", "description": "",
+    {"name": "Sales", "kind": "transaction", "description": "", "has_row_id": false,
      "schedule": {},   (periodic reports: which As-of dates are expected, see periods.py)
      "columns": [{"id": null, "label": "Voucher no", "name": "voucher_no", "data_type": "text",
                   "decimal_places": 2, "is_key": true, "required": true, "unique": false,
@@ -16,7 +16,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from . import naming, periods
-from .models import Dataset, DatasetColumn
+from .models import ROW_ID, Dataset, DatasetColumn
 from .schema_builder import TableState, apply_changes
 
 logger = logging.getLogger(__name__)
@@ -54,7 +54,7 @@ def blank_column() -> dict:
 def blank_payload() -> dict:
     return {
         "name": "", "kind": Dataset.MASTER, "description": "", "schedule": {},
-        "columns": [blank_column()],
+        "has_row_id": False, "columns": [blank_column()],
     }  # fmt: skip
 
 
@@ -65,6 +65,7 @@ def payload_of(dataset: Dataset) -> dict:
         "kind": dataset.kind,
         "description": dataset.description,
         "schedule": dataset.schedule,
+        "has_row_id": dataset.has_row_id,
         "columns": [
             {
                 "id": column.id,
@@ -115,7 +116,7 @@ def link_targets(company_key: str, exclude: Dataset | None = None) -> list[dict]
             continue
         if dataset.is_snapshot:  # its key repeats on every As-of date, so it can't be linked
             continue
-        keys = dataset.key_columns()
+        keys = dataset.own_key_columns()  # Row ID can't be linked to (yet)
         key = keys[0] if len(keys) == 1 else None
         targets.append(
             {
@@ -151,6 +152,7 @@ def check(company_key: str, payload: dict, dataset: Dataset | None = None) -> Ch
         "kind": payload.get("kind") if payload.get("kind") in KINDS else "",
         "description": _text(payload.get("description"), 2000),
         "schedule": {},
+        "has_row_id": bool(payload.get("has_row_id")),
         "columns": [],
     }
     checked = Checked(clean)
@@ -231,12 +233,35 @@ def check(company_key: str, payload: dict, dataset: Dataset | None = None) -> Ch
         if column["references"] is not None:
             _check_link(checked, index, column, targets, dataset)
 
-    if columns_in and not any(column["is_key"] for column in clean["columns"]):
-        checked.form_errors.append(
-            "Tick Key on the column(s) that identify one row, e.g. Account code, "
-            "or Voucher no + Line no. Uploads use the key to find new and changed rows."
-        )
+    _check_row_id(checked, clean, dataset, bool(columns_in))
     return checked
+
+
+def _check_row_id(checked: Checked, clean: dict, dataset: Dataset | None, any_columns: bool):
+    """Row ID: needed when nothing is ticked Key, allowed with 2+ key columns, not with one."""
+    keys = sum(1 for column in clean["columns"] if column["is_key"])
+    if not clean["has_row_id"]:
+        if any_columns and not keys:
+            checked.form_errors.append(
+                "Tick Key on the column(s) that identify one row, e.g. Account code, or "
+                "Voucher no + Line no. If no column is unique (e.g. bank entries with only "
+                "Account, Date and Amount), tick Add Row ID instead."
+            )
+        return
+    if keys == 1:
+        had = dataset is not None and dataset.has_row_id
+        checked.form_errors.append(
+            "This table has a Row ID. Keep 2+ key columns, or remove Row ID first "
+            "(links from other apps will break)."
+            if had
+            else "Row ID can't be added when one column is the key: that column already names "
+            "each row. Untick Add Row ID, or tick Key on 2+ columns."
+        )
+    for index, column in enumerate(clean["columns"]):
+        if column["name"] == ROW_ID:
+            checked.row_error(
+                index, f"“{ROW_ID}” is the Row ID's own column. Give this column another name."
+            )
 
 
 def _check_link(checked: Checked, index: int, column: dict, targets: dict, dataset) -> None:
@@ -286,7 +311,10 @@ def _same_apart_from_schedule(dataset: Dataset, clean: dict) -> bool:
 
     def shape(payload):
         columns = [tuple(column[key] for key in _COLUMN_FIELDS) for column in payload["columns"]]
-        return payload["name"], payload["kind"], payload["description"], columns
+        return (
+            payload["name"], payload["kind"], payload["description"], payload["has_row_id"],
+            columns,
+        )  # fmt: skip
 
     return shape(saved) == shape(clean)
 
@@ -311,6 +339,7 @@ def save(company_key: str, checked: Checked, dataset: Dataset | None = None) -> 
         dataset.kind = clean["kind"]
         dataset.description = clean["description"]
         dataset.schedule = clean["schedule"]
+        dataset.has_row_id = clean["has_row_id"]
         dataset.save()
 
         existing = {column.id: column for column in dataset.columns.all()}

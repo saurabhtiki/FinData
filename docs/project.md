@@ -25,6 +25,7 @@ define datasets → upload files (CSV/Excel get a "Check rows" step: click the r
 | Company isolation | **One Postgres schema per company**: `co_acme.chart_of_accounts`, `co_acme.sales`. |
 | Definitions | **Each company defines its own datasets** (columns can differ between companies). |
 | Matching rows | Every dataset has a **key** (one or more columns, e.g. `voucher_no + line_no`). |
+| Row ID | Optional **"Add Row ID"**: a `row_id` column that numbers itself (1, 2, 3…), for other apps to point at a row. **No key**: Row ID is the key, so uploads only add rows (rows are fixed on screen), and the preview warns of rows that look like saved ones. **1 key column**: not allowed (that column already names the row). **2+ key columns**: an extra fixed number; matching stays on the key, and an updated row keeps its number. Full refresh / Replace dates on a no-key table give the re-added rows new numbers (warned in the preview). Undo puts a row back with its old number. |
 | Rows missing from a file | **User picks per upload**: *Full refresh* (missing = delete) or *Add / update only* (missing = keep). Always previewed and confirmed. |
 | Key spelling | Keys, links and Unique columns match **without case** (`ab` = `AB`); the first spelling is kept. |
 | Links (foreign keys) | Real database links. An upload is **blocked** with a clear message if a link is broken: "Sales row 45: account 4010 is not in Chart of Accounts. Upload Chart of Accounts first." |
@@ -43,6 +44,7 @@ define datasets → upload files (CSV/Excel get a "Check rows" step: click the r
   Only the structure is created; each dataset remembers its table, so the rows come with a normal upload.
 - **Copy from another company**, or start blank.
 - One grid, one row per column: `Column name | Type | Key | Required | Unique | Links to | Help text`.
+  Below the grid's header: an **Add Row ID** tick box (greyed out while exactly one column is Key).
   The user types a label ("Ledger Name"), and the app makes the database name `ledger_name`.
 - Who can define: host hook (default: Django staff users). Everyone else can only upload.
 - Download a blank Excel template for any dataset.

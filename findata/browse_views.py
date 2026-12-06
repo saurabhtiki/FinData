@@ -27,7 +27,7 @@ from . import api_source, browse, conf, edits
 from . import company as companies
 from . import upload as uploads
 from .edit_forms import field as edit_field
-from .models import Dataset, DatasetColumn, DbConnection, Upload
+from .models import ROW_ID, Dataset, DatasetColumn, DbConnection, Upload
 from .schema_builder import AS_OF
 from .views import _own_dataset, company_required
 
@@ -186,7 +186,7 @@ def data_table(params, dataset: Dataset, columns: list[DatasetColumn], path: str
         queryset,
         _data_columns(columns),
         table_id="findata-data",
-        default_sort=[browse.attr(column) for column in columns if column.is_key],
+        default_sort=[browse.attr(column) for column in dataset.key_columns()],
         search_fields=[
             browse.attr(column) for column in columns if column.data_type == DatasetColumn.TEXT
         ],
@@ -209,7 +209,7 @@ def _user(request) -> str:
 @company_required()
 def data(request, pk: int):
     dataset = _own_dataset(request, pk)
-    columns = list(dataset.columns.select_related("references"))
+    columns = browse.with_row_id(dataset, dataset.columns.select_related("references"))
     table, as_of, loaded, one_key = data_table(request, dataset, columns, request.path)
     if table.wants_csv:
         suffix = f"_{as_of.isoformat()}" if as_of else ""
@@ -239,7 +239,9 @@ def data(request, pk: int):
         context.update(
             edit_warning=edits.overwrite_warning(dataset),
             set_fields=[
-                edit_field(column, prefix="set_") for column in columns if not column.is_key
+                edit_field(column, prefix="set_")
+                for column in columns
+                if not column.is_key and column.name != ROW_ID
             ],
             max_ticked=edits.MAX_TICKED,
             can_add=not dataset.is_snapshot or as_of is not None,

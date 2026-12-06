@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading comes from 
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 13 done: on-screen editing. Data tab "Edit rows": a per-person draft (Upload source "screen", mode "edits", status "draft", table `_edits_<id>`, engine `edits.py`). Review builds the stage table and `_drop_<id>`, then the usual preview / confirm / undo. 319 normal + 13 e2e tests pass. Next: plan the next phase (one recipe → several datasets is on hold).
+Phase 14 done: optional "Add Row ID" (`row_id` identity column; it is the key when no column is Key, an extra fixed number with 2+ key columns, not allowed with 1). 340 normal + 14 e2e tests pass. Next: plan the next phase.

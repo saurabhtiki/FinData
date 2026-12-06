@@ -13,6 +13,10 @@ Example (Chart of Accounts, mode Add / update):
    then deletes, updates and adds rows. The stage table and the file are removed.
 Keys, links and Unique columns ignore capitals: acc01 matches ACC01, and the saved spelling stays.
 
+Row ID as the key (no column ticked Key, e.g. bank entries with only Account, Date, Amount):
+a file row can't name a saved row, so every row is new. The stage table has an empty row_id;
+at confirm each new row gets its number first, so the change log and Undo work by Row ID.
+
 Periodic reports (mode "Replace dates"): the As-of date is part of the key. It comes from the
 date picked for the whole file, or from a file column. Only the dates in the upload are
 replaced: rows of 31-03-2026 not in the file are removed, 28-02-2026 is never touched.
@@ -35,9 +39,10 @@ from django.utils import timezone
 from psycopg import sql
 
 from . import conf, values
-from .models import Dataset, DatasetColumn, Upload
+from .models import ROW_ID, Dataset, DatasetColumn, Upload
 from .schema_builder import (
     AS_OF,
+    ROW_ID_SPEC,
     ColumnSpec,
     TableState,
     _run,
@@ -360,12 +365,23 @@ class Plan:
 
     @property
     def keys(self) -> list[ColumnSpec]:
-        own = [column for column in self.state.columns if column.is_key]
-        return ([AS_OF_SPEC] if self.by_date else []) + own
+        return ([AS_OF_SPEC] if self.by_date else []) + self.state.match_keys
+
+    @property
+    def by_row_id(self) -> bool:
+        return self.state.keyed_by_row_id
+
+    @property
+    def stage_columns(self) -> list[ColumnSpec]:
+        """The stage table's columns: the mapped ones, plus row_id when the dataset has Row ID
+        (blank for a new row until Confirm numbers it; a row changed on screen keeps its own)."""
+        return self.mapped + ([ROW_ID_SPEC] if self.state.has_row_id else [])
 
     @property
     def all_columns(self) -> list[ColumnSpec]:
-        return ([AS_OF_SPEC] if self.by_date else []) + list(self.state.columns)
+        """The preview's columns: Row ID (if any), the As-of date, then the dataset's."""
+        row_id = [ROW_ID_SPEC] if self.state.has_row_id else []
+        return row_id + ([AS_OF_SPEC] if self.by_date else []) + list(self.state.columns)
 
     @property
     def values(self) -> list[ColumnSpec]:
@@ -565,7 +581,7 @@ def stage(upload: Upload, sheet: Sheet, mapping: dict[str, str], mode: str) -> N
                 plan.stage(upload),
                 sql.SQL(", ").join(
                     sql.SQL("{} {}").format(sql.Identifier(column.name), sql.SQL(column.pg_type))
-                    for column in plan.mapped
+                    for column in plan.stage_columns
                 ),
             )
         )
@@ -656,7 +672,7 @@ def _check(upload: Upload, plan: Plan, mode: str, cells_ok: bool) -> list[dict]:
             for row_no, shown in _run(
                 sql.SQL(
                     "SELECT s._row_no, s.{name}::text FROM {stage} s JOIN {target} t "
-                    "ON {same} WHERE NOT ({key}) "
+                    "ON {same} WHERE NOT coalesce({key}, FALSE) "
                     "AND NOT EXISTS (SELECT 1 FROM {stage} s2 WHERE {key2}) AND NOT {kept} "
                     "ORDER BY 1 LIMIT %s"
                 ).format(
@@ -815,6 +831,26 @@ def _count(upload: Upload, plan: Plan, mode: str) -> None:
         )[0][0]
     upload.added, upload.changed, upload.unchanged = added, changed, unchanged
     upload.deleted, upload.existing = deleted, existing
+    upload.repeated = _repeated(upload, plan) if plan.by_row_id and not replaces(mode) else 0
+
+
+def _repeated(upload: Upload, plan: Plan) -> int:
+    """Row ID as the key: file rows exactly like a saved row (likely the same file again)."""
+    if not plan.mapped:
+        return 0
+
+    def whole_row(alias: str) -> sql.Composable:
+        # The row as one text (blanks compare equal), so PostgreSQL can hash it: a big table is
+        # read once, not once per file row.
+        return sql.SQL("ROW({})::text").format(
+            sql.SQL(", ").join(sql.Identifier(alias, column.name) for column in plan.mapped)
+        )
+
+    return _run(
+        sql.SQL("SELECT count(*) FROM {} s WHERE {} IN (SELECT {} FROM {} t)").format(
+            plan.stage(upload), whole_row("s"), whole_row("t"), plan.target
+        )
+    )[0][0]
 
 
 def replaces(mode: str) -> bool:
@@ -1054,6 +1090,8 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
             if reason:
                 logger.warning("Upload %s refused at confirm: %s", upload.id, reason)
                 raise UploadProblems([problem(f"{reason} Upload the file again.")])
+            if plan.state.has_row_id:  # new rows get their number now, in file order,
+                _number_new_rows(plan, stage_table, not_saved)  # so the log can name them
             full = replaces(upload.mode)
             if full:
                 _run(
@@ -1076,7 +1114,7 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
             _run(
                 log
                 + sql.SQL("SELECT %s, %s, 'added', {}, NULL, {} FROM {} s WHERE {}").format(
-                    _json(plan.keys, "s"), _json(plan.mapped, "s"), stage_table, not_saved
+                    _json(plan.keys, "s"), _json(plan.stage_columns, "s"), stage_table, not_saved
                 ),
                 ids,
             )
@@ -1099,15 +1137,16 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
                     ),
                     (upload.id,),
                 )
-            names = sql.SQL(", ").join(sql.Identifier(c.name) for c in plan.mapped)
+            inserted = plan.stage_columns
+            names = sql.SQL(", ").join(sql.Identifier(c.name) for c in inserted)
             _run(
                 sql.SQL(
                     "INSERT INTO {target} ({names}, _batch_id) SELECT {s_names}, %s FROM {stage} s "
-                    "WHERE {not_saved}"
+                    "WHERE {not_saved} ORDER BY s._row_no"
                 ).format(
                     target=target,
                     names=names,
-                    s_names=sql.SQL(", ").join(sql.Identifier("s", c.name) for c in plan.mapped),
+                    s_names=sql.SQL(", ").join(sql.Identifier("s", c.name) for c in inserted),
                     stage=stage_table,
                     not_saved=not_saved,
                 ),
@@ -1128,6 +1167,19 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
         ) from error
     _remove_file(upload)
     logger.info("Upload %s into %s confirmed by %s", upload.id, plan.dataset.name, user)
+
+
+def _number_new_rows(plan: Plan, stage_table: sql.Identifier, not_saved: sql.Composable) -> None:
+    """Give each new row of the stage table its Row ID, in file order (row 1 gets the lowest)."""
+    _run(
+        sql.SQL(
+            "UPDATE {stage} s SET {row_id} = n.id FROM (SELECT o._row_no, "
+            "nextval(pg_get_serial_sequence(%s, %s)) AS id FROM (SELECT s._row_no FROM {stage} s "
+            "WHERE s.{row_id} IS NULL AND {not_saved} ORDER BY s._row_no) o) n "
+            "WHERE s._row_no = n._row_no"
+        ).format(stage=stage_table, row_id=sql.Identifier(ROW_ID), not_saved=not_saved),
+        (f'"{plan.dataset.schema}"."{plan.dataset.table_name}"', ROW_ID),
+    )
 
 
 def reopen(upload: Upload) -> None:
@@ -1197,10 +1249,11 @@ def undo(upload: Upload, user: str) -> None:
     dataset = upload.dataset
     state = TableState.of(dataset)
     changes = _ident(dataset, CHANGES)
-    keys = ([AS_OF_SPEC] if state.is_snapshot else []) + [c for c in state.columns if c.is_key]
+    keys = ([AS_OF_SPEC] if state.is_snapshot else []) + state.match_keys
     by_key = _match(keys, "t", "r")
     record = sql.SQL("NULL::{}").format(state.ident)
     all_names = ([AS_OF] if state.is_snapshot else []) + [c.name for c in state.columns]
+    all_names += [ROW_ID] if state.has_row_id else []  # a row put back keeps its number
     all_names += ["_batch_id", "_updated_at"]
     try:
         with transaction.atomic():
@@ -1322,7 +1375,7 @@ def remove_date(dataset: Dataset, day: date, user: str) -> Upload:
     """Remove every row of one As-of date. It is kept as an upload (mode "Remove a date") with
     a change log, so the history shows it and Undo puts the rows back."""
     state = TableState.of(dataset)
-    keys = [AS_OF_SPEC] + [column for column in state.columns if column.is_key]
+    keys = [AS_OF_SPEC] + state.match_keys
     shown = day.strftime("%d-%m-%Y")
     same_day = sql.SQL("{} = %s").format(sql.Identifier("t", AS_OF))
     try:

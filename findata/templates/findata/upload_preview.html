@@ -19,6 +19,13 @@
   <div class="stat" title="Rows in the file that match the saved rows exactly"><div class="stat-title">Unchanged</div><div class="stat-value text-base-content/50">{{ upload.unchanged|intcomma }}</div></div>
 </div>
 
+{% if upload.repeated %}
+  <div role="alert" class="alert alert-warning alert-soft mb-3 py-2 text-sm" title="This table has no key, so every row of the file is added as a new row"><span><strong>{{ upload.repeated|intcomma }} row{{ upload.repeated|pluralize }} in your file look{{ upload.repeated|pluralize:"s," }} exactly like rows already saved.</strong> If you uploaded this file before, they will be added twice. Cancel if that's not what you want.</span></div>
+{% endif %}
+{% if dataset.keyed_by_row_id and upload.deleted and upload.mode != 'edits' %}
+  <div role="alert" class="alert alert-warning alert-soft mb-3 py-2 text-sm" title="Row ID is this table's key, so a file can't say which saved row is which"><span><strong>Row IDs will change:</strong> the {{ upload.deleted|intcomma }} removed row{{ upload.deleted|pluralize }} come{{ upload.deleted|pluralize:"s," }} back with new numbers. Links from other apps to the old numbers will break.</span></div>
+{% endif %}
+
 {% if dates_table %}
   <details class="collapse collapse-arrow mb-4 border border-base-300 bg-base-100" title="New, changed and removed rows for each As-of date">
     <summary class="collapse-title text-sm font-medium"><strong>{{ dates|length }}</strong> As-of dates, {{ dates.0.day|date:"d-m-Y" }} – {% with final=dates|last %}{{ final.day|date:"d-m-Y" }}{% endwith %} · per date</summary>

@@ -12,6 +12,10 @@ next to the dataset, e.g. co_acme._edits_31, one line per row touched:
 Review builds the upload's stage table from the saved rows plus these cells, and a table of the
 keys to delete (_drop_31). From there it is an ordinary upload: the same checks, counts, preview,
 Confirm (change log) and Undo. Mode "Screen edits" deletes only the rows in _drop_31.
+
+Row ID as the key: rows are found by {"row_id": 57}. A new row has no number yet, so in the
+draft it gets a stand-in below zero ({"row_id": -1}, -2, …); review blanks it, and Confirm gives
+the row its real number.
 """
 
 import json
@@ -25,7 +29,7 @@ from psycopg import sql
 
 from . import browse
 from . import upload as uploads
-from .models import Dataset, DatasetColumn, Upload
+from .models import ROW_ID, Dataset, DatasetColumn, Upload
 from .schema_builder import AS_OF, _run, ensure_case_rules
 
 logger = logging.getLogger(__name__)
@@ -92,8 +96,8 @@ def saved_row(dataset: Dataset, key: dict):
     filters = {}
     for name, value in key.items():
         column = by_name.get(name)
-        if name == AS_OF:
-            filters[AS_OF] = value
+        if name == AS_OF or (name == ROW_ID and dataset.has_row_id):
+            filters[name] = value
         elif column is not None and column.data_type == DatasetColumn.TEXT:
             filters[f"{browse.attr(column)}__iexact"] = value
         elif column is not None:
@@ -104,7 +108,7 @@ def saved_row(dataset: Dataset, key: dict):
 def used_by(dataset: Dataset, keys: list[dict]) -> list[str]:
     """Why these rows can't be deleted: other datasets still link to them, e.g.
     "“C001” can't be deleted: 14 row(s) in Sales use it." [] = they can."""
-    key_columns = dataset.key_columns()
+    key_columns = dataset.own_key_columns()
     if len(key_columns) != 1 or dataset.is_snapshot or not keys:
         return []
     name = key_columns[0].name
@@ -222,6 +226,17 @@ def add_row(draft: Upload, cells: dict) -> None:
     """A new row; `cells` holds every column (key included), already converted."""
     dataset = draft.dataset
     key = key_of(dataset, cells)
+    if dataset.keyed_by_row_id:  # no number yet: a stand-in below zero, unique in the draft
+        with transaction.atomic():
+            # two adds at once (two tabs) must not get the same stand-in
+            Upload.objects.select_for_update().get(pk=draft.pk)
+            key[ROW_ID] = _next_stand_in(draft)
+            _save(
+                draft,
+                [(ADD, key, {name: value for name, value in cells.items() if name not in key})],
+            )
+        logger.info("Screen edits %s: new row %s added", draft.id, key)
+        return
     found = saved_row(dataset, key)
     if found is not None:
         shown = _key_text(dataset, browse.row_key(dataset, found))
@@ -229,6 +244,23 @@ def add_row(draft: Upload, cells: dict) -> None:
     names = set(key)
     _save(draft, [(ADD, key, {name: value for name, value in cells.items() if name not in names})])
     logger.info("Screen edits %s: row %s added", draft.id, key)
+
+
+def _next_stand_in(draft: Upload) -> int:
+    """-1, -2, … for new rows of a table keyed by Row ID (never reused within a draft)."""
+    _editable(draft)
+    return _run(
+        sql.SQL("SELECT least(coalesce(min((key->>%s)::bigint), 0), 0) - 1 FROM {}").format(
+            _edits(draft)
+        ),
+        (ROW_ID,),
+    )[0][0]
+
+
+def is_new_row(key: dict) -> bool:
+    """A row added in the draft of a table keyed by Row ID (its stand-in number is below 0)."""
+    value = key.get(ROW_ID)
+    return isinstance(value, int) and value < 0
 
 
 def change_row(draft: Upload, key: dict, cells: dict) -> None:
@@ -312,6 +344,8 @@ def entries(draft: Upload, keys: list[dict]) -> dict[str, tuple[str, dict]]:
 
 def _key_text(dataset: Dataset, key: dict) -> str:
     """e.g. C001, or C001 (31-03-2026) in a periodic report."""
+    if is_new_row(key):
+        return f"New row {-key[ROW_ID]}"
     text = browse.key_text(dataset, key)
     if dataset.is_snapshot and key.get(AS_OF):
         text += f" ({date.fromisoformat(str(key[AS_OF])[:10]):%d-%m-%Y})"
@@ -426,7 +460,7 @@ def _review(draft: Upload) -> list[str]:
     problems = _gone_or_taken(draft, plan)
     if problems:
         raise uploads.UploadProblems(problems)
-    columns = plan.mapped
+    columns = plan.stage_columns  # with row_id when Row ID is the key
     names = sql.SQL(", ").join(sql.Identifier(column.name) for column in columns)
     r_names = sql.SQL(", ").join(sql.Identifier("r", column.name) for column in columns)
     with transaction.atomic():
@@ -468,6 +502,12 @@ def _review(draft: Upload) -> list[str]:
                 "WHERE e.action = 'add'"
             ).format(stage=stage, names=names, r_names=r_names, edits=edits, target=target)
         )
+        if plan.by_row_id:  # new rows: the stand-in numbers go, Confirm gives real ones
+            _run(
+                sql.SQL("UPDATE {} SET {} = NULL WHERE {} < 0").format(
+                    stage, sql.Identifier(ROW_ID), sql.Identifier(ROW_ID)
+                )
+            )
         _run(  # the keys to delete
             sql.SQL(
                 "CREATE UNLOGGED TABLE {drop} AS SELECT {k_keys} FROM {edits} e "

@@ -44,7 +44,7 @@ def _key_from(dataset: Dataset, text: str) -> dict:
 def _picked_keys(request, dataset: Dataset) -> list[dict]:
     """The ticked rows, or every row matching the table's filters ("Tick all 240 rows")."""
     if request.POST.get("all") == "1":
-        columns = list(dataset.columns.select_related("references"))
+        columns = browse.with_row_id(dataset, dataset.columns.select_related("references"))
         params = QueryDict(request.POST.get("filters", ""))
         path = reverse("findata:data", args=[dataset.id])
         table = data_table(params, dataset, columns, path)[0]
@@ -134,8 +134,11 @@ def _save_row(request, dataset, columns, key, saved_cells, pending, cells, key_o
     draft = edits.start_draft(dataset, _user(request))
     if key is None:
         edits.add_row(draft, cells)
+        if dataset.keyed_by_row_id:
+            return "New row added to your edits. It gets its Row ID when you save."
         return f"Row {_shown_key(dataset, edits.key_of(dataset, cells))} added to your edits."
-    new_key = edits.key_of(dataset, cells)
+    # Row ID as the key: the form has no key inputs, so the row keeps its key
+    new_key = key if dataset.keyed_by_row_id else edits.key_of(dataset, cells)
     if edits.key_match(new_key) == edits.key_match(key) and new_key != key:
         raise edits.EditRefused(
             "Keys ignore capitals, so a key can't be changed only in its capitals here "
