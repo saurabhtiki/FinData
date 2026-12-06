@@ -31,7 +31,7 @@ wheels = [
 [[package]]
 name = "data-core"
 version = "0.1.0"
-source = { git = "https://github.com/saurabhtiki/data-core#c5de240594bac180a395f08cf357ec716614409b" }
+source = { git = "https://github.com/saurabhtiki/data-core#92e77867b776480f017c1c7b1965a94755b9ab34" }
 dependencies = [
     { name = "django" },
     { name = "duckdb" },

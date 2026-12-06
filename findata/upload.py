@@ -135,6 +135,12 @@ class Sheet:
     read: Callable[[list[str]], Iterator[tuple]]
 
 
+class SheetList(list):
+    """opened()'s sheets. `skipped`: messages for sheets left out (headers but no data)."""
+
+    skipped: list[str] = []
+
+
 def _store_reader(store: DataStore, table_name: str):
     def read(wanted: list[str]):
         select = ", ".join([FILE_ROW] + [quote_name(header) for header in wanted])
@@ -220,7 +226,7 @@ def opened(upload: Upload):
         except UploadRejected as error:
             logger.warning("Upload %s rejected by the reader: %s", upload.id, error)
             raise UploadProblems([problem(str(error))]) from error
-        sheets = [
+        sheets = SheetList(
             Sheet(
                 label=item.source_file.replace(name, upload.file_name, 1),
                 headers=[profile.name for profile in item.columns],
@@ -230,7 +236,9 @@ def opened(upload: Upload):
                 read=_store_reader(store, item.table_name),
             )
             for item in loaded
-        ]
+        )
+        # Excel sheets left out because they have headers but no data rows
+        sheets.skipped = getattr(loaded, "skipped", [])
         yield sheets
     finally:
         store.close()

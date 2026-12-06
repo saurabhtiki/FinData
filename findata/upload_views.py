@@ -399,6 +399,7 @@ def map_columns(request, upload_id: int):
         "dataset": dataset,
         "upload": upload,
         "sheets": sheets,
+        "skipped_sheets": getattr(sheets, "skipped", []),
         "sheet": sheet,
         "mode": mode,
         "modes": [

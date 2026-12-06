@@ -221,6 +221,21 @@ def test_11_xlsx_with_several_sheets_reads_the_picked_one(acme, chart):
     assert [row[0] for row in chart_rows()] == ["A1", "A2"]
 
 
+def test_11b_headers_only_sheet_is_skipped_with_a_note(acme, chart):
+    content = xlsx_bytes(
+        {
+            "CaptionData": [["Account Code", "Caption"]],
+            "Data": [["Account Code", "Account Name"], ["A1", "Cash"]],
+        }
+    )
+    upload, page = send_xlsx(acme, chart, content)
+    assert [sheet.label for sheet in page.context["sheets"]] == ["data.xlsx › Data"]
+    assert "Sheet “CaptionData”: The file has a header row but no data rows" in page.content.decode()
+    assert upload.problems == [], texts(upload)
+    confirm(acme, upload)
+    assert [row[0] for row in chart_rows()] == ["A1"]
+
+
 def test_12_two_part_key_with_a_blank_part_is_listed_and_nothing_saved(acme, sales):
     text = "Voucher No,Line No,Voucher Date,Amount\nS1,1,01-04-2026,10\nS1,,01-04-2026,20\n"
     upload, _ = send(acme, sales, text)

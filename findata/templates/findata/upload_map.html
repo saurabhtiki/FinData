@@ -15,6 +15,15 @@
   </div>
 {% endif %}
 
+{% if skipped_sheets %}
+  <div role="alert" class="alert alert-warning alert-soft mb-4" title="These sheets have column headers but no rows of data, so they were left out. The other sheets can still be uploaded.">
+    <div class="text-sm">
+      <p class="font-medium">Skipped sheet{{ skipped_sheets|pluralize }} with no data:</p>
+      <ul class="list-disc pl-5">{% for item in skipped_sheets %}<li>{{ item }}</li>{% endfor %}</ul>
+    </div>
+  </div>
+{% endif %}
+
 {% if sheets|length > 1 %}
   <form method="get" class="mb-4 flex flex-wrap items-center gap-2">
     <input type="hidden" name="mode" value="{{ mode }}">
