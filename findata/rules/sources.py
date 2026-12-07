@@ -9,23 +9,26 @@ A linked dataset with nothing saved yet reads as empty: rules that don't use it 
 """
 
 import logging
+import re
 from dataclasses import dataclass, field
 
 import duckdb
 import pandas as pd
+from django.conf import settings
 from django.db import connection as pg_connection
 from psycopg import sql
 
 from .. import conf
 from ..models import ROW_ID, Dataset, DatasetColumn
 from ..schema_builder import AS_OF, table_exists
-from .sqlguard import quote
+from .sqlguard import quote, tables_read
 
 logger = logging.getLogger(__name__)
 
 ROW_KEY = "_row_key"
 LINK_SEPARATOR = "."
 KEY_SEPARATOR = " | "
+TIME_ZONE_NAME = re.compile(r"[A-Za-z0-9_+\-/]{1,64}")
 DUCK_TYPES = {
     DatasetColumn.TEXT: "VARCHAR",
     DatasetColumn.INTEGER: "BIGINT",
@@ -157,11 +160,35 @@ def _load_table(duck: duckdb.DuckDBPyConnection, dataset: Dataset, required: boo
     return len(rows)
 
 
-def load(dataset: Dataset) -> RuleData:
-    """Load the dataset and its linked datasets. The caller closes `data.connection`.
+def _set_time_zone(duck: duckdb.DuckDBPyConnection) -> None:
+    """Times read as the site's local time (Django's TIME_ZONE), not the server's: a check like
+    "outside working hours" must see 21:30 in India even on a server set to UTC."""
+    zone = getattr(settings, "TIME_ZONE", "") or "UTC"
+    if not TIME_ZONE_NAME.fullmatch(zone):
+        logger.warning("Rule data: time zone %r not used", zone[:50])
+        return
+    try:
+        duck.execute(f"SET TimeZone = '{zone}'")
+    except duckdb.Error as error:
+        logger.warning("Rule data: time zone %s not set: %s", zone, error)
+
+
+def _others_read(dataset: Dataset, wanted: set[str] | None, loaded: set[int]) -> list[Dataset]:
+    """The company's other datasets the rule's SQL names (e.g. Missing match in Dispatches)."""
+    if not wanted:
+        return []
+    found = Dataset.objects.filter(company_key=dataset.company_key).exclude(pk__in=loaded)
+    return [item for item in found if item.name.casefold() in wanted]
+
+
+def load(dataset: Dataset, sqls: tuple[str, ...] | list[str] = ()) -> RuleData:
+    """Load the dataset and its linked datasets, and the company's other datasets the rules'
+    SQL (`sqls`) reads by name, e.g. Missing match in Dispatches. The caller closes `data.connection`.
     Raises RuleError (with a message for the user) when a table has no rows saved yet."""
     duck = duckdb.connect(":memory:")
     try:
+        _set_time_zone(duck)
+        wanted = set().union(*(tables_read(text, duck) for text in sqls))
         data = RuleData(connection=duck)
         data.row_count = _load_table(duck, dataset)
         data.plain_select = f"SELECT *, {key_expression(dataset)} AS {ROW_KEY} FROM t{dataset.pk}"
@@ -188,6 +215,11 @@ def load(dataset: Dataset) -> RuleData:
             dataset.name: f"SELECT {select} FROM t{dataset.pk} AS m {' '.join(joins)}",
             **data.sources,
         }
+        for other in _others_read(dataset, wanted, loaded | {dataset.pk}):
+            _load_table(duck, other, required=False)
+            data.sources[other.name] = (
+                f"SELECT *, {key_expression(other)} AS {ROW_KEY} FROM t{other.pk}"
+            )
         return data
     except Exception:
         duck.close()

@@ -153,7 +153,9 @@ def test_a_setting_that_is_not_a_real_number_is_refused(acme, loaded, value):
 def test_the_rules_of_a_dataset_share_one_read_of_its_rows(loaded, monkeypatch):
     reads = []
     real_load = sources.load
-    monkeypatch.setattr(sources, "load", lambda dataset: reads.append(1) or real_load(dataset))
+    monkeypatch.setattr(
+        sources, "load", lambda dataset, sqls=(): reads.append(1) or real_load(dataset, sqls)
+    )
     rules = [make_rule(loaded, NEGATIVE, name=f"Rule {number}") for number in range(3)]
     runs = engine.run_rules(rules)
     assert len(reads) == 1 and [run.found for run in runs] == [1, 1, 1]

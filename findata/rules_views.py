@@ -197,6 +197,16 @@ def _check_values(post, kind: str) -> dict:
             form[item.name] = [value for value in post.getlist(item.name) if value]
         elif item.kind == "tick":
             form[item.name] = post.get(item.name) == "on"
+        elif item.kind == "pairs":  # "Match rows on": this column = that column
+            form[item.name] = [
+                [mine, theirs]
+                for mine, theirs in zip(
+                    post.getlist(f"{item.name}_main"),
+                    post.getlist(f"{item.name}_other"),
+                    strict=False,
+                )
+                if mine or theirs
+            ][: checks.MAX_PAIRS]
         else:
             form[item.name] = post.get(item.name, "").strip()
     form["filters"] = [
@@ -230,20 +240,37 @@ def check_context(dataset, kind: str, form: dict | None = None) -> dict:
     check = checks.CHECKS[kind]
     form = form or {}
     pickers = list(checks.pickers(dataset).values())
+    other_names = checks.others(dataset)
+    picked_other = str(form.get("other") or "")
+    theirs = list(checks.other_pickers(dataset, picked_other).values())
     fields = []
     for item in checks.form_fields(check):
         value = form.get(item.name, item.default)
-        fields.append(
-            {
-                "field": item,
-                "value": "" if value is None else value,
-                "options": [
-                    picker
-                    for picker in pickers
-                    if item.columns == "any" or picker.kind == item.columns
-                ],
-            }
-        )
+        offered = theirs if item.source == "other" else pickers
+        row = {
+            "field": item,
+            "value": "" if value is None else value,
+            "options": [
+                picker for picker in offered if item.columns == "any" or picker.kind == item.columns
+            ],
+        }
+        if item.source == "other" and not theirs:
+            continue  # its columns show once the other data is picked
+        if item.kind == "other_dataset":
+            row["options"] = other_names
+        elif item.kind == "pairs":
+            lines = [list(line) for line in (value or []) if isinstance(line, list | tuple)]
+            lines = [line + [""] * (2 - len(line)) for line in lines][: checks.MAX_PAIRS]
+            row["pairs"] = lines + [["", ""]] * (checks.MAX_PAIRS - len(lines))
+            row["other_options"] = theirs
+        elif item.kind == "formula":
+            numbers = [picker.label for picker in pickers if picker.kind == checks.NUMBER][:2]
+            row["starters"] = [f"[{numbers[0]}] * 18 / 100"] if numbers else []
+            if len(numbers) == 2:  # e.g. [Amount] + [Tax]
+                row["starters"].insert(0, f"[{numbers[0]}] + [{numbers[1]}]")
+            row["names"] = [picker.label for picker in pickers]
+        fields.append(row)
+    watched = {item.show_kind[0] for item in checks.form_fields(check) if item.show_kind}
     return {
         "dataset": dataset,
         "rule_urls": rule_urls(dataset),
@@ -259,14 +286,19 @@ def check_context(dataset, kind: str, form: dict | None = None) -> dict:
             "rows": _filter_rows(form),
             "max": checks.MAX_FILTERS,
         },
-        # Alpine state for "shown only when": every choice's current value
+        # Alpine state for "shown only when": every choice's current value, and the columns
+        # picked in boxes whose kind (number, text, date) shows or hides other boxes
         "choice_state": json.dumps(
             {
                 row["field"].name: str(row["value"])
                 for row in fields
-                if row["field"].kind == "choice"
+                if row["field"].kind == "choice" or row["field"].name in watched
             }
         ),
+        "watched": watched,
+        "column_kinds": json.dumps({picker.name: picker.kind for picker in pickers}),
+        "other_names": other_names,
+        "filter_label": check.filter_label,
     }
 
 
@@ -315,12 +347,19 @@ def rule_new(request, pk: int):
 @company_required(edit=True)
 def check_form(request, pk: int):
     """The form of one check (htmx)."""
-    dataset = _own_dataset(request, pk)
-    kind = request.GET.get("kind", "")
+    return check_form_response(request, _own_dataset(request, pk))
+
+
+def check_form_response(request, dataset) -> HttpResponse:
+    """One check's form, on a dataset or a Transform table. ?reload=1: again with the values
+    typed so far (sent by the form when "Other data" changes, to offer its columns)."""
+    kind = request.GET.get("kind") or request.GET.get("check_kind", "")
     if kind not in checks.CHECKS:
         logger.info("Check form asked for an unknown check %r", kind[:50])
-        return HttpResponse('<p class="text-sm text-error">Pick one of the checks.</p>')
-    return render(request, "findata/partials/rule_check_form.html", check_context(dataset, kind))
+        return problem("Pick one of the checks.")
+    form = _check_values(request.GET, kind) if request.GET.get("reload") else None
+    context = check_context(dataset, kind, form)
+    return render(request, "findata/partials/rule_check_form.html", context)
 
 
 def _preview(request, dataset, carried: dict, **values) -> HttpResponse:

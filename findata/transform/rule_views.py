@@ -16,7 +16,6 @@ from django.views.decorators.http import require_GET, require_POST
 
 from .. import rules_views as shared
 from ..models import Rule
-from ..rules import checks
 from ..rules.sources import RuleError
 from . import conf
 from . import rules as transform_rules
@@ -94,12 +93,7 @@ def rule_check_form(request):
         _, target = _target(request)
     except RuleError as error:
         return shared.problem(str(error))
-    kind = request.GET.get("kind", "")
-    if kind not in checks.CHECKS:
-        logger.info("Transform check form asked for an unknown check %r", kind[:50])
-        return shared.problem("Pick one of the checks.")
-    context = shared.check_context(target, kind)
-    return render(request, "findata/partials/rule_check_form.html", context)
+    return shared.check_form_response(request, target)
 
 
 @require_POST

@@ -66,7 +66,8 @@ def test_the_picker_shows_groups_with_cards_that_open_a_form(acme, loaded):
     assert "For example:" in page and 'placeholder="Search checks' in page
     assert "?tab=check&amp;check=limit" in page and "?tab=check&amp;check=duplicate" in page
     assert "Something else?" in page and "?tab=ai" in page
-    assert "🔗 Something missing" not in page  # no check of that group is built yet
+    assert "🔗 Something missing" in page and "📈 Over time and big players" in page
+    assert page.count('class="card ') >= len(checks.CHECKS)  # one card per check, 25 in all
 
 
 def test_every_check_is_in_exactly_one_group():

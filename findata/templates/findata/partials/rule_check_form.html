@@ -1,17 +1,21 @@
-{# One ready-made check's form. Preview builds the SQL and shows what it finds. #}
+{% comment %}One ready-made check's form. Preview builds the SQL and shows what it finds. Picking "Other data"
+loads the form again (with what is typed so far) so its columns can be offered.{% endcomment %}
 <form class="flex flex-col gap-4" hx-post="{{ rule_urls.preview }}" hx-target="#rule-preview" hx-include="#rule-carry"
-  x-data="{ state: {{ choice_state }}, busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+  x-data="{ state: {{ choice_state }}, kinds: {{ column_kinds }}, busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
   <input type="hidden" name="source" value="check">
   <input type="hidden" name="check_kind" value="{{ check.kind }}">
+  {% if fields %}
   <div class="grid gap-x-4 gap-y-1 md:grid-cols-2 lg:grid-cols-3">
   {% for row in fields %}{% with item=row.field %}
-  <fieldset class="fieldset py-1{% if item.kind == 'columns' %} md:col-span-2 lg:col-span-3{% endif %}" {% if item.show_if %}x-show="['{{ item.show_if.1|join:"','" }}'].includes(state['{{ item.show_if.0 }}'])" x-cloak{% endif %}>
-    <legend class="fieldset-legend">{{ item.label }}{% if item.required %} <span class="text-error" title="Needed">*</span>{% elif item.kind == "column" or item.kind == "columns" %} <span class="font-normal text-base-content/50">(optional)</span>{% endif %}</legend>
+  <fieldset class="fieldset py-1{% if item.kind == 'columns' or item.kind == 'pairs' or item.kind == 'formula' %} md:col-span-2 lg:col-span-3{% endif %}"
+    {% if item.show_if or item.show_kind %}x-show="{% if item.show_if %}['{{ item.show_if.1|join:"','" }}'].includes(state['{{ item.show_if.0 }}']){% endif %}{% if item.show_if and item.show_kind %} &amp;&amp; {% endif %}{% if item.show_kind %}['{{ item.show_kind.1|join:"','" }}'].includes(kinds[state['{{ item.show_kind.0 }}']]){% endif %}" x-cloak{% endif %}>
+    <legend class="fieldset-legend">{{ item.label }}{% if item.required %} <span class="text-error" title="Needed">*</span>{% elif item.help|slice:":8" == "Optional" %} <span class="font-normal text-base-content/50">(optional)</span>{% endif %}</legend>
     {% if item.kind == "column" %}
-      <select name="{{ item.name }}" class="select select-sm w-full" title="{{ item.help|default:item.label }}">
+      <select name="{{ item.name }}" class="select select-sm w-full" title="{{ item.help|default:item.label }}" {% if item.name in watched %}x-model="state['{{ item.name }}']"{% endif %}>
         <option value="">{% if item.required %}— pick a column —{% else %}(none){% endif %}</option>
         {% for option in row.options %}<option value="{{ option.name }}" {% if option.name == row.value %}selected{% endif %}>{{ option.label }}{% if option.linked %} (linked){% endif %}</option>{% endfor %}
       </select>
+      {% if not row.options %}<p class="label whitespace-normal text-warning">No {% if item.columns != "any" %}{{ item.columns }} {% endif %}column here{% if item.source == "other" %} in the other data{% endif %}.</p>{% endif %}
     {% elif item.kind == "columns" %}
       <div class="flex max-h-40 flex-wrap gap-x-4 gap-y-1 overflow-y-auto rounded-box border border-base-300 p-2" title="{{ item.help|default:item.label }}">
         {% for option in row.options %}
@@ -25,6 +29,45 @@
       </select>
     {% elif item.kind == "tick" %}
       <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="checkbox checkbox-sm" name="{{ item.name }}" {% if row.value %}checked{% endif %}>{{ item.help }}</label>
+    {% elif item.kind == "text" %}
+      <input name="{{ item.name }}" value="{{ row.value }}" maxlength="300" class="input input-sm w-full" placeholder="{{ item.placeholder }}" title="{{ item.help|default:item.label }}">
+    {% elif item.kind == "formula" %}
+      <div class="flex flex-col gap-1" x-data>
+        <input name="{{ item.name }}" x-ref="formula" value="{{ row.value }}" maxlength="2000" class="input input-sm w-full font-mono" placeholder="{{ item.placeholder }}" title="{{ item.help }}">
+        <div class="flex flex-wrap items-center gap-1 text-xs">
+          {% if row.starters %}<span class="text-base-content/60">Start with:</span>{% endif %}
+          {% for text in row.starters %}<button type="button" class="badge badge-outline badge-sm cursor-pointer" data-text="{{ text }}" @click="$refs.formula.value = $el.dataset.text; $refs.formula.focus()" title="Put this in the box, then change it">{{ text }}</button>{% endfor %}
+        </div>
+        <div class="flex max-h-16 flex-wrap items-center gap-1 overflow-y-auto text-xs" aria-label="Columns for the formula">
+          <span class="text-base-content/60">Add a column:</span>
+          {% for name in row.names %}<button type="button" class="badge badge-ghost badge-sm cursor-pointer" data-text="[{{ name }}]" @click="$refs.formula.value = ($refs.formula.value + ' ' + $el.dataset.text).trim(); $refs.formula.focus()" title="Add [{{ name }}] to the formula">{{ name }}</button>{% endfor %}
+        </div>
+      </div>
+    {% elif item.kind == "other_dataset" %}
+      <select name="{{ item.name }}" class="select select-sm w-full" title="{{ item.help|default:item.label }}"
+        hx-get="{{ rule_urls.check_form }}" hx-include="closest form" hx-vals='{"reload": "1"}' hx-target="#rule-check-form" hx-trigger="change">
+        <option value="">{% if item.required %}— pick the data —{% else %}(none){% endif %}</option>
+        {% for name in row.options %}<option value="{{ name }}" {% if name == row.value %}selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+      {% if not row.options %}<p class="label whitespace-normal text-warning">There is no other {% if rule_urls.transform %}table on the page{% else %}dataset{% endif %} yet.</p>{% endif %}
+    {% elif item.kind == "pairs" %}
+      {% if row.other_options %}
+      <div class="flex flex-col gap-1">
+        {% for pair in row.pairs %}
+        <div class="flex flex-wrap items-center gap-2">
+          <select name="{{ item.name }}_main" class="select select-sm w-auto max-w-64" aria-label="Column here" title="A column of {{ dataset.name }}">
+            <option value="">{% if forloop.first %}— column here —{% else %}(none){% endif %}</option>
+            {% for option in row.options %}<option value="{{ option.name }}" {% if option.name == pair.0 %}selected{% endif %}>{{ option.label }}</option>{% endfor %}
+          </select>
+          <span aria-hidden="true">=</span>
+          <select name="{{ item.name }}_other" class="select select-sm w-auto max-w-64" aria-label="Column of the other data" title="A column of the other data">
+            <option value="">{% if forloop.first %}— its column —{% else %}(none){% endif %}</option>
+            {% for option in row.other_options %}<option value="{{ option.name }}" {% if option.name == pair.1 %}selected{% endif %}>{{ option.label }}</option>{% endfor %}
+          </select>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}<p class="text-sm text-base-content/60">Pick the other data first; its columns show here.</p>{% endif %}
     {% else %}
       <input name="{{ item.name }}" value="{{ row.value }}" inputmode="decimal" class="input input-sm w-full" placeholder="{{ item.placeholder }}" title="{{ item.help|default:item.label }}">
     {% endif %}
@@ -32,17 +75,24 @@
   </fieldset>
   {% endwith %}{% endfor %}
   </div>
+  {% endif %}
 
   {{ filter_config|json_script:"check-filter-config" }}
-  <fieldset class="rounded-box bg-base-200 p-3" aria-label="Only rows where"
+  <fieldset class="rounded-box bg-base-200 p-3" aria-label="{{ filter_label }}"
     x-data="{ config: JSON.parse(document.getElementById('check-filter-config').textContent), rows: [], next: 0,
               init() { this.rows = this.config.rows.map((row) => ({ ...row, id: this.next++ })) },
               add() { if (this.rows.length < this.config.max) this.rows.push({ id: this.next++, column: '', op: 'eq', value: '' }) },
               remove(row) { this.rows.splice(this.rows.indexOf(row), 1) },
-              needsValue(row) { return row.op !== 'blank' && row.op !== 'not_blank' } }">
+              needsValue(row) { return row.op !== 'blank' && row.op !== 'not_blank' } }"
+    {% if filter_label != "Only rows where" %}x-init="if (!rows.length) add()"{% endif %}>
     <div class="mb-1 flex flex-wrap items-center gap-2 text-sm">
+      {% if filter_label == "Only rows where" %}
       <span class="font-medium" title="Check only the rows that pass every test, e.g. Status is Open and Amount is more than 10000">Only rows where…</span>
       <span class="text-base-content/50">(optional, every test must match)</span>
+      {% else %}
+      <span class="font-medium" title="Each row that passes every test is found, e.g. Amount is more than 20000 and Mode is Cash">{{ filter_label }}…</span>
+      <span class="text-base-content/50">(at least one test; every test must match)</span>
+      {% endif %}
     </div>
     <ul class="flex flex-col gap-1">
       <template x-for="row in rows" :key="row.id">

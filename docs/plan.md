@@ -1,6 +1,6 @@
 # Phase 18 plan: Rules, the full set (checks, AI setup, my-insights look)
 
-**Status: planned, waiting for the user to confirm.** Phase 17 plan: `docs/plan-phase-17.md`.
+**Status: steps 1–6 done (all 23 checks); step 7 next.** Phase 17 plan: `docs/plan-phase-17.md`.
 
 ## Context
 Phase 17 gave rules only 6 ready-made checks, and Ask AI said "open Transform first" to set up the AI. My Insights has 23 checks in 5 groups and a friendlier picker. This phase brings both over, so FinData rules work and look like My Insights.

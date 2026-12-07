@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
+import pandas as pd
+
 from ..models import Dataset, DatasetColumn, Rule
 from . import frames, sources
 from .sqlguard import parameters, quote
@@ -61,7 +63,9 @@ class FormField:
 
     name: str
     label: str
-    kind: str  # column | columns | number | choice | tick
+    # column | columns | number | text | choice | tick | formula | other_dataset (another
+    # dataset, or another table on Transform) | pairs (this column = that column of the other)
+    kind: str
     help: str = ""
     columns: str = "any"  # which columns a picker offers: number | date | text | any
     required: bool = False
@@ -69,6 +73,10 @@ class FormField:
     choices: tuple = ()  # ((value, label), …) for a choice
     placeholder: str = ""
     show_if: tuple = ()  # (other field, (values…)): shown only when that field has one of them
+    source: str = "main"  # main | other: whose columns a picker offers
+    # (column field, (kinds…)): shown only when the column picked there is of one of these
+    # kinds, e.g. "Allowed difference" only for a number column
+    show_kind: tuple = ()
 
 
 @dataclass
@@ -80,6 +88,7 @@ class Check:
     fields: list[FormField]
     suggests: str = Rule.FLAG  # the type this check usually is: Error or Flag
     has_amount: bool = True  # offers "Amount at stake" (not when the amount is a group total)
+    filter_label: str = "Only rows where"  # Custom filter: its lines are the test itself
 
 
 @dataclass
@@ -112,6 +121,7 @@ class Picker:
     label: str
     kind: str  # number | text | date | other
     linked: bool = False
+    has_time: bool = False  # a date column that also holds times (e.g. 2026-03-02 21:30)
 
 
 CHECKS: dict[str, Check] = {}
@@ -358,16 +368,65 @@ def pickers(dataset: Dataset) -> dict[str, Picker]:
     """The columns a form may use, by name: the dataset's own, then the linked datasets'.
     For a Transform table (FrameTarget): its own columns, typed by what they hold."""
     if isinstance(dataset, frames.FrameTarget):
-        return {name: Picker(name, name, kind) for name, kind in dataset.column_kinds().items()}
-    found = {
-        column.name: Picker(column.name, column.label, KIND_OF[column.data_type])
-        for column in dataset.columns.all()
-    }
+        return _frame_pickers(dataset.frame)
+    found = _column_pickers(dataset)
     for item in sources.link_columns(dataset):
         found[item["name"]] = Picker(
-            item["name"], item["label"], KIND_OF[item["data_type"]], linked=True
+            item["name"],
+            item["label"],
+            KIND_OF[item["data_type"]],
+            linked=True,
+            has_time=item["data_type"] == DatasetColumn.DATETIME,
         )
     return found
+
+
+def _column_pickers(dataset: Dataset) -> dict[str, Picker]:
+    return {
+        column.name: Picker(
+            column.name,
+            column.label,
+            KIND_OF[column.data_type],
+            has_time=column.data_type == DatasetColumn.DATETIME,
+        )
+        for column in dataset.columns.all()
+    }
+
+
+def _frame_pickers(frame) -> dict[str, Picker]:
+    return {
+        str(name): Picker(
+            str(name),
+            str(name),
+            frames.kind_of(frame[name]),
+            has_time=bool(
+                pd.api.types.is_datetime64_any_dtype(frame[name])
+                and (frame[name].dropna().dt.normalize() != frame[name].dropna()).any()
+            ),
+        )
+        for name in frame.columns
+    }
+
+
+def others(dataset: Dataset) -> list[str]:
+    """What "Other data" may pick: the company's other datasets, or the page's other tables."""
+    if isinstance(dataset, frames.FrameTarget):
+        return [name for name in dataset.tables if name != dataset.name]
+    return list(
+        Dataset.objects.filter(company_key=dataset.company_key)
+        .exclude(pk=dataset.pk)
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+
+
+def other_pickers(dataset: Dataset, name: str) -> dict[str, Picker]:
+    """The columns of the other dataset (or table) called `name`; {} when there is none."""
+    if not name or name not in others(dataset):
+        return {}
+    if isinstance(dataset, frames.FrameTarget):
+        return _frame_pickers(dataset.tables[name])
+    return _column_pickers(Dataset.objects.get(company_key=dataset.company_key, name=name))
 
 
 def _column(form: dict, name: str, label: str, wanted: str, available: dict) -> Picker:
@@ -435,6 +494,116 @@ def _amount(form: dict, available: dict, default: str = "CAST(NULL AS DOUBLE)") 
     return f"CAST({quote(picked.name)} AS DOUBLE)"
 
 
+NO_AMOUNT = "CAST(NULL AS DOUBLE)"
+MAX_PAIRS = 3  # "Match rows on" lines
+
+
+def _maybe_column(form: dict, name: str, label: str, wanted: str, available: dict):
+    """The picked column, or None when the box was left empty."""
+    if not str(form.get(name) or "").strip():
+        return None
+    return _column(form, name, label, wanted, available)
+
+
+def _words(form: dict, name: str) -> str:
+    """A text box, with runs of spaces made one."""
+    return " ".join(str(form.get(name) or "").split())
+
+
+def _whole(form: dict, name: str, label: str, low: int = 1, high: int | None = None) -> int:
+    """A whole number box, e.g. "How many days" (low to high)."""
+    value = _number(form, name, label)
+    if value != int(value) or value < low or (high is not None and value > high):
+        top = f" to {high}" if high is not None else " or more"
+        raise CheckProblem(f"“{label}” must be a whole number from {low}{top}.")
+    return int(value)
+
+
+def _at_least_zero(form: dict, name: str, label: str, required: bool = False) -> float | None:
+    value = _number(form, name, label, required)
+    if value is not None and value < 0:
+        raise CheckProblem(f"“{label}” must not be below 0.")
+    return value
+
+
+def _day(form: dict, name: str, label: str, required: bool = True) -> date | None:
+    text = _words(form, name)
+    if not text:
+        if required:
+            raise CheckProblem(f"Type a date for “{label}”, e.g. 2026-04-01.")
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError as error:
+        raise CheckProblem(
+            f"“{label}” needs a date like 2026-04-01. You typed “{text}”."
+        ) from error
+
+
+def _fmt(expression: str) -> str:
+    """A number as readable text: 19,800 or 1,234.56 ('?' when empty)."""
+    value = f"CAST({expression} AS DOUBLE)"
+    return (
+        f"coalesce(CASE WHEN {value} = trunc({value}) AND abs({value}) < 1e15 "
+        f"THEN format('{{:,}}', CAST({value} AS BIGINT)) ELSE format('{{:,.2f}}', {value}) END, '?')"
+    )
+
+
+def _text_of(expression: str) -> str:
+    return f"coalesce(CAST({expression} AS VARCHAR), '(blank)')"
+
+
+def _blank_of(expression: str) -> str:
+    """Blank for any kind of value: empty, or text of only spaces."""
+    return f"({expression} IS NULL OR trim(CAST({expression} AS VARCHAR)) = '')"
+
+
+def _loose(expression: str) -> str:
+    """A value as text with case and spaces ignored: "ABC 1" → "abc1"."""
+    return f"lower(regexp_replace(CAST({expression} AS VARCHAR), '\\s+', '', 'g'))"
+
+
+def _day_of(picker: Picker) -> str:
+    """A date column as a DATE (a date with times is cut to its day)."""
+    return f"CAST({quote(picker.name)} AS DATE)"
+
+
+def _other(form: dict, dataset, label: str, required: bool) -> tuple[str, dict] | None:
+    """(name, its columns) of the other dataset picked in the "other" box, or None."""
+    name = str(form.get("other") or "").strip()
+    if not name:
+        if required:
+            raise CheckProblem(f"Pick the data for “{label}”.")
+        return None
+    if name not in others(dataset):
+        logger.info("Check refused: other data %r not found", name[:100])
+        raise CheckProblem(f"“{name}” is not one of the other data you can pick.")
+    return name, other_pickers(dataset, name)
+
+
+def _pairs(form: dict, label: str, available: dict, theirs: dict) -> list[tuple[Picker, Picker]]:
+    """The "Match rows on" lines: [(this column, that column of the other data)]."""
+    raw = form.get("match") or []
+    if not isinstance(raw, list | tuple):
+        raise CheckProblem(f"The “{label}” lines were lost. Fill them in again.")
+    pairs = []
+    for line in list(raw)[:MAX_PAIRS]:
+        if not isinstance(line, list | tuple) or len(line) != 2:
+            raise CheckProblem(f"The “{label}” lines were lost. Fill them in again.")
+        mine, other = (str(item or "").strip() for item in line)
+        if not mine and not other:
+            continue
+        if not mine or not other:
+            raise CheckProblem(f"“{label}”: pick a column on both sides of each line.")
+        if mine not in available or other not in theirs:
+            logger.info("Check refused: match pair %r = %r not found", mine[:50], other[:50])
+            raise CheckProblem(f"“{label}”: a picked column is not there any more.")
+        pairs.append((available[mine], theirs[other]))
+    if not pairs:
+        raise CheckProblem(f"“{label}”: pick at least one pair of columns, e.g. Bill no = Bill no.")
+    return pairs
+
+
 # ---------- the "Only rows where" filter ----------
 
 
@@ -443,9 +612,9 @@ def _typed(text: str, picker: Picker, label: str):
     text = text.strip()
     if picker.kind == NUMBER:
         return _number({"v": text}, "v", label)
-    if picker.kind == DATE_KIND:
+    if picker.kind == DATE_KIND:  # kept as text: a rule's settings are saved as JSON
         try:
-            return date.fromisoformat(text)
+            return date.fromisoformat(text).isoformat()
         except ValueError as error:
             raise CheckProblem(
                 f"“{label}” needs a date like 2026-04-01. You typed “{text}”."
@@ -501,7 +670,8 @@ def _filter_sql(lines: list[dict], available: dict, settings: dict) -> tuple[str
                 tests.append(f"contains(lower(CAST({column} AS VARCHAR)), ${key})")
             else:
                 settings[key] = _typed(line["value"], picker, phrase)
-                tests.append(f"{column} {COMPARE_SQL[operator]} ${key}")
+                value = f"CAST(${key} AS DATE)" if picker.kind == DATE_KIND else f"${key}"
+                tests.append(f"{column} {COMPARE_SQL[operator]} {value}")
             phrase += f" {line['value']}"
         words.append(phrase)
     return " AND ".join(tests), " and ".join(words)
@@ -510,7 +680,7 @@ def _filter_sql(lines: list[dict], available: dict, settings: dict) -> tuple[str
 # ---------- each check's SQL ----------
 
 
-def _limit(form, available, base, settings):
+def _limit(form, available, base, settings, dataset=None):
     picked = _column(form, "column", "Number to test", NUMBER, available)
     test = _choice(form, CHECKS["limit"].fields[1])
     column = quote(picked.name)
@@ -543,7 +713,7 @@ def _limit(form, available, base, settings):
     return sql, f"{picked.label} is {rule}", f"{picked.label} {rule}"
 
 
-def _blank_check(form, available, base, settings):
+def _blank_check(form, available, base, settings, dataset=None):
     picked = _columns(form, "columns", "These must not be blank", available, True)
     parts = ", ".join(f"CASE WHEN {_blank(item)} THEN {_text(item.label)} END" for item in picked)
     where = " OR ".join(_blank(item) for item in picked)
@@ -555,7 +725,7 @@ def _blank_check(form, available, base, settings):
     return sql, f"Any of {names} is blank", f"{names} missing"
 
 
-def _duplicate(form, available, base, settings):
+def _duplicate(form, available, base, settings, dataset=None):
     picked = _columns(form, "columns", "Rows are the same when these match", available, True)
     names = ", ".join(item.label for item in picked)
     partition = ", ".join(quote(item.name) for item in picked)
@@ -571,7 +741,7 @@ def _duplicate(form, available, base, settings):
     return sql, f"Two or more rows have the same {names}", f"Duplicate {names}"
 
 
-def _outlier(form, available, base, settings):
+def _outlier(form, available, base, settings, dataset=None):
     picked = _column(form, "column", "Number", NUMBER, available)
     per = _columns(form, "per", "Per", available, False)
     fields = CHECKS["outlier"].fields
@@ -601,7 +771,7 @@ def _outlier(form, available, base, settings):
     return sql, f"{picked.label} is {side} its usual value{where}", f"{picked.label} outlier"
 
 
-def _top_rows(form, available, base, settings):
+def _top_rows(form, available, base, settings, dataset=None):
     picked = _column(form, "column", "Number", NUMBER, available)
     way = _choice(form, CHECKS["top_rows"].fields[1])
     count = int(_number(form, "n", "How many (N)"))
@@ -625,7 +795,7 @@ def _top_rows(form, available, base, settings):
     )
 
 
-def _top_groups(form, available, base, settings):
+def _top_groups(form, available, base, settings, dataset=None):
     by = _column(form, "by", "Group by", "any", available)
     fields = CHECKS["top_groups"].fields
     measure = _choice(form, fields[1])
@@ -681,8 +851,8 @@ def build(kind: str, form: dict, dataset: Dataset) -> Built:
     base = f"WITH base AS (SELECT * FROM {quote(dataset.name)}" + (
         f" WHERE {where})" if where else ")"
     )
-    sql, explanation, name = BUILDERS[kind](form, available, base, settings)
-    if filter_words:
+    sql, explanation, name = BUILDERS[kind](form, available, base, settings, dataset)
+    if filter_words and check.filter_label == "Only rows where":  # not Custom filter's own test
         explanation += f", only for rows where {filter_words}"
     if len(name) > 100:
         name = name[:97] + "…"
@@ -691,3 +861,7 @@ def build(kind: str, form: dict, dataset: Dataset) -> Built:
     settings = {key: value for key, value in settings.items() if key in used}
     logger.info("Check %s built for dataset %s", kind, dataset.pk)
     return Built(sql, settings, explanation, name, check.suggests)
+
+
+# The other checks live in their own modules and add themselves to CHECKS and BUILDERS.
+from . import check_across, check_rows  # noqa: F401

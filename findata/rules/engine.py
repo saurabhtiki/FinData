@@ -22,7 +22,7 @@ from .. import conf
 from ..models import Dataset, Finding, Rule, RuleRun, Upload
 from . import frames, sources
 from .sources import ROW_KEY, RuleError
-from .sqlguard import SqlRefused, tables_read
+from .sqlguard import SqlRefused, quote, tables_read
 from .sqlguard import run as run_guarded
 
 logger = logging.getLogger(__name__)
@@ -64,11 +64,11 @@ def _amount(value) -> float | None:
 
 
 def load(dataset: Dataset, sql: str = "") -> sources.RuleData:
-    """The rows a rule reads. Transform's in-memory tables: the checked table and only the
-    other tables the SQL names (one big table the rule never reads must not stop it)."""
+    """The rows a rule reads: the checked table, and only the other tables the SQL names (one
+    big table the rule never reads must not stop it). A dataset's links are always loaded."""
     if isinstance(dataset, frames.FrameTarget):
         return frames.load(dataset, tables_read(sql))
-    return sources.load(dataset)
+    return sources.load(dataset, [sql])
 
 
 def find(
@@ -220,10 +220,11 @@ def run_rule(
 
 def rules_to_run_after_change(dataset: Dataset) -> list[Rule]:
     """Active rules of this dataset set to run by themselves (and rules of datasets linked
-    to it, which can read its columns)."""
+    to it, which can read its columns, and rules that read it by name, e.g. Missing match)."""
     own = Q(dataset=dataset)
     linked = Q(dataset__columns__references=dataset)  # e.g. Sales rules read Customers' columns
-    rules = Rule.objects.filter(own | linked, active=True, auto_run=True)
+    named = Q(company_key=dataset.company_key, sql__contains=quote(dataset.name))
+    rules = Rule.objects.filter(own | linked | named, active=True, auto_run=True)
     return list(rules.distinct())
 
 
@@ -235,8 +236,8 @@ def run_rules(rules, trigger: str = RuleRun.MANUAL, upload: Upload | None = None
         by_dataset.setdefault(rule.dataset_id, []).append(rule)
     runs = []
     for group in by_dataset.values():
-        try:
-            data = sources.load(group[0].dataset)
+        try:  # with the other datasets any of these rules reads by name, loaded once too
+            data = sources.load(group[0].dataset, [rule.sql for rule in group])
         except RuleError as error:  # every rule of the dataset records why
             logger.info("Rules of %s can't run: %s", group[0].dataset.name, error)
             data = error

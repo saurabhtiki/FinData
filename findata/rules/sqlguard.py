@@ -86,16 +86,19 @@ def lock(connection) -> None:
         connection.execute(f"SET {setting}")
 
 
-def tables_read(sql: str) -> set[str]:
-    """The table names the SQL reads (lower case), or an empty set when it can't be read."""
-    with duckdb.connect(":memory:") as connection:
-        lock(connection)
-        try:
-            parsed = json.loads(
-                connection.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0]
-            )
-        except duckdb.Error:
-            return set()
+def tables_read(sql: str, connection=None) -> set[str]:
+    """The table names the SQL reads (lower case), or an empty set when it can't be read.
+    `connection`: a DuckDB to read it with (a new one costs about 60 ms)."""
+    if not sql.strip():
+        return set()
+    if connection is None:
+        with duckdb.connect(":memory:") as own:
+            lock(own)
+            return tables_read(sql, own)
+    try:
+        parsed = json.loads(connection.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0])
+    except duckdb.Error:
+        return set()
     found = {"tables": [], "table_functions": [], "functions": [], "ctes": set()}
     _walk(parsed.get("statements") or [], found)
     return {table.casefold() for _, _, table in found["tables"]}
@@ -126,7 +129,7 @@ def check(connection, sql: str, names) -> None:
     if found["table_functions"]:
         name = found["table_functions"][0]
         logger.warning("Rule SQL refused, table function: %s", name)
-        raise SqlRefused(f"“{name}(…)” is not allowed: read only this dataset and its links.")
+        raise SqlRefused(f"“{name}(…)” is not allowed: read only the data by its name.")
     denied = sorted(set(found["functions"]) & DENIED_FUNCTIONS)
     if denied:
         logger.warning("Rule SQL refused, function: %s", denied)
@@ -137,7 +140,7 @@ def check(connection, sql: str, names) -> None:
             label = ".".join(part for part in (catalog, schema, table) if part)
             logger.info("Rule SQL refused, unknown table: %s", label)
             raise SqlRefused(
-                f"The SQL reads “{label}”, which is not this dataset or one it is linked to."
+                f"The SQL reads “{label}”, which is not this dataset or other data it can read."
             )
 
 
