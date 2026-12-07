@@ -1,4 +1,4 @@
-"""data-core settings. A host overrides any of them with one block in settings.py:
+"""findata.core settings (DATA_CORE). A host overrides any of them with one block in settings.py:
 
 DATA_CORE = {"MAX_FILE_MB": 20, "SESSION_MEMORY_MB": 150}
 """

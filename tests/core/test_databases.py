@@ -219,7 +219,7 @@ def test_driver_missing(monkeypatch):
 
     monkeypatch.setattr(databases.MySql, "load", missing)
     with (
-        pytest.raises(UploadRejected, match=r"data-core\[mysql\]"),
+        pytest.raises(UploadRejected, match=r"findata\[mysql\]"),
         databases.reading(server(kind="mysql", port=3306), Limits()),
     ):
         pass

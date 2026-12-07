@@ -1,0 +1,104 @@
+{% comment %}
+Transform with AI, the work area (swapped into #ai-work): the chat, then the request box, or
+the suggested steps to review (with a box to ask for changes). Nothing changes until "Accept".
+#ai-work carries the CSRF header.
+{% endcomment %}
+{% if error %}<div role="alert" class="alert alert-soft alert-error mb-3"><span>{{ error }}</span></div>{% endif %}
+
+{% if chat %}
+<section class="mb-3 rounded-box border border-base-300 bg-base-200/40" aria-label="Chat with the AI">
+  <div class="flex items-center justify-between gap-2 px-3 pt-2">
+    <span class="text-xs font-semibold text-base-content/60" title="The AI remembers the last {{ chat_limit }} messages of this chat">Chat with the AI</span>
+    <button type="button" class="btn btn-ghost btn-xs" hx-post="{% url 'transform_data:ai_new_chat' %}" hx-target="#ai-work"
+      title="Forget this chat and any steps not accepted yet, and start fresh. Your AI settings and accepted steps stay.">New chat</button>
+  </div>
+  <div class="max-h-64 overflow-y-auto px-3 pb-2" x-data x-init="$el.scrollTop = $el.scrollHeight">
+    {% for turn in chat %}
+    {% if turn.role == "user" %}
+    <div class="chat chat-end"><div class="chat-bubble chat-bubble-primary text-sm whitespace-pre-line break-words">{{ turn.shown }}</div></div>
+    {% else %}
+    <div class="chat chat-start">
+      <div class="chat-header text-xs opacity-60">✨ AI</div>
+      <div class="chat-bubble text-sm whitespace-pre-line break-words">{{ turn.shown }}</div>
+    </div>
+    {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if ask %}
+{# ---------- the request box (pin_groups is missing when the AI is not set up) ---------- #}
+{% if pin_groups is not None %}{% include "transform_data/partials/ai_request_form.html" with follow_up=False %}{% endif %}
+
+{% else %}
+{# ---------- the suggested steps: check, change, then Accept ---------- #}
+<div class="flex flex-col gap-3" hx-vals='{"proposal_id": "{{ proposal.proposal_id }}"}'
+  x-data="{ busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+  {% if proposal.retried %}
+  <p class="text-xs {% if proposal.ready %}text-base-content/60{% else %}text-warning{% endif %}" title="When an answer can't be used, the app tells the AI what was wrong, once">
+    {% if proposal.ready %}✓ The AI's first answer had a mistake; it fixed it.{% else %}The AI was told what was wrong and tried once more. Fix the red steps (Edit), remove them, or tell the AI below.{% endif %}
+  </p>
+  {% endif %}
+
+  <ol class="space-y-2">
+    {% for row in rows %}
+    <li class="rounded-field border {% if row.item.ok %}border-base-300{% else %}border-error/40 bg-error/5{% endif %} p-3">
+      <div class="flex items-start gap-2">
+        <span class="badge badge-sm {% if row.item.ok %}badge-ghost{% else %}badge-error{% endif %} mt-0.5 shrink-0" title="{% if row.item.ok %}This step works on your data{% else %}This step can't be added yet{% endif %}">{{ forloop.counter }}</span>
+        <div class="min-w-0 flex-1 space-y-1">
+          <p class="text-sm font-medium break-words">{{ row.headline }}</p>
+          {% if row.item.explain %}<p class="text-xs text-base-content/70">{{ row.item.explain }}</p>{% endif %}
+          {% if row.uses %}
+          <div class="flex flex-wrap items-center gap-1">
+            <span class="text-xs text-base-content/60">Uses:</span>
+            {% for column in row.uses %}<span class="badge badge-outline badge-sm">{{ column }}</span>{% endfor %}
+          </div>
+          {% endif %}
+          {% for picker in row.pickers %}
+          <label class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="text-base-content/60">{{ picker.label }}:</span>
+            <select name="value" class="select select-xs w-auto max-w-64"
+              hx-post="{% url 'transform_data:ai_step_setting' %}" hx-trigger="change" hx-target="#ai-work"
+              hx-vals='{"index": "{{ row.index }}", "param": "{{ picker.param }}"}'
+              title="Wrong column? Pick the right one here">
+              {% if picker.value not in picker.options %}<option value="{{ picker.value }}" selected>{{ picker.value|default:"— choose a column —" }}{% if picker.value %} (not found){% endif %}</option>{% endif %}
+              {% for option in picker.options %}<option value="{{ option }}" {% if option == picker.value %}selected{% endif %}>{{ option }}</option>{% endfor %}
+            </select>
+          </label>
+          {% endfor %}
+          {% if row.item.problem %}<p class="text-xs text-error">✗ {{ row.item.problem }}</p>{% endif %}
+          {% if row.item.error %}<p class="text-xs text-error">✗ {{ row.item.error }}</p>{% endif %}
+          {% if row.item.note %}<p class="text-xs text-warning">Note: {{ row.item.note }}</p>{% endif %}
+        </div>
+        <div class="flex shrink-0 gap-1">
+          {% if row.item.step %}
+          <button type="button" class="btn btn-xs" hx-get="{% url 'transform_data:ai_step_form' %}" hx-vals='{"index": "{{ row.index }}"}' hx-target="#ai-work"
+            title="Change this step's settings in the usual step form">Edit</button>
+          {% endif %}
+          <button type="button" class="btn btn-ghost btn-xs" hx-post="{% url 'transform_data:ai_step_remove' %}" hx-vals='{"index": "{{ row.index }}"}' hx-target="#ai-work"
+            title="Leave this step out">Remove</button>
+        </div>
+      </div>
+    </li>
+    {% empty %}
+    <li class="text-sm text-base-content/70">No steps left. Ask for something else below, or close this.</li>
+    {% endfor %}
+  </ol>
+
+  <div class="flex flex-wrap items-center gap-2">
+    <button type="button" class="btn btn-ghost btn-sm" hx-post="{% url 'transform_data:ai_discard' %}" hx-target="#ai-work"
+      title="Throw these suggestions away and edit your last request">← Change request</button>
+    <span class="flex-1"></span>
+    {% if rows and not proposal.ready %}<span class="text-xs text-error">Fix or remove the steps marked in red first.</span>{% endif %}
+    <button type="button" class="btn btn-primary btn-sm" hx-post="{% url 'transform_data:ai_accept' %}" hx-target="#ai-work"
+      :disabled="busy || {{ proposal.ready|yesno:'false,true' }}" {% if not proposal.ready %}disabled{% endif %}
+      title="Add these steps to your step list, in this order (all of them, or none if one fails)">
+      <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span>
+      Accept {{ rows|length }} step{{ rows|length|pluralize }}
+    </button>
+  </div>
+  <p class="text-xs text-base-content/60">Nothing has changed yet. After Accept, each step can be undone like any other.</p>
+</div>
+{% include "transform_data/partials/ai_request_form.html" with follow_up=True %}
+{% endif %}

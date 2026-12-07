@@ -15,10 +15,10 @@ from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
-from transform_data.host import HostRefused, open_for_host
-from transform_data.screens import TRANSFORM_CHOICES, odd_block
 
 from findata.core.store import ServerBusy
+from findata.transform.host import HostRefused, open_for_host
+from findata.transform.screens import TRANSFORM_CHOICES, odd_block
 
 from . import api_source, db_source
 from . import company as companies

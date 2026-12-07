@@ -1,0 +1,25 @@
+{# Step 2 of a database: tick tables and / or write one query, then Load. #}
+{% load humanize %}
+<form class="flex flex-col gap-2 rounded-box border border-base-300 p-3"
+      hx-post="{% url 'transform_data:db_load' %}" hx-target="find .db-load-error"
+      x-data="{ busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+  {% csrf_token %}<input type="hidden" name="source_id" value="{{ source.source_id }}">
+  <p class="text-sm font-medium">Connected to {{ source.label }} — pick tables</p>
+  <ul class="max-h-56 space-y-1 overflow-y-auto">
+    {% for table in tables %}
+    <li>
+      <label class="flex cursor-pointer items-center gap-2 rounded-field px-1 py-0.5 text-sm hover:bg-base-200" title="{{ table.kind|capfirst }} with columns: {{ table.columns|join:', '|truncatechars:300 }}">
+        <input type="checkbox" name="tables" value="{{ table.name }}" class="checkbox checkbox-xs">
+        <span class="truncate">{{ table.name }}</span>
+        {% if table.kind == "view" %}<span class="badge badge-ghost badge-xs">view</span>{% endif %}
+        <span class="ml-auto shrink-0 text-xs text-base-content/60">{% if table.row_count is not None %}{% if table.estimated %}~{% endif %}{{ table.row_count|intcomma }} rows{% else %}rows not known{% endif %}</span>
+      </label>
+    </li>
+    {% endfor %}
+  </ul>
+  <textarea name="query" rows="3" class="textarea textarea-sm w-full font-mono" placeholder="Optional: one query, e.g. SELECT * FROM orders WHERE year = 2025" title="One SELECT (or WITH … SELECT) query. Its result loads as a table called “query”. Nothing can be changed in the database."></textarea>
+  <button class="btn btn-primary btn-sm" :disabled="busy" title="Read the ticked tables and the query into tables here">
+    <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> Load
+  </button>
+  <div class="db-load-error"></div>
+</form>

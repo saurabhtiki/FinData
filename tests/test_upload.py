@@ -457,7 +457,7 @@ def test_csv_upload_goes_to_the_rows_step(acme, chart):
     upload = _post_csv(acme, chart, TITLED_CSV)
     page = acme.get(f"/findata/uploads/{upload.id}/rows/")
     assert page.status_code == 200
-    assert page.context["shown"][0]["header"] == 3  # data-core's guess; blank rows are not counted
+    assert page.context["shown"][0]["header"] == 3  # findata.core's guess; blank rows are not counted
 
 
 def test_header_row_and_bottom_rows_are_used(acme, chart):

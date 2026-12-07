@@ -1,0 +1,14 @@
+{% load humanize transform_data datatable %}<tr {% dt_row row %}>
+  <td {% dt_cell row "column" "max-w-48 truncate font-medium" %} title="{{ row.column }}">{{ row.column }}</td>
+  <td {% dt_cell row "type" "whitespace-nowrap" %}>
+    <span class="badge badge-sm badge-ghost">{{ row.type }}</span>
+    {% if row.stored_as_text %}<span class="badge badge-sm badge-warning" title="The values look like {{ row.type|lower }}s but are kept as text. Add a “Change column type” step to fix it.">as text</span>{% endif %}
+  </td>
+  <td {% dt_cell row "filled" "text-right tabular-nums" %}>{{ row.filled|intcomma }}</td>
+  <td {% dt_cell row "blank" "text-right tabular-nums" row.blank|yesno:"text-warning," %}>{{ row.blank|intcomma }}</td>
+  <td {% dt_cell row "blank_pct" "text-right tabular-nums" row.blank|yesno:"text-warning," %}>{{ row.blank_pct }}%</td>
+  <td {% dt_cell row "distinct" "text-right tabular-nums" %}>{{ row.distinct|intcomma }}</td>
+  <td {% dt_cell row "smallest" "whitespace-nowrap" %}>{{ row|cell:"smallest" }}</td>
+  <td {% dt_cell row "largest" "whitespace-nowrap" %}>{{ row|cell:"largest" }}</td>
+  <td {% dt_cell row "examples" "max-w-64 truncate text-base-content/70" %} title="{{ row.examples }}">{{ row.examples }}</td>
+</tr>

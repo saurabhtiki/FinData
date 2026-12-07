@@ -8,10 +8,10 @@ import pytest
 from django.conf import settings as django_settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from openpyxl import Workbook
-from transform_data.state import registry
 
 from demo.hooks import SESSION_KEY
 from findata.models import DbConnection, Recipe, RecipeInput, Upload
+from findata.transform.state import registry
 
 from .conftest import sql
 

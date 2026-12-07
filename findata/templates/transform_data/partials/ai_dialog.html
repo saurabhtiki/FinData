@@ -1,0 +1,64 @@
+{# Transform with AI — set up the provider, key and model (the key is never shown again). #}
+<div class="flex items-start justify-between gap-3">
+  <div>
+    <h3 class="text-lg font-semibold">✨ Transform with AI</h3>
+    <p class="text-sm text-base-content/70">Say what you want in plain English, e.g. “total salary = basic + DA + HRA”. The AI suggests steps; nothing changes until you accept them.</p>
+  </div>
+  <form method="dialog"><button class="btn btn-ghost btn-sm btn-square" title="Close" aria-label="Close">✕</button></form>
+</div>
+
+{% if store_missing %}
+<div role="alert" class="alert alert-soft alert-warning mt-4">Your data was cleared. Upload it again, then set up the AI.</div>
+
+{% elif ai_settings and not change %}
+{# ---------- saved: what is used (key masked), then the request box or the suggestion ---------- #}
+{% if saved %}<div role="alert" class="alert alert-soft alert-success mt-4">Saved. The AI is ready: say what you want below.</div>{% endif %}
+<div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-box bg-base-200 px-3 py-2 text-sm">
+  <span class="font-medium">{{ ai_settings.provider_label }}</span>
+  <span class="max-w-[16rem] truncate font-mono text-xs" title="Model: {{ ai_settings.model }}">{{ ai_settings.model }}</span>
+  {% if ai_settings.provider == "openai" %}<span class="max-w-[14rem] truncate font-mono text-xs text-base-content/60" title="Base URL: {{ ai_settings.base_url }}">{{ ai_settings.host }}</span>{% endif %}
+  <span class="font-mono text-xs text-base-content/60" title="API key: hidden. Kept in memory for this session only, never saved or shown again.">key {% if ai_settings.api_key %}••••••••{% else %}none{% endif %}</span>
+  <span class="ml-auto flex gap-1">
+    <button type="button" class="btn btn-ghost btn-xs" hx-get="{% url 'transform_data:ai_dialog' %}?change=1" hx-target="#ai-dialog-body"
+      title="Use another provider, key or model">Change</button>
+    <button type="button" class="btn btn-ghost btn-xs" hx-post="{% url 'transform_data:ai_forget' %}" hx-target="#ai-dialog-body"
+      hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}' title="Remove the key and settings from this session now">Forget key</button>
+  </span>
+</div>
+<div id="ai-work" class="mt-4" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>{% include "transform_data/partials/ai_work.html" %}</div>
+
+{% else %}
+{# ---------- setup: provider, address, key → Test connection → model ---------- #}
+{% if forgotten %}<div role="alert" class="alert alert-soft alert-info mt-4">The key and settings were removed.</div>{% endif %}
+<form class="mt-4 flex flex-col gap-3" hx-post="{% url 'transform_data:ai_test' %}" hx-target="#ai-test-result"
+  x-data="{ provider: '{{ start_provider|escapejs }}', busy: false }"
+  @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+  {% csrf_token %}
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">Provider</legend>
+    <select name="provider" x-model="provider" class="select w-full" title="Which AI to use. OpenAI-compatible also covers local ones like Ollama or LM Studio.">
+      {% for key, label in providers %}<option value="{{ key }}" {% if key == start_provider %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </fieldset>
+  <fieldset class="fieldset" x-show="provider === 'openai'" x-cloak>
+    <legend class="fieldset-legend">Base URL</legend>
+    <input name="base_url" type="url" class="input w-full font-mono" value="{% if ai_settings.provider == 'openai' %}{{ ai_settings.base_url }}{% endif %}"
+      placeholder="https://api.openai.com/v1" title="The address of the AI server, ending in /v1. Local: http://localhost:11434/v1 (Ollama) or http://localhost:1234/v1 (LM Studio).">
+    <p class="label">e.g. https://api.openai.com/v1 · Ollama: http://localhost:11434/v1</p>
+  </fieldset>
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">API key <span class="font-normal text-base-content/60" x-show="provider === 'openai'" x-cloak>(optional for local servers)</span></legend>
+    <input name="api_key" type="password" class="input w-full font-mono" autocomplete="off" spellcheck="false"
+      placeholder="{% if ai_settings and ai_settings.api_key %}Leave blank to keep the saved key{% else %}Paste your key{% endif %}"
+      title="Kept in memory for this session only. Never saved, logged or shown again.">
+    <p class="label">Kept only while you use this page — never saved, never shown again.{% if ai_settings.api_key %} To stop sending the saved key, use “Forget key” first.{% endif %}</p>
+  </fieldset>
+  <button class="btn btn-primary self-start" :disabled="busy" title="Check the key works and fetch the models you can use">
+    <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> Test connection
+  </button>
+</form>
+<div id="ai-test-result" class="mt-3"></div>
+{% if ai_settings %}
+<button type="button" class="btn btn-ghost btn-sm mt-2" hx-get="{% url 'transform_data:ai_dialog' %}" hx-target="#ai-dialog-body" title="Keep the settings you had">Cancel</button>
+{% endif %}
+{% endif %}

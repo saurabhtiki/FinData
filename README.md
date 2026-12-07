@@ -26,20 +26,20 @@ path("findata/", include("findata.urls")),
 ```
 Reading from MySQL needs `uv add "findata[mysql]"`. Passwords for database servers are never saved: they are typed for each read.
 
-**Recipes (clean uploads with Transform Data).** A dataset can have a recipe: its inputs
-(files, a saved database, an API), cleaned by Transform Data's steps into one table that is
-loaded. Set it up with:
+**Recipes (clean uploads with Transform).** A dataset can have a recipe: its inputs
+(files, a saved database, an API), cleaned by Transform's steps into one table that is
+loaded. Transform is part of FinData (`findata.transform`, nothing extra to install). Set it up with:
 ```python
-INSTALLED_APPS += ["transform_data"]               # comes with findata (git dependency)
 TRANSFORM_DATA = {
     "BASE_TEMPLATE": "base.html",
     "SOURCES": ("file",),                          # inputs are set up on FinData's Recipe inputs page
     "RETURN_HOOK": "findata.recipe_views.take_output",
 }
-path("transform/", include("transform_data.urls")),
+path("transform/", include("findata.transform.urls")),
 ```
-Your Tailwind build must also scan `transform_data/templates` and `transform_data/*.py`.
-While the Transform Data page is open it keeps the tables in the server's memory, so the server
+File limits (size, rows, memory) are set with a `DATA_CORE = {...}` block (`findata/core/conf.py`).
+Your Tailwind build must scan the `findata` folder (templates and `.py` files, `findata/transform` included).
+While the Transform page is open it keeps the tables in the server's memory, so the server
 must run as **one process** (threads are fine). Monthly runs of a built recipe don't need it.
 
 The database must be PostgreSQL (16+). Each company's tables live in schema `co_<company key>`.

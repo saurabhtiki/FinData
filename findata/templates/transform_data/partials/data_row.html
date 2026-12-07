@@ -1,0 +1,5 @@
+{% load transform_data datatable %}<tr {% dt_row row %}>
+  {% for column in table.columns %}
+  <td {% dt_cell row column.name column.align_right|yesno:"text-right tabular-nums," "max-w-xs truncate" %}>{{ row|cell:column.name }}</td>
+  {% endfor %}
+</tr>

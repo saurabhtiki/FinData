@@ -1,14 +1,13 @@
 /* Source for static/css/tailwind.css (demo site). Rebuild after changing classes:
    .\tools\build_css.ps1
    Tailwind keeps only the class names it finds in the folders below. A host app using
-   FinData must add its own @source line for the findata folder. */
+   FinData must add its own @source line for the findata folder (templates and .py files, transform too). */
 @import "tailwindcss" source(none);
 @source "../demo/templates";
 @source "../findata/templates";
 @source "../findata/*.py";
 @source "../.venv/Lib/site-packages/django_datatable/templates";
-@source "../.venv/Lib/site-packages/transform_data/templates";
-@source "../.venv/Lib/site-packages/transform_data/*.py";
+@source "../findata/transform";
 @plugin "./daisyui.mjs" {
   themes: false;
 }

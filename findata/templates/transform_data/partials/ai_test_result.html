@@ -1,0 +1,19 @@
+{# After "Test connection": a plain error, or the models to pick from. #}
+{% if error %}
+<div role="alert" class="alert alert-soft alert-error">{{ error }}</div>
+{% else %}
+<form class="flex flex-col gap-3 rounded-box border border-success/40 bg-success/5 p-4"
+  hx-post="{% url 'transform_data:ai_model' %}" hx-target="#ai-dialog-body">
+  {% csrf_token %}
+  <input type="hidden" name="candidate_id" value="{{ candidate_id }}">
+  <p class="text-sm">✓ Connected to <b>{{ candidate.provider_label }}</b>. {{ models|length }} model{{ models|length|pluralize }} found.</p>
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">Model</legend>
+    <select name="model" class="select w-full font-mono" required title="The AI model that will suggest your steps. Bigger models are usually better at this.">
+      {% for model in models %}<option value="{{ model }}" {% if model == current %}selected{% endif %}>{{ model }}</option>{% endfor %}
+    </select>
+  </fieldset>
+  <button class="btn btn-primary self-start" title="Use this provider, key and model for this session">Save</button>
+  <div id="ai-model-error"></div>
+</form>
+{% endif %}

@@ -1,0 +1,42 @@
+{# Step 1 of a database: connect. The tables to tick are swapped in below. #}
+<div x-data="{ mode: '{% if db_servers %}server{% else %}sqlite{% endif %}', kind: 'postgres', busy: false }">
+  {% if db_servers %}
+  <div class="join mb-2">
+    <button type="button" class="btn btn-xs join-item" :class="mode === 'server' && 'btn-active'" @click="mode = 'server'" title="A PostgreSQL or MySQL server on your network or the internet">Server</button>
+    <button type="button" class="btn btn-xs join-item" :class="mode === 'sqlite' && 'btn-active'" @click="mode = 'sqlite'" title="Upload a SQLite database file (.db, .sqlite)">SQLite file</button>
+  </div>
+  <form x-show="mode === 'server'" class="grid grid-cols-2 gap-2"
+        hx-post="{% url 'transform_data:db_connect' %}" hx-target="#db-result-{{ big|yesno:'big,small' }}"
+        @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+    {% csrf_token %}<input type="hidden" name="mode" value="server">
+    <label class="col-span-2 select select-sm w-full" title="Which kind of database server">
+      <span class="label">Type</span>
+      <select name="kind" x-model="kind">
+        {% for value, title in db_kinds.items %}<option value="{{ value }}">{{ title }}</option>{% endfor %}
+      </select>
+    </label>
+    <input name="host" required class="input input-sm col-span-2 w-full" placeholder="Host, e.g. 192.168.1.20" title="The server's name or IP address, e.g. 192.168.1.20 or erp.local">
+    <input name="port" inputmode="numeric" class="input input-sm w-full" :placeholder="kind === 'mysql' ? 'Port {{ db_ports.mysql }}' : 'Port {{ db_ports.postgres }}'" title="Leave blank for the usual port (PostgreSQL 5432, MySQL 3306)">
+    <input name="database" required class="input input-sm w-full" placeholder="Database, e.g. erp" title="The database name on that server">
+    <input name="user" required class="input input-sm w-full" placeholder="User" autocomplete="off" title="A database user. Best: one that can only read.">
+    <input name="password" type="password" required class="input input-sm w-full" placeholder="Password" autocomplete="new-password" title="Used only to read the tables you pick, then forgotten. Never saved.">
+    <label class="label col-span-2 text-xs" title="Encrypt the connection (ask your administrator if the server needs it)">
+      <input type="checkbox" name="require_ssl" class="checkbox checkbox-xs"> Require SSL
+    </label>
+    <button class="btn btn-primary btn-sm col-span-2" :disabled="busy" title="Connect read-only and list the tables">
+      <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> Connect
+    </button>
+  </form>
+  {% endif %}
+  <form x-show="mode === 'sqlite'" {% if db_servers %}x-cloak{% endif %} class="flex flex-col gap-2"
+        hx-post="{% url 'transform_data:db_connect' %}" hx-encoding="multipart/form-data" hx-target="#db-result-{{ big|yesno:'big,small' }}"
+        @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+    {% csrf_token %}<input type="hidden" name="mode" value="sqlite">
+    <input type="file" name="file" required accept=".db,.sqlite,.sqlite3" class="file-input file-input-sm w-full" title="A SQLite database file, up to {{ max_file_mb }} MB">
+    <button class="btn btn-primary btn-sm" :disabled="busy" title="Open the file read-only and list its tables">
+      <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> Open
+    </button>
+  </form>
+  <div id="db-result-{{ big|yesno:'big,small' }}" class="mt-3"></div>
+  <p class="mt-1 text-xs text-base-content/60">Read-only: nothing in your database is changed. Passwords are never saved.</p>
+</div>

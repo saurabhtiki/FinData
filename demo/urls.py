@@ -8,5 +8,5 @@ urlpatterns = [
     path("pick-company/", views.pick_company, name="pick_company"),
     path("demo/api/ledgers/", views.sample_ledgers),  # a pretend ERP API
     path("findata/", include("findata.urls")),
-    path("transform/", include("transform_data.urls")),
+    path("transform/", include("findata.transform.urls")),
 ]

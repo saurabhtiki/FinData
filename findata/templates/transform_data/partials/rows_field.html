@@ -1,0 +1,75 @@
+{% comment %}
+A "rows" box: the user adds, removes and reorders rows; each row is a column plus what to
+do with it (a calculation, a sort direction, or a filter test). The second box only offers
+what fits the column's kind (number / date / text). Every row posts its boxes as
+p_<param>__<key>, side by side, so the server zips them back into one dict per row.
+{% endcomment %}
+{{ field.rows_setup|json_script:field.rows_script_id }}
+<div class="space-y-2"
+  x-data="Object.assign(JSON.parse(document.getElementById('{{ field.rows_script_id }}').textContent), {
+    seq: 0,
+    init() {
+      this.rows = this.rows.map(row => Object.assign(this.blank(), row, { id: ++this.seq }));
+      this.rows.forEach(row => this.fix(row));
+      if (!this.rows.length) this.add();
+    },
+    blank() { const row = {}; this.keys.forEach(key => row[key] = ''); return row; },
+    kindOf(row) { return this.kinds[row.column] || 'text'; },
+    choices(row) { return row.column ? (this.options[this.kindOf(row)] || []) : []; },
+    fix(row) {
+      const allowed = this.choices(row).map(option => option[0]);
+      const key = this.keys[1];
+      if (!allowed.includes(row[key])) row[key] = allowed[0] || '';
+    },
+    add() { this.rows.push(Object.assign(this.blank(), { id: ++this.seq })); },
+    remove(index) { this.rows.splice(index, 1); },
+    move(index, step) {
+      const target = index + step;
+      if (target < 0 || target >= this.rows.length) return;
+      const [row] = this.rows.splice(index, 1);
+      this.rows.splice(target, 0, row);
+    },
+    needsValue(row) { return row.comparison && !row.comparison.startsWith('is blank') && row.comparison !== 'is not blank'; },
+    needsSecond(row) { return (row.comparison || '').includes('between'); },
+    hint(row) { const kind = this.kindOf(row); return kind === 'date' ? 'dd-mm-yyyy' : (kind === 'number' ? 'e.g. 1000' : 'value'); },
+  })">
+
+  <template x-for="(row, index) in rows" :key="row.id">
+    <div class="flex flex-wrap items-center gap-1 rounded-field border border-base-300 p-1.5">
+      <span class="w-5 text-center text-xs text-base-content/50" x-text="index + 1" title="Order: row 1 counts first"></span>
+
+      <select class="select select-sm min-w-36 flex-1" :name="name + '__column'" x-model="row.column" @change="fix(row)" title="The column this row works on">
+        <option value="">— choose a column —</option>
+        <template x-for="column in columns" :key="column">
+          <option :value="column" :selected="column === row.column" x-text="column + ' (' + (kinds[column] || 'text') + ')'"></option>
+        </template>
+      </select>
+
+      <select class="select select-sm min-w-36 flex-1" :name="name + '__' + keys[1]" x-model="row[keys[1]]" :disabled="!row.column"
+        title="Only the choices that fit this column's kind (number, date or text) are listed">
+        <template x-for="option in choices(row)" :key="option[0]">
+          <option :value="option[0]" :selected="option[0] === row[keys[1]]" x-text="option[1]"></option>
+        </template>
+      </select>
+
+      <template x-if="keys.includes('value')">
+        <div class="contents">
+          <input type="text" class="input input-sm w-32" :name="name + '__value'" x-model="row.value" x-show="needsValue(row)" :placeholder="hint(row)"
+            title="What to compare against. Dates as dd-mm-yyyy (31-12-2008). For 'is one of', separate values with commas.">
+          <span class="text-xs text-base-content/60" x-show="needsSecond(row)">and</span>
+          <input type="text" class="input input-sm w-32" :name="name + '__value2'" x-model="row.value2" x-show="needsSecond(row)" :placeholder="hint(row)"
+            title="The other end of the range (both ends are included)">
+        </div>
+      </template>
+
+      <div class="join ml-auto">
+        <button type="button" class="btn btn-ghost btn-xs join-item" @click="move(index, -1)" :disabled="index === 0" title="Move this row up (it counts earlier)" aria-label="Move up">↑</button>
+        <button type="button" class="btn btn-ghost btn-xs join-item" @click="move(index, 1)" :disabled="index === rows.length - 1" title="Move this row down (it counts later)" aria-label="Move down">↓</button>
+        <button type="button" class="btn btn-ghost btn-xs join-item text-error" @click="remove(index)" title="Remove this row" aria-label="Remove">✕</button>
+      </div>
+    </div>
+  </template>
+
+  <button type="button" class="btn btn-outline btn-sm" @click="add()" :disabled="!columns.length" title="Add another row">+ Add</button>
+  <p class="text-sm text-base-content/60" x-show="!columns.length">Choose a table first.</p>
+</div>

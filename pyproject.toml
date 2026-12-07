@@ -16,7 +16,6 @@ dependencies = [
     "fsspec>=2024.1",  # DuckDB needs it to read in-memory files
     "numpy>=2.0",
     "xlsxwriter>=3.2",
-    "transform-data",
 ]
 
 [project.optional-dependencies]
@@ -42,7 +41,6 @@ packages = ["findata"]
 
 [tool.uv.sources]
 django-datatable = { git = "https://github.com/saurabhtiki/django-datatable" }
-transform-data = { git = "https://github.com/saurabhtiki/transform-data" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -53,7 +51,8 @@ markers = ["e2e: browser tests (Playwright); run with -m e2e"]
 
 [tool.ruff]
 line-length = 100
-extend-exclude = ["findata/migrations"]
+# The Transform step engine keeps the style it was written in (ported from a prototype).
+extend-exclude = ["findata/migrations", "findata/transform/engine", "tests/transform/engine"]
 
 [tool.ruff.lint]
 extend-ignore = ["RUF012"]

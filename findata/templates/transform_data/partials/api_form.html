@@ -1,0 +1,19 @@
+{# A web API: fetch JSON into tables. Errors appear under the form; success goes home. #}
+<form class="flex flex-col gap-2" x-data="{ method: 'GET', busy: false }"
+      hx-post="{% url 'transform_data:api_fetch' %}" hx-target="find .api-error"
+      @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+  {% csrf_token %}
+  <div class="join w-full">
+    <select name="method" x-model="method" class="select select-sm join-item w-24" title="GET reads data. POST sends a JSON body first (some APIs need it).">
+      <option>GET</option><option>POST</option>
+    </select>
+    <input name="url" type="url" required class="input input-sm join-item w-full" placeholder="https://api.example.com/orders" title="The web address that returns JSON">
+  </div>
+  <textarea name="headers" rows="2" class="textarea textarea-sm w-full font-mono" placeholder="Headers (optional), one per line, e.g. Authorization: Bearer abc123" autocomplete="off" title="Extra headers, one “Name: value” per line — e.g. an API key. Used once, never saved."></textarea>
+  <textarea name="body" rows="2" x-show="method === 'POST'" x-cloak class="textarea textarea-sm w-full font-mono" placeholder='Body (JSON), e.g. {"from": "2026-04-01"}' title="JSON sent with a POST request"></textarea>
+  <input name="rows_at" class="input input-sm w-full" placeholder="Rows are at (optional), e.g. data.items" title="Where the list of records sits in the reply, e.g. data.items. Leave blank to find it automatically.">
+  <button class="btn btn-primary btn-sm" :disabled="busy" title="Fetch the JSON and turn each list of records into a table">
+    <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> Fetch
+  </button>
+  <div class="api-error"></div>
+</form>

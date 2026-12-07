@@ -1,0 +1,184 @@
+{% load transform_data %}
+{% comment %} ui = where it posts: the step dialog, or the AI dialog (editing a suggested step). {% endcomment %}
+{% if ui.ai %}{% url 'transform_data:ai_dialog' as back_url %}{% endif %}
+<form id="{{ ui.form_id }}" hx-post="{{ ui.save_url }}" hx-target="{{ ui.target }}" class="space-y-4" x-data="{ saving: false }" @htmx:before-request="if ($event.detail.elt === $el) saving = true" @htmx:after-request="saving = false">
+  {% csrf_token %}
+  <input type="hidden" name="operation" value="{{ form.spec.operation }}">
+  {% if ui.ai %}
+  <input type="hidden" name="proposal_id" value="{{ ui.proposal_id }}">
+  <input type="hidden" name="index" value="{{ ui.index }}">
+  <input type="hidden" name="ai_index" value="{{ ui.index }}">
+  {% elif form.editing %}<input type="hidden" name="edit" value="1">{% endif %}
+
+  <div class="flex items-start justify-between gap-2">
+    <div>
+      {% if not form.editing %}
+      <button type="button" class="link link-hover text-sm text-base-content/60" hx-get="{% url 'transform_data:step_picker' %}" hx-target="{{ ui.target }}" title="Pick a different kind of step">← All steps</button>
+      {% endif %}
+      <h3 class="text-lg font-semibold">{% if ui.ai %}Edit suggested step {{ ui.number }}: {% elif form.editing %}Edit: {% endif %}{{ form.spec.label }}</h3>
+      <p class="text-sm text-base-content/70">{{ form.spec.summary }}</p>
+    </div>
+    {% if ui.ai %}
+    <button type="button" class="btn btn-ghost btn-sm" hx-get="{{ back_url }}" hx-target="#ai-dialog-body" title="Back to the suggested steps, without this change" aria-label="Back">✕</button>
+    {% else %}
+    <button type="button" class="btn btn-ghost btn-sm" onclick="step_dialog.close()" aria-label="Close">✕</button>
+    {% endif %}
+  </div>
+
+  {% if error %}<div role="alert" class="alert alert-soft alert-error"><span>{{ error }}</span></div>{% endif %}
+
+  <div class="max-h-[60vh] space-y-1 overflow-y-auto pr-1">
+  {# ---- which table(s) ---- #}
+  {% for role in form.roles %}
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">{{ role.label }}</legend>
+    {% if role.multi %}
+      <div class="grid gap-1 sm:grid-cols-2" hx-post="{{ ui.redraw_url }}" hx-trigger="change" hx-target="{{ ui.target }}" hx-include="#{{ ui.form_id }}">
+        {% for name in form.table_names %}
+        <label class="label cursor-pointer justify-start gap-2 text-base-content">
+          <input type="checkbox" class="checkbox checkbox-sm" name="in_{{ role.name }}" value="{{ name }}" {% if role.selected|has:name %}checked{% endif %}> {{ name }}
+        </label>
+        {% endfor %}
+      </div>
+    {% else %}
+      <select name="in_{{ role.name }}" class="select w-full" title="{{ role.help }}"
+              hx-post="{{ ui.redraw_url }}" hx-trigger="change" hx-target="{{ ui.target }}" hx-include="#{{ ui.form_id }}">
+        {% for name in form.table_names %}<option value="{{ name }}" {% if role.selected|has:name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select>
+    {% endif %}
+    <p class="label whitespace-normal">{{ role.help }}</p>
+  </fieldset>
+  {% endfor %}
+
+  {# ---- the step's own settings ---- #}
+  {% for field in form.fields %}
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">{{ field.spec.label }}{% if not field.spec.required %} <span class="font-normal text-base-content/50">(optional)</span>{% endif %}</legend>
+
+    {% if field.is_rows %}
+      {% include "transform_data/partials/rows_field.html" %}
+
+    {% elif field.kind == "column" or field.kind == "choice" %}
+      <select name="{{ field.input_name }}" class="select w-full" title="{{ field.spec.help }}"
+        {% if field.refresh %}hx-post="{{ ui.redraw_url }}" hx-trigger="change" hx-target="{{ ui.target }}" hx-include="#{{ ui.form_id }}"{% endif %}>
+        {% if field.kind == "column" %}<option value="" {% if not field.selected %}selected{% endif %}>{% if field.spec.required %}— choose a column —{% else %}— none —{% endif %}</option>{% endif %}
+        {% for option in field.options %}<option value="{{ option }}" {% if field.selected|has:option %}selected{% endif %}>{{ option }}</option>{% endfor %}
+      </select>
+
+    {% elif field.kind == "columns" or field.kind == "choices" %}
+      {% comment %} Ticks are sent in the order they were made (hidden inputs from `picked`), not table
+         order, so "Group by Country then City" puts Country first. The checkboxes have no name. {% endcomment %}
+      {{ field.selected|json_script:field.picked_script_id }}
+      <div x-data="{
+             picked: JSON.parse(document.getElementById('{{ field.picked_script_id }}').textContent),
+             boxes() { return [...this.$root.querySelectorAll('input[type=checkbox]')]; },
+             init() { const known = this.boxes().map(box => box.value); this.picked = this.picked.filter(value => known.includes(value)); },
+             toggle(value, on) { this.picked = this.picked.filter(item => item !== value); if (on) this.picked.push(value); },
+             all() { this.picked = [...this.picked, ...this.boxes().map(box => box.value).filter(value => !this.picked.includes(value))]; },
+             move(index, step) { const to = index + step; if (to < 0 || to >= this.picked.length) return; const list = [...this.picked]; [list[index], list[to]] = [list[to], list[index]]; this.picked = list; }
+           }">
+        <template x-for="value in picked" :key="value"><input type="hidden" name="{{ field.input_name }}" :value="value"></template>
+        <div class="max-h-48 overflow-y-auto rounded-field border border-base-300 p-2">
+          {% if field.options|length > 4 %}
+          <div class="mb-1 flex gap-2 text-xs">
+            <button type="button" class="link link-hover" @click="all()" title="Tick every column">All</button>
+            <button type="button" class="link link-hover" @click="picked = []" title="Untick every column">None</button>
+          </div>
+          {% endif %}
+          <div class="grid gap-x-3 sm:grid-cols-2">
+          {% for option in field.options %}
+            <label class="label cursor-pointer justify-start gap-2 py-0.5 text-base-content">
+              <input type="checkbox" class="checkbox checkbox-xs" value="{{ option }}" {% if field.selected|has:option %}checked{% endif %}
+                     :checked="picked.includes($el.value)" @change="toggle($el.value, $el.checked)">
+              <span class="truncate">{{ option }}</span>
+            </label>
+          {% empty %}
+            <p class="text-sm text-base-content/60">Choose a table first.</p>
+          {% endfor %}
+          </div>
+        </div>
+        <div class="mt-1 flex flex-wrap items-center gap-1 text-xs" x-show="picked.length > 1" x-cloak>
+          <span class="text-base-content/60" title="Columns come out in this order. For grouping, the first one is the outer group, e.g. Country then City.">Order:</span>
+          <template x-for="(value, index) in picked" :key="value">
+            <span class="badge badge-sm badge-outline gap-1">
+              <span x-text="(index + 1) + '. ' + value"></span>
+              <button type="button" class="opacity-60 hover:opacity-100 disabled:opacity-20" :disabled="index === 0" @click="move(index, -1)" title="Move earlier">←</button>
+              <button type="button" class="opacity-60 hover:opacity-100 disabled:opacity-20" :disabled="index === picked.length - 1" @click="move(index, 1)" title="Move later">→</button>
+            </span>
+          </template>
+        </div>
+      </div>
+
+    {% elif field.kind == "boolean" %}
+      <label class="label cursor-pointer justify-start gap-2 text-base-content" title="{{ field.spec.help }}">
+        <input type="checkbox" class="toggle toggle-sm toggle-primary" name="{{ field.input_name }}" {% if field.value %}checked{% endif %}
+          {% if field.refresh %}hx-post="{{ ui.redraw_url }}" hx-trigger="change" hx-target="{{ ui.target }}" hx-include="#{{ ui.form_id }}"{% endif %}>
+        Yes
+      </label>
+
+    {% elif field.kind == "integer" or field.kind == "number" %}
+      <input type="number" name="{{ field.input_name }}" class="input w-40" value="{{ field.value|default_if_none:'' }}" title="{{ field.spec.help }}"
+        {% if field.kind == "integer" %}step="1"{% else %}step="any"{% endif %}
+        {% if field.spec.min_value is not None %}min="{{ field.spec.min_value }}"{% endif %}
+        {% if field.spec.max_value is not None %}max="{{ field.spec.max_value }}"{% endif %}
+        placeholder="{{ field.spec.placeholder }}">
+
+    {% elif field.kind == "expression" %}
+      <div x-data="{ insert(text) { const box = $refs.box; const at = box.selectionStart ?? box.value.length; box.value = box.value.slice(0, at) + text + box.value.slice(box.selectionEnd ?? at); box.focus(); box.selectionStart = box.selectionEnd = at + text.length; box.dispatchEvent(new Event('input', { bubbles: true })); } }" class="space-y-2">
+        <textarea x-ref="box" name="{{ field.input_name }}" rows="3" class="textarea w-full font-mono text-sm" placeholder="{{ field.spec.placeholder }}" title="{{ field.spec.help }}"
+          hx-post="{% url 'transform_data:formula_check' %}" hx-trigger="input changed delay:400ms, load" hx-target="#{{ ui.check_id }}" hx-include="#{{ ui.form_id }}" hx-swap="innerHTML">{{ field.value|default_if_none:'' }}</textarea>
+        <div id="{{ ui.check_id }}" aria-live="polite"></div>
+        <div>
+          <p class="mb-1 text-xs text-base-content/60">Click to add a column:</p>
+          <div class="flex flex-wrap gap-1">
+            {% for column in form.columns %}<button type="button" class="badge badge-outline cursor-pointer hover:badge-primary" @click="insert('[{{ column|escapejs }}]')" title="Add [{{ column }}] to the formula">{{ column }}</button>{% endfor %}
+          </div>
+        </div>
+        <details class="text-xs">
+          <summary class="cursor-pointer text-base-content/70" title="Functions you can use">Functions and examples</summary>
+          <div class="mt-1 flex flex-wrap gap-1">
+            {% for name, help_text in functions %}<button type="button" class="badge badge-ghost cursor-pointer" @click="insert('{{ name }}(')" title="{{ help_text }}">{{ name }}</button>{% endfor %}
+          </div>
+          <ul class="mt-2 list-disc space-y-0.5 pl-5 text-base-content/70">
+            <li><code>[Sales] - [Cost]</code> — maths with + − * /</li>
+            <li><code>IF([Qty] &gt; 100, "Bulk", "Retail")</code> — choose an answer</li>
+            <li><code>[First name] &amp; " " &amp; [Last name]</code> — join text</li>
+            <li><code>DAYS_BETWEEN([Invoice date], TODAY())</code> — dates</li>
+          </ul>
+        </details>
+      </div>
+
+    {% else %}
+      <input type="text" name="{{ field.input_name }}" class="input w-full" value="{{ field.value|default_if_none:'' }}" placeholder="{{ field.spec.placeholder }}" title="{{ field.spec.help }}">
+    {% endif %}
+    <p class="label whitespace-normal">{{ field.spec.help }}</p>
+  </fieldset>
+  {% endfor %}
+
+  {# ---- where the answer goes ---- #}
+  <fieldset class="fieldset" x-data="{ mode: '{{ form.output_mode }}' }">
+    <legend class="fieldset-legend">Put the result</legend>
+    <div class="flex flex-wrap gap-4">
+      <label class="label cursor-pointer gap-2 text-base-content" title="The table above is changed by this step">
+        <input type="radio" class="radio radio-sm" name="output_mode" value="in_place" x-model="mode" {% if form.output_mode != "new" %}checked{% endif %}> In the same table
+      </label>
+      <label class="label cursor-pointer gap-2 text-base-content" title="Keep the original table and make a new one with the result">
+        <input type="radio" class="radio radio-sm" name="output_mode" value="new" x-model="mode" {% if form.output_mode == "new" %}checked{% endif %}> In a new table
+      </label>
+    </div>
+    <input type="text" name="output_name" class="input w-full" x-show="mode === 'new'" x-cloak value="{{ form.output_name }}" placeholder="Name of the new table" maxlength="31" title="Up to 31 characters (it becomes an Excel sheet name)">
+  </fieldset>
+  </div>
+
+  <div class="modal-action mt-2">
+    {% if ui.ai %}
+    <button type="button" class="btn btn-ghost" hx-get="{{ back_url }}" hx-target="#ai-dialog-body" title="Back to the suggested steps, without this change">Cancel</button>
+    {% else %}
+    <button type="button" class="btn btn-ghost" onclick="step_dialog.close()">Cancel</button>
+    {% endif %}
+    <button class="btn btn-primary" :disabled="saving" title="{% if ui.ai %}Keep this change in the suggestion (nothing is added until you accept){% else %}Run this step and see the result{% endif %}">
+      <span class="loading loading-spinner loading-sm" x-show="saving" x-cloak></span>
+      {% if ui.ai %}Use this{% elif form.editing %}Save changes{% else %}Add step{% endif %}
+    </button>
+  </div>
+</form>

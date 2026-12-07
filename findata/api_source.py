@@ -1,7 +1,7 @@
 """Another application's JSON API as an upload source.
 
 Example (Ledgers from GET https://erp.example.com/api/ledgers, Rows at "data.ledgers"):
-1. `fetch` asks the API once (data-core's fetcher: GET / POST, size and time limits) and keeps
+1. `fetch` asks the API once (findata.core's fetcher: GET / POST, size and time limits) and keeps
    the reply as <upload id>.json in UPLOAD_DIR. The headers (where the key usually is) are used
    for this request only: never saved, logged or put in the session.
 2. The upload then reads that .json like an uploaded file (upload.opened), so mapping →

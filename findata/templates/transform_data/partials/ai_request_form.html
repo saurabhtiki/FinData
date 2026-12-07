@@ -1,0 +1,111 @@
+{% comment %}
+The box that sends a message to the AI (included by ai_work.html). follow_up=True: under the
+suggested steps, to ask for changes (pins and samples go along hidden, as last time).
+The AI's question choices are buttons: a click sends that answer straight away.
+{% endcomment %}
+{{ mention_columns|json_script:"ai-mention-columns" }}
+<form hx-post="{% url 'transform_data:ai_ask' %}" hx-target="#ai-work"
+  class="flex flex-col gap-3{% if follow_up %} mt-4 border-t border-base-300 pt-3{% endif %}"
+  x-data="{
+    busy: false,
+    samples: {{ samples|yesno:'true,false' }},
+    columns: JSON.parse(document.getElementById('ai-mention-columns').textContent),
+    matches: [], active: 0,
+    send(choice) { this.$refs.box.value = choice; this.$root.requestSubmit(); },
+    look() {
+      const box = this.$refs.box;
+      const found = box.value.slice(0, box.selectionStart).match(/@([^@\[\]\n]{0,40})$/);
+      if (!found) { this.matches = []; return; }
+      const query = found[1].toLowerCase();
+      this.matches = this.columns.filter(column => column.toLowerCase().includes(query)).slice(0, 8);
+      this.active = 0;
+    },
+    key(event) {
+      if (!this.matches.length) return;
+      if (event.key === 'ArrowDown') { event.preventDefault(); this.active = (this.active + 1) % this.matches.length; }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); this.active = (this.active + this.matches.length - 1) % this.matches.length; }
+      else if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); this.pick(this.matches[this.active]); }
+      else if (event.key === 'Escape') { event.preventDefault(); this.matches = []; }
+    },
+    pick(column) {
+      const box = this.$refs.box, at = box.selectionStart;
+      const start = box.value.slice(0, at).lastIndexOf('@'), text = '[' + column + '] ';
+      box.value = box.value.slice(0, start) + text + box.value.slice(at);
+      box.selectionStart = box.selectionEnd = start + text.length;
+      box.focus(); this.matches = [];
+    },
+  }"
+  @htmx:before-request="if ($event.detail.elt === $el) busy = true" @htmx:after-request="if ($event.detail.elt === $el) busy = false">
+  {% csrf_token %}
+
+  {% if choices %}
+  <div class="flex flex-wrap items-center gap-1">
+    <span class="mr-1 text-xs text-base-content/60">Answer with one click:</span>
+    {% for choice in choices %}<button type="button" class="btn btn-outline btn-primary btn-xs" :disabled="busy" @click="send('{{ choice|escapejs }}')" title="Send “{{ choice }}” to the AI as your answer">{{ choice }}</button>{% endfor %}
+  </div>
+  {% endif %}
+
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">{% if follow_up %}Change something?{% elif chat %}Your message{% else %}What do you want?{% endif %}</legend>
+    <div class="relative">
+      <textarea x-ref="box" name="request" rows="{% if follow_up %}2{% else %}3{% endif %}" maxlength="2000" class="textarea w-full" :disabled="busy"
+        placeholder="{% if follow_up %}e.g. use only DA and HRA · call the new column Profit · also round it to 2 decimals{% else %}e.g. total salary = basic + DA + HRA · keep only North region · total sales by month{% endif %}"
+        title="{% if follow_up %}Tell the AI what to change in the steps above. It sends back a new list.{% else %}Say it in plain English.{% endif %} Type @ to pick a column, e.g. @Sales becomes [Sales]."
+        @input="look()" @click="look()" @keydown="key($event)" @blur="setTimeout(() => matches = [], 150)">{{ text }}</textarea>
+      <ul class="menu menu-sm absolute left-2 z-20 mt-1 w-64 max-w-[90%] rounded-box border border-base-300 bg-base-100 p-1 shadow" x-show="matches.length" x-cloak>
+        <template x-for="(column, index) in matches" :key="column">
+          <li><button type="button" :class="index === active && 'menu-active'" @mousedown.prevent="pick(column)" x-text="column" :title="'Insert [' + column + ']'"></button></li>
+        </template>
+      </ul>
+    </div>
+    <p class="label whitespace-normal">Type <kbd class="kbd kbd-xs">@</kbd> to pick a column.{% if not follow_up %} Ask for one job at a time for best results.{% endif %}</p>
+  </fieldset>
+
+  {% if follow_up %}
+  {% for value in pinned %}<input type="hidden" name="pin" value="{{ value }}">{% endfor %}
+  {% if samples %}<input type="hidden" name="samples" value="on">{% endif %}
+  {% else %}
+  <details class="collapse collapse-arrow rounded-field border border-base-300" x-data="{ count: {{ pinned|length }} }"
+    @change="count = $el.querySelectorAll('input[name=pin]:checked').length">
+    <summary class="collapse-title min-h-0 py-2 text-sm font-medium" title="Tick columns to tell the AI exactly which ones to use, e.g. when two columns have similar names">
+      📌 Pin columns <span class="font-normal text-base-content/60">(optional)</span>
+      <span class="badge badge-primary badge-sm ml-1" x-show="count" x-text="count + ' pinned'" x-cloak></span>
+    </summary>
+    <div class="collapse-content max-h-56 space-y-3 overflow-y-auto">
+      {% for table_name, columns in pin_groups %}
+      <div>
+        <p class="mb-1 text-xs font-semibold text-base-content/70">{{ table_name }}</p>
+        <div class="grid gap-x-3 sm:grid-cols-3">
+          {% for value, column in columns %}
+          <label class="label cursor-pointer justify-start gap-2 py-0.5 text-sm text-base-content" title="Use “{{ column }}” from {{ table_name }}">
+            <input type="checkbox" class="checkbox checkbox-xs" name="pin" value="{{ value }}" {% if value in pinned %}checked{% endif %}>
+            <span class="truncate">{{ column }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+
+  {% if sample_rows %}
+  <label class="label cursor-pointer justify-start gap-2 text-sm text-base-content" title="A few rows help the AI see what a column holds (e.g. dates or codes). Turn off for private data.">
+    <input type="checkbox" name="samples" class="toggle toggle-sm toggle-primary" x-model="samples" {% if samples %}checked{% endif %}>
+    Send the first {{ sample_rows }} rows of each table
+  </label>
+  {% endif %}
+  <p class="text-xs text-base-content/60">
+    The AI sees: table and column names, column types, your steps so far<span x-show="samples">, and the first {{ sample_rows }} rows of each table</span>. Not the rest of your data.
+  </p>
+  {% endif %}
+
+  <div class="flex flex-wrap items-center gap-2">
+    <button class="btn btn-primary btn-sm" :disabled="busy"
+      title="{% if follow_up %}Send your change; the AI sends back a new list of steps{% else %}Ask the AI for steps{% endif %}. Nothing changes until you accept them.">
+      <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span>
+      <span x-text="busy ? 'Thinking…' : '{% if follow_up %}✨ Send{% else %}✨ Suggest steps{% endif %}'">{% if follow_up %}✨ Send{% else %}✨ Suggest steps{% endif %}</span>
+    </button>
+    <button type="button" class="btn btn-ghost btn-sm" x-show="busy" x-cloak @click="htmx.trigger($root, 'htmx:abort')" title="Stop waiting for the AI">Cancel</button>
+    <span class="text-xs text-base-content/60" x-show="busy" x-cloak>Can take up to {{ timeout }} seconds (longer if the AI has to fix its answer).</span>
+  </div>
+</form>

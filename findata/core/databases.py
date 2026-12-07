@@ -12,7 +12,7 @@ server. Moved from My Insights (db_connect / db_loading) so other apps can share
   `rows` stops with UploadRejected past `max_rows`.
 - Every read runs in a READ ONLY transaction (a SQLite file is opened read-only) with a time
   limit, so nothing can be changed, even by a hand-written query.
-- Drivers are optional: psycopg (data-core[postgres]) and PyMySQL (data-core[mysql]).
+- Drivers are optional: psycopg (always installed with FinData) and PyMySQL (findata[mysql]).
 - Nothing is kept open, and the password is never logged (Server's repr hides it).
 - The caller decides the limits and which hosts are allowed (no settings are read here).
 """
@@ -440,7 +440,7 @@ def _dialect_for(server: Server, limits: Limits):
         logger.warning("%s driver missing: %s", dialect.title, error)
         raise UploadRejected(
             f"{dialect.title} support is not installed on this site. Ask the admin to run: "
-            f'uv add "data-core[{dialect.extra}]"'
+            f'uv add "findata[{dialect.extra}]"'
         ) from error
     return dialect
 

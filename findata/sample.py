@@ -1,6 +1,6 @@
 """Guess a definition from a sample CSV / XLSX: column names, types and a key.
 
-Reading uses data-core (the same loader as Transform Data and My Insights) in a throw-away
+Reading uses findata.core (the same loader as Transform) in a throw-away
 in-memory DuckDB. Only the guesses are kept; the sample's rows are never saved.
 Example: a sheet with "Account Code | Account Name | Opening Balance" becomes
 account_code (Text, key) · account_name (Text) · opening_balance (Decimal).

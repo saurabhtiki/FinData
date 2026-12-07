@@ -1,6 +1,6 @@
 """One file cell -> the value a dataset column stores, or a plain-words problem.
 
-data-core reads the file with keep_text=True, so a cell arrives as the text in the file
+findata.core reads the file with keep_text=True, so a cell arrives as the text in the file
 (Excel dates as 2026-04-01); the dataset column's type alone decides how it is read, so a
 Text code 1.10 stays "1.10". Other Python values are accepted too. Examples for each type:
     Decimal       "1,50,000.50" -> 150000.50    1500.5 -> 1500.50
@@ -33,7 +33,7 @@ CURRENCY_WORDS = re.compile(r"^(?:rs\.?|inr)", re.IGNORECASE)
 # e.g. 45383 (= 01-04-2024). Only 5-digit numbers (1927..2173) are read as dates.
 EXCEL_DAY_ZERO = date(1899, 12, 30)
 EXCEL_DAY_NUMBER = re.compile(r"[1-9]\d{4}(\.0+)?")
-# data-core's date formats, day first only: 03-04-2026 is 3 April (month-first ones dropped).
+# findata.core's date formats, day first only: 03-04-2026 is 3 April (month-first ones dropped).
 DAY_FIRST_FORMATS = tuple(fmt for fmt, _label in DATE_FORMATS if not fmt.startswith("%m"))
 # 11:47:05.104442 → 11:47:05: database exports carry fractions of a second; we keep whole seconds.
 SECOND_FRACTION = re.compile(r"(\d:\d{2})[.,]\d{1,9}$")

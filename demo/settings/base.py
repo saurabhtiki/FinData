@@ -22,7 +22,6 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "django.contrib.humanize",
     "django_datatable",
-    "transform_data",
     "findata",
     "demo",
 ]
@@ -81,7 +80,7 @@ STATIC_ROOT.mkdir(exist_ok=True)
 WHITENOISE_USE_FINDERS = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Reading sample files (data-core). Only the headers and a few thousand rows matter here.
+# Reading files (findata.core). Only the headers and a few thousand rows matter here.
 DATA_CORE = {"MAX_FILE_MB": 20, "MAX_ROWS": 500_000, "SESSION_MEMORY_MB": 150}
 
 # Transform Data cleans uploads with a recipe (FinData Phase 10). Only files: inputs from a

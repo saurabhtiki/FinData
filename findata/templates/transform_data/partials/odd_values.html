@@ -1,0 +1,19 @@
+{% comment %}
+One column that is mostly numbers (or dates, or yes / no) but has a few odd cells like "N/A".
+Shared with host apps (FinData). No form here: the caller wraps it.
+  fix  a block from transform_data.screens.odd_block
+{% endcomment %}
+<fieldset class="rounded-box border border-base-300 bg-base-100 p-3">
+  <legend class="px-1 text-sm"><b>{{ fix.column }}</b>{% if fix.where %} <span class="text-xs text-base-content/60">in {{ fix.where }}</span>{% endif %}</legend>
+  <p class="text-sm">Mostly {{ fix.kind_words }}, but these values are not:</p>
+  <div class="mt-1 flex flex-wrap gap-1">
+    {% for text, times in fix.bad_values %}<span class="badge badge-warning badge-soft font-mono" title="Appears {{ times }} time{{ times|pluralize }}">{{ text }} <span class="opacity-60">×{{ times }}</span></span>{% endfor %}
+  </div>
+  <div class="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+    {% for choice in fix.choices %}
+    <label class="flex cursor-pointer items-center gap-2" title="{{ choice.tip }}">
+      <input type="radio" class="radio radio-sm radio-primary" name="{{ fix.key }}" value="{{ choice.value }}" {% if choice.value == fix.picked %}checked{% endif %}> {{ choice.label }}
+    </label>
+    {% endfor %}
+  </div>
+</fieldset>

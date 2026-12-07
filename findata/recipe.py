@@ -7,7 +7,7 @@ Example (Salary report, inputs "Salary master" = a file, "Attendance" = Tally se
 2. `load_inputs` turns each into a pandas table, using the input's remembered sheet, header
    row and bottom rows. Anything that doesn't fit (no such sheet, no expected column) is an
    "issue": the fix page asks, and the answer is remembered for next month.
-3. `run_recipe` (transform-data) replays the steps; the one output is written as a CSV, the
+3. `run_recipe` (findata.transform) replays the steps; the one output is written as a CSV, the
    upload's own file. From there mapping → check → preview → confirm are a normal upload's.
    A failed step opens Transform Data instead, with these tables and the recipe.
 """
@@ -21,8 +21,6 @@ from pathlib import Path
 
 import openpyxl
 import pandas as pd
-from transform_data.recipes import RecipeFailed, run_recipe
-from transform_data.screens import sheet_blocks
 
 from findata.core import conf as core_conf
 from findata.core import databases
@@ -31,6 +29,8 @@ from findata.core.fixes import FixRejected, bad_values, convert_column
 from findata.core.frames import dataset_frame
 from findata.core.loading import UploadRejected, load_file, preview_file
 from findata.core.store import DataStore
+from findata.transform.recipes import RecipeFailed, run_recipe
+from findata.transform.screens import sheet_blocks
 
 from . import api_source, db_source
 from .models import Recipe, RecipeInput, Upload
@@ -52,7 +52,7 @@ class Issue:
     """An input that needs an answer before the recipe can use it.
 
     kind ROWS: month 1, or the remembered rows don't fit (no sheet "Apr", header moved):
-        `blocks` = the row picker, one per sheet (transform_data.screens.sheet_blocks).
+        `blocks` = the row picker, one per sheet (findata.transform.screens.sheet_blocks).
     kind ODD:  a mostly-number column with a few "N/A" cells, never answered before:
         `odd` = [{"column": "Days", "kind": "number", "bad_values": [("N/A", 5)]}].
     kind OTHER: e.g. the input is missing; only the text is shown.
@@ -350,7 +350,7 @@ def _fix_odd_cells(store: DataStore, loaded, recipe_input: RecipeInput) -> Issue
 
 
 def _only_sheet(data: bytes, sheet: str) -> bytes:
-    """The workbook with just `sheet` (data-core reads every sheet of a file). data_only keeps
+    """The workbook with just `sheet` (findata.core reads every sheet of a file). data_only keeps
     the values Excel last worked out, so formula cells (Net = Gross - Tax) keep their numbers."""
     book = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
     try:

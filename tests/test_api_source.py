@@ -1,4 +1,4 @@
-"""Phase 6: rows from another application's JSON API. No real network: data-core's opener and
+"""Phase 6: rows from another application's JSON API. No real network: findata.core's opener and
 address lookup are replaced."""
 
 import html

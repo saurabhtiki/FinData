@@ -2,7 +2,7 @@
 
 Example (Chart of Accounts, mode Add / update):
 1. The file is kept in UPLOAD_DIR until confirm or cancel.
-2. data-core reads it; each mapped cell is converted (values.py). Problems stop here.
+2. findata.core reads it; each mapped cell is converted (values.py). Problems stop here.
 3. Rows go into a stage table next to the dataset, e.g. co_acme._stage_12.
 4. SQL checks: repeated keys, Unique columns, links ("4010 is not in Chart of Accounts"),
    rows a Full refresh would delete that another dataset still uses.
@@ -170,7 +170,7 @@ def has_row_step(upload: Upload) -> bool:
 
 
 def row_options(upload: Upload) -> dict:
-    """header_row / skip_bottom for data-core: plain numbers for a CSV, {sheet: number} for Excel.
+    """header_row / skip_bottom for findata.core: plain numbers for a CSV, {sheet: number} for Excel.
     Nothing chosen = {} (the first row is the header, nothing skipped)."""
     if not has_row_step(upload) or not (upload.header_rows or upload.skip_bottoms):
         return {}
@@ -506,7 +506,7 @@ def _convert_rows(
     as_of: date | None = None,
     odd_choices: dict[str, str] | None = None,
 ):
-    """(rows, problems). Row numbers are the rows in the file (data-core's FILE_ROW), or of a
+    """(rows, problems). Row numbers are the rows in the file (findata.core's FILE_ROW), or of a
     database result. Each problem also names the row's key, e.g. 4010. A periodic report with
     no file column for the As-of date gets `as_of` on every row. `odd_choices`: a cell that
     doesn't fit its column becomes blank ("blank") or 0 ("zero") instead of a problem."""
