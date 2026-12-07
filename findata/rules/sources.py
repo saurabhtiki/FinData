@@ -1,0 +1,179 @@
+"""Put a dataset (and the datasets it links to) in an in-memory DuckDB, ready for rule SQL.
+
+A rule reads the dataset by its name, e.g. "Sales". Every dataset also has:
+  - _row_key: the row's key as text ("S1 | 2"); periodic reports start it with the as-of date;
+  - for each link column, the linked dataset's columns, named like "customer_id.credit_limit"
+    (link column, a dot, the column in the linked dataset). The rule can use them without a join.
+The linked datasets can also be read by their own names ("Customers").
+"""
+
+import logging
+from dataclasses import dataclass, field
+
+import duckdb
+import pandas as pd
+from django.db import connection as pg_connection
+from psycopg import sql
+
+from .. import conf
+from ..models import ROW_ID, Dataset, DatasetColumn
+from ..schema_builder import AS_OF, table_exists
+from .sqlguard import quote
+
+logger = logging.getLogger(__name__)
+
+ROW_KEY = "_row_key"
+LINK_SEPARATOR = "."
+KEY_SEPARATOR = " | "
+DUCK_TYPES = {
+    DatasetColumn.TEXT: "VARCHAR",
+    DatasetColumn.INTEGER: "BIGINT",
+    DatasetColumn.DATE: "DATE",
+    DatasetColumn.DATETIME: "TIMESTAMPTZ",
+    DatasetColumn.BOOLEAN: "BOOLEAN",
+}
+
+
+class RuleError(Exception):
+    """The rule can't run. The message is shown to the user as it is."""
+
+
+@dataclass
+class RuleData:
+    """The loaded data: a DuckDB connection, what rule SQL may read, and the main dataset's
+    plain SELECT (own columns + _row_key), used to copy flagged rows."""
+
+    connection: duckdb.DuckDBPyConnection
+    sources: dict[str, str] = field(default_factory=dict)
+    plain_select: str = ""
+    row_count: int = 0
+
+
+def _duck_type(column: DatasetColumn) -> str:
+    if column.data_type == DatasetColumn.DECIMAL:
+        return f"DECIMAL(38, {column.decimal_places})"
+    return DUCK_TYPES[column.data_type]
+
+
+def own_columns(dataset: Dataset) -> list[tuple[str, str]]:
+    """[(column name, DuckDB type)] as stored: Row ID, as-of date, then the dataset's columns."""
+    result = []
+    if dataset.has_row_id:
+        result.append((ROW_ID, "BIGINT"))
+    if dataset.is_snapshot:
+        result.append((AS_OF, "DATE"))
+    result += [(column.name, _duck_type(column)) for column in dataset.columns.all()]
+    return result
+
+
+def links(dataset: Dataset) -> list[tuple[DatasetColumn, Dataset, DatasetColumn]]:
+    """[(link column, linked dataset, its key column)] for every usable link."""
+    result = []
+    for column in dataset.columns.select_related("references"):
+        target = column.references
+        if target is None or target.pk == dataset.pk:
+            continue
+        keys = target.own_key_columns()
+        if keys:
+            result.append((column, target, keys[0]))
+    return result
+
+
+def link_columns(dataset: Dataset) -> list[dict]:
+    """The columns a rule can use from linked datasets, for pickers and the AI prompt:
+    [{"name": "customer_id.credit_limit", "label": "Customer › Credit limit", "data_type": …}]"""
+    found = []
+    for link, target, _ in links(dataset):
+        for column in target.columns.all():
+            found.append(
+                {
+                    "name": f"{link.name}{LINK_SEPARATOR}{column.name}",
+                    "label": f"{link.label} › {column.label}",
+                    "data_type": column.data_type,
+                    "dataset": target.name,
+                }
+            )
+    return found
+
+
+def key_expression(dataset: Dataset, alias: str = "") -> str:
+    """DuckDB text of the row's key, e.g. concat_ws(' | ', CAST("bill_no" AS VARCHAR), …)."""
+    prefix = f"{alias}." if alias else ""
+    names = [column.name for column in dataset.own_key_columns()] or [ROW_ID]
+    if dataset.is_snapshot:
+        names.insert(0, AS_OF)
+    parts = ", ".join(f"CAST({prefix}{quote(name)} AS VARCHAR)" for name in names)
+    return f"concat_ws('{KEY_SEPARATOR}', {parts})"
+
+
+def _read_rows(dataset: Dataset, names: list[str]) -> list[tuple]:
+    if not table_exists(dataset.schema, dataset.table_name):
+        raise RuleError(f"“{dataset.name}” has no saved rows yet. Load some data first.")
+    limit = conf.get("RULE_MAX_ROWS")
+    query = sql.SQL("SELECT {} FROM {}").format(
+        sql.SQL(", ").join(sql.Identifier(name) for name in names),
+        sql.Identifier(dataset.schema, dataset.table_name),
+    )
+    pg_connection.ensure_connection()
+    with pg_connection.cursor() as cursor:
+        cursor.execute(query.as_string(pg_connection.connection))
+        rows = cursor.fetchmany(limit + 1)
+    if len(rows) > limit:
+        logger.warning("Rule data: %s has more than %s rows", dataset.name, limit)
+        raise RuleError(
+            f"“{dataset.name}” has more than {limit:,} rows, too many to check at once."
+        )
+    return rows
+
+
+def _load_table(duck: duckdb.DuckDBPyConnection, dataset: Dataset) -> int:
+    columns = own_columns(dataset)
+    rows = _read_rows(dataset, [name for name, _ in columns])
+    table = f"t{dataset.pk}"
+    ddl = ", ".join(f"{quote(name)} {kind}" for name, kind in columns)
+    duck.execute(f"CREATE TABLE {table} ({ddl})")
+    if rows:
+        frame = pd.DataFrame(rows, columns=[name for name, _ in columns], dtype=object)
+        duck.register("_frame", frame)
+        try:
+            duck.execute(f"INSERT INTO {table} SELECT * FROM _frame")
+        finally:
+            duck.unregister("_frame")
+    return len(rows)
+
+
+def load(dataset: Dataset) -> RuleData:
+    """Load the dataset and its linked datasets. The caller closes `data.connection`.
+    Raises RuleError (with a message for the user) when a table has no rows saved yet."""
+    duck = duckdb.connect(":memory:")
+    try:
+        data = RuleData(connection=duck)
+        data.row_count = _load_table(duck, dataset)
+        data.plain_select = f"SELECT *, {key_expression(dataset)} AS {ROW_KEY} FROM t{dataset.pk}"
+        joins, extra = [], []
+        loaded = set()
+        for number, (link, target, key) in enumerate(links(dataset)):
+            if target.pk not in loaded:
+                _load_table(duck, target)
+                loaded.add(target.pk)
+                data.sources[target.name] = (
+                    f"SELECT *, {key_expression(target)} AS {ROW_KEY} FROM t{target.pk}"
+                )
+            alias = f"l{number}"
+            joins.append(
+                f"LEFT JOIN t{target.pk} AS {alias} "
+                f"ON m.{quote(link.name)} = {alias}.{quote(key.name)}"
+            )
+            extra += [
+                f"{alias}.{quote(column.name)} AS {quote(link.name + LINK_SEPARATOR + column.name)}"
+                for column in target.columns.all()
+            ]
+        select = ", ".join(["m.*", f"{key_expression(dataset, 'm')} AS {ROW_KEY}", *extra])
+        data.sources = {
+            dataset.name: f"SELECT {select} FROM t{dataset.pk} AS m {' '.join(joins)}",
+            **data.sources,
+        }
+        return data
+    except Exception:
+        duck.close()
+        raise

@@ -43,6 +43,11 @@ DEFAULTS = {
     "API_BLOCK_INTERNAL": False,
     "API_ALLOWED_HOSTS": [],
     "API_TIMEOUT_SECONDS": 30,
+    # Errors & Flags: one rule's SQL is stopped after this long; a dataset with more rows than
+    # RULE_MAX_ROWS can't be checked; one run keeps at most RULE_MAX_FINDINGS broken rows.
+    "RULE_RUN_SECONDS": 30,
+    "RULE_MAX_ROWS": 500_000,
+    "RULE_MAX_FINDINGS": 20_000,
 }
 
 
