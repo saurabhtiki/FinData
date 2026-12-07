@@ -10,10 +10,10 @@ Example (Ledgers from GET https://erp.example.com/api/ledgers, Rows at "data.led
 
 import logging
 
-from data_core import conf as data_core_conf
-from data_core.api_fetch import ApiLimits, ApiRequest, fetch_json, safe_url
-from data_core.json_loading import ParsedJson, parse_json
-from data_core.loading import UploadRejected
+from findata.core import conf as core_conf
+from findata.core.api_fetch import ApiLimits, ApiRequest, fetch_json, safe_url
+from findata.core.json_loading import ParsedJson, parse_json
+from findata.core.loading import UploadRejected
 
 from . import conf, db_source
 from .models import Dataset, Upload
@@ -29,7 +29,7 @@ def allowed() -> bool:
 def limits() -> ApiLimits:
     return ApiLimits(
         timeout=int(conf.get("API_TIMEOUT_SECONDS")),
-        max_bytes=int(data_core_conf.get("MAX_FILE_MB")) * 1024 * 1024,
+        max_bytes=int(core_conf.get("MAX_FILE_MB")) * 1024 * 1024,
         block_internal=bool(conf.get("API_BLOCK_INTERNAL")),
         allowed_hosts=tuple(conf.get("API_ALLOWED_HOSTS") or ()),
         user_agent="findata",

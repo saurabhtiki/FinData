@@ -349,7 +349,7 @@ def test_database_values_keep_their_meaning(settings):
 
 
 def test_typed_table_uses_the_databases_own_quotes():
-    from data_core.databases import DIALECTS
+    from findata.core.databases import DIALECTS
 
     assert db_source.select_for("vouchers", "", None, DIALECTS["mysql"].quote) == (
         "SELECT * FROM `vouchers`"

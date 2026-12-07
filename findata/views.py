@@ -4,7 +4,6 @@ blank Excel template."""
 import logging
 from functools import wraps
 
-from data_core import conf as data_core_conf
 from django.contrib import messages
 from django.db import transaction
 from django.http import HttpResponse
@@ -12,6 +11,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from django_datatable.datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_response
+
+from findata.core import conf as core_conf
 
 from . import api_source, conf, db_source, definition, naming
 from . import company as companies
@@ -188,7 +189,7 @@ def new_from_sample(request):
     if upload is None:
         messages.error(request, "Choose a CSV or Excel file first.")
         return redirect("findata:new")
-    max_mb = data_core_conf.get("MAX_FILE_MB")
+    max_mb = core_conf.get("MAX_FILE_MB")
     if upload.size > max_mb * 1024 * 1024:
         logger.warning("Sample %s too large: %s bytes", upload.name, upload.size)
         messages.error(request, f"{upload.name} is larger than the {max_mb} MB limit.")

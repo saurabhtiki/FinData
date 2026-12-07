@@ -11,8 +11,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 
-from data_core.loading import UploadRejected, load_file, quote_name
-from data_core.store import DataStore
+from findata.core.loading import UploadRejected, load_file, quote_name
+from findata.core.store import DataStore
 
 from . import naming
 from .definition import blank_column

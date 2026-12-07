@@ -18,10 +18,11 @@ from contextlib import contextmanager
 from datetime import date, datetime, time
 from decimal import Decimal
 
-from data_core import databases
-from data_core.databases import Limits, Server, open_sqlite, quote_sqlite
-from data_core.loading import UploadRejected
 from django.utils import timezone
+
+from findata.core import databases
+from findata.core.databases import Limits, Server, open_sqlite, quote_sqlite
+from findata.core.loading import UploadRejected
 
 from . import conf
 from .models import Dataset, DbConnection, Upload

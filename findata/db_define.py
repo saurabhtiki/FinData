@@ -16,10 +16,11 @@ import json
 import logging
 from dataclasses import dataclass
 
-from data_core.databases import Table
-from data_core.loading import UploadRejected, load_rows
-from data_core.store import DataStore
 from django.db import transaction
+
+from findata.core.databases import Table
+from findata.core.loading import UploadRejected, load_rows
+from findata.core.store import DataStore
 
 from . import definition, naming
 from .db_source import remember

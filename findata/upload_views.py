@@ -7,8 +7,6 @@ import logging
 from datetime import date
 from pathlib import Path
 
-from data_core import conf as data_core_conf
-from data_core.databases import KINDS
 from django.contrib import messages
 from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect
@@ -26,6 +24,9 @@ from django_datatable.datatable import (
 )
 from openpyxl import Workbook
 from transform_data.screens import odd_block, sheet_blocks
+
+from findata.core import conf as core_conf
+from findata.core.databases import KINDS
 
 from . import api_source, browse, conf, db_source, mapping, periods
 from . import company as companies
@@ -125,7 +126,7 @@ def start(request, pk: int):
     if request.method == "GET":
         return _page(request, "findata/upload_start.html", context)
     upload_file = request.FILES.get("file")
-    max_mb = data_core_conf.get("MAX_FILE_MB")
+    max_mb = core_conf.get("MAX_FILE_MB")
     error = ""
     suffix = Path(upload_file.name).suffix.lower() if upload_file is not None else ""
     if upload_file is None:

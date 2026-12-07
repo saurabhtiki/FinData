@@ -1,124 +1,73 @@
-# Phase 14 plan: optional "Row ID" (auto number) on a dataset
+# Phase 15 plan: merge data-core and transform-data into FinData
 
-**Status: built and tested** (340 normal + 14 e2e).
-How it was built:
-- `Dataset.key_columns()` returns a stand-in Row ID column when nothing is ticked Key, so browse, history and edits work unchanged.
-- The upload's stage table gets an empty `row_id`, so file rows never match a saved row. Confirm numbers them first.
-- New rows typed on screen hold a stand-in number below zero in the draft until Confirm.
-Phase 13 plan: `docs/plan-phase-13.md`.
+**Status: agreed with the user, not built yet.**
+Phase 14 plan: `docs/plan-phase-14.md`.
 
 ## Context
-Some tables have no column, or set of columns, that is unique.
-Example: pending bank reconciliation entries with Account, Date and Amount. Two entries can be exactly the same.
-Today FinData forces you to tick a Key, so a table like this can't be defined.
+FinData installs two outside packages from GitHub:
+- **data-core** (~3,300 lines): loads CSV / Excel / JSON, formulas, database and API fetch.
+- **transform-data** (~13,700 lines): the Transform screens, the step engine, AI, recipes.
 
-The user also wants a permanent number on each row, so that other apps can point at a row later.
-Example: a Task that says "follow up bank reco row 57".
+My Insights (the only other user) is retired, so FinData becomes the single owner.
+Goal: FinData installs with no data-core and no transform-data. One repo, one test run.
 
-Decisions agreed with the user:
-1. Tick **"Add Row ID"** on a dataset to get a `row_id` column that numbers itself (1, 2, 3…).
-2. **If the dataset has Key columns**, Row ID is only an extra unique number.
-   - Add, update and delete still match rows on the Key.
-   - A row keeps its Row ID when it is updated.
-3. **If the dataset has no Key**, Row ID becomes the key (the primary key).
-   - Uploads can only add rows, because a file can't say which existing row to update.
-   - Rows are fixed or deleted one by one on the Data screen (Edit rows).
-4. **When Row ID is allowed** depends on the Key:
+Example of the change: `from data_core.loading import load_file` becomes `from findata.core.loading import load_file`.
 
-   | Key on the table | Row ID |
-   |---|---|
-   | No Key | Allowed. Row ID becomes the key. |
-   | 1 column | Not allowed. That column is already the reference. |
-   | 2+ columns | Allowed. Row ID is only an extra fixed number. |
+## Decisions agreed with the user
+1. Code goes inside the package: `findata/core/` (was `data_core`) and `findata/transform/` (was `transform_data`).
+2. One Django app. A project adds only `"findata"` and one URL line. Transform screens stay at `/transform/`.
+3. Move everything as-is. No code is deleted in this phase (trimming = a later phase).
+4. Every Transform screen, including AI, keeps working.
+5. Move all tests: `tests/core/` and `tests/transform/`. One `pytest` run covers all.
+6. Clean copy, no git history. Old repos stay on GitHub with a "moved into FinData" line in their README.
+7. Two steps, tests green after each, one commit after each.
 
-   What happens when the Key changes later:
-   - **The table has a Row ID and the Key drops to 1 column**: blocked. The message: "This table has a Row ID. Keep 2+ key columns, or remove Row ID first (links from other apps will break)."
-   - **No Key + Row ID, then the user ticks 1 Key column**: blocked with the same message.
-   - **No Key + Row ID, then the user ticks 2+ Key columns**: allowed. The primary key moves to the Key columns, `row_id` stays UNIQUE, and every number stays the same.
-   - In the definition screen, the tick box is greyed out when exactly 1 Key column is ticked. Its tooltip explains why.
-5. Full refresh and Replace dates stay allowed, at the user's own risk.
-   - They delete rows and add them again, so those rows get new Row IDs.
-   - The screen shows a clear warning before you confirm.
+## Choices I made (say if you want any changed)
+- **Setting names stay** `DATA_CORE` and `TRANSFORM_DATA`, and the URL namespace stays `transform_data`. Fewer things break for the demo and for any host.
+- **Template folder stays** `transform_data/...` (now at `findata/templates/transform_data/`), so the existing `{% include "transform_data/partials/..." %}` lines work unchanged.
+- **Template tags**: `transform_data` tag library moves into `findata/templatetags/`, same name, so `{% load transform_data %}` still works.
+- **Startup hook**: Transform's logout hook (frees a user's memory on logout) moves into `FinDataConfig.ready()` in `findata/apps.py`.
+- **Engine folder** `findata/transform/engine/` keeps its own style: ruff skips it, as it does today.
+- **Dependencies**: add what the two packages needed: `duckdb`, `python-calamine`, `psutil`, `pandas>=3.0` (transform's stricter limit wins), `fsspec`, `numpy`, `xlsxwriter`. Keep the `mysql` extra.
+- No database migrations: neither package has models.
 
-Small example (bank reco, no Key):
+## Steps
 
-| row_id | account | date       | amount |
-|-------:|---------|------------|-------:|
-| 57     | HDFC    | 2026-12-01 | 500    |
-| 58     | HDFC    | 2026-12-01 | 500    |
+### Step 1: data-core into `findata/core/`
+- Copy `data_core/*.py` to `findata/core/`. Copy its tests to `tests/core/`, with its `conftest.py` helpers (`csv_bytes`, `excel_bytes`, `core_settings`) merged into FinData's conftest.
+- Replace `data_core` with `findata.core` everywhere: FinData code, tests, docs.
+- Remove the `data-core` dependency and its `[tool.uv.sources]` line from `pyproject.toml`. Add its libraries. Run `uv sync`.
+- Check: all 191 core tests + 340 FinData tests pass. The transform tests are not moved yet, and transform-data from GitHub still needs data-core, so it is also re-pointed by the next step.
+  - To keep Step 1 testable, `transform-data` stays installed for now and is patched to call `findata.core` through a small, temporary `data_core` alias. The alias is deleted in Step 2.
+- Commit.
 
-Both rows are allowed. A Task stores `row_id = 57`.
+### Step 2: transform-data into `findata/transform/`
+- Copy `transform_data/` (python, `engine/`, `ai/`, templates, templatetags, urls) into `findata/transform/` and the template / tag locations above.
+- Replace `transform_data` with `findata.transform` in imports. Keep names in templates, URL namespace and settings (see above).
+- Merge `urls.py` into FinData's URLs so `include("findata.urls")` also serves `/transform/`. Remove the separate `transform_data` entries from `demo/settings/base.py`, `demo/urls.py`, README.
+- Copy its tests to `tests/transform/` (and `tests/transform/engine/`), merge conftest fixtures.
+- Delete the temporary alias from Step 1. Remove `transform-data` from `pyproject.toml`.
+- Tailwind: change `tools/tailwind.input.css` to scan `findata/transform/**` and `findata/templates` instead of the `.venv/.../transform_data` paths. Rebuild the CSS (`tools/build_css.ps1`) and check the pages look the same.
+- Check: all ~1,171 transform tests + all FinData tests pass.
+- Commit.
 
-## Design
-### Database (`findata/schema_builder.py`)
-- Add a new field `Dataset.has_row_id`, a BooleanField that defaults to False, plus its migration.
-- Add `row_id bigint GENERATED BY DEFAULT AS IDENTITY` to the table.
-  - Use "BY DEFAULT" and not "ALWAYS". Then Undo can put a deleted row back with the same number.
-  - Numbers are never reused, because the identity sequence only moves forward.
-- How `create_table()` (around L173) builds the constraints:
-  - With a Key: `PRIMARY KEY (key columns)` as now, plus `UNIQUE (row_id)`.
-  - Without a Key: `PRIMARY KEY (row_id)`.
-- `apply_changes()` / `_alter()`:
-  - **Turning Row ID on** for a table that already has rows: `ALTER TABLE … ADD COLUMN row_id … IDENTITY`. PostgreSQL numbers the existing rows itself.
-  - **Turning Row ID off** is only allowed if the dataset has a Key. It drops the column and shows a warning that outside links will break.
-  - **2+ Key columns ticked later** for a table without a Key: the primary key moves to the Key columns and `row_id` stays UNIQUE. The usual duplicate check (`_first_duplicate`) runs first.
-  - **A 1-column Key together with Row ID** is refused in `definition.check()` before any table change.
-- Reserve the column name `row_id` in the same way as the system columns, so a user column can't use it.
+### Step 3: tidy up
+- `uv.lock` has no `data-core` or `transform-data` entries left (`grep` shows none).
+- Run the 14 e2e tests.
+- Quick manual check in the demo: upload a file, open Transform, add a step, download, recipe open / return.
+- Update docs: README install section, `docs/project.md` (one line), FinData `CLAUDE.md` (Current phase, and the "File loading comes from ../data-core" line).
+- Add "moved into FinData (Phase 15)" to the README of `data-core` and `transform-data`. Their CLAUDE.md files get the same note.
+- Run `/code-review` and check the output against the coding conventions.
 
-### Definition screen (`findata/definition.py` + editor template)
-- Add an "Add Row ID" tick box.
-  - Tooltip: "Gives every row a fixed number (1, 2, 3…) that other apps can point to. Use it when no column is unique."
-- Change the rule at L234. "Tick Key…" is only required when Row ID is off.
-  - New message: "Tick Key on the column(s) that identify one row, or tick Add Row ID if no column is unique."
-- Row ID is never a column you can map: the upload mapping never shows it.
+## Tests (the proof nothing was lost)
+- Test counts before: core 191, transform ~1,171, FinData 340 + 14 e2e.
+- After: the same tests all pass. Total should be about 1,700 normal + 14 e2e. Any drop in count must be explained.
+- `rg "data_core|transform-data|data-core"` in FinData (outside `docs/plan-phase-*.md` history) returns nothing, except the kept setting names `DATA_CORE` and template folder name.
 
-### Uploads (`findata/upload.py`)
-- **With a Key**: no change. The stage table has no `row_id`. INSERT leaves it out, so new rows get the next number, and UPDATE never touches it.
-- **Without a Key**:
-  - The plan's keys are empty, so preview counts every file row as "added".
-  - Confirm runs INSERT only. Full refresh runs DELETE all, then INSERT, and shows the "Row IDs will change" warning.
-  - Preview warning: "12 rows in your file look exactly like rows already saved. Uploading again will add them twice." This is a warning only and doesn't block.
-- **Change log and Undo** (`_changes`, undo at about L1196):
-  - The row's key is saved as `{"row_id": 57}`.
-  - Undoing an add deletes rows by `row_id`.
-  - Undoing a delete puts the row back with its old `row_id` as an explicit value.
-- Periodic reports work the same way. Replace dates on a table without a Key deletes that date's rows and inserts the new ones, with a warning.
+## Risks
+- **Template name clash**: both apps have a `base.html`. Transform's is `transform_data/base.html` (a namespaced folder), so it should not clash. Check at Step 2.
+- **Tests that patch module paths** as strings (for example `"data_core.store.something"`) won't fail on import, only at run time. The test run catches them.
+- **Very long single commit** is avoided by the per-step commits.
 
-### Screen edits (`findata/edits.py`)
-- `key_names()` (L79) returns `["row_id"]` when there is no Key, so edit and delete find a row by its Row ID.
-- A new row typed on screen gets its Row ID when you confirm.
-- Row ID is shown as read-only in the edit grid.
-
-### Browse
-- Show the `row_id` column first, as read-only.
-- It already sorts and filters through django-datatable, so no new table code is needed.
-
-### Not in this phase
-- Other FinData datasets linking **by Row ID**. `link_targets()` keeps leaving out tables that have no Key.
-- Making outside apps check that the row they point at still exists.
-
-## Files
-- `findata/models.py`: `Dataset.has_row_id` + a migration
-- `findata/schema_builder.py`: create / alter / key moves
-- `findata/definition.py` + the definition template: tick box, rule, tooltip
-- `findata/upload.py`: insert-only path for tables without a Key, duplicate warning, Full refresh warning, undo with explicit `row_id`
-- `findata/edits.py`: `key_names()`, `key_match()`, read-only `row_id`
-- `findata/browse.py` / browse views: show `row_id`
-- `docs/project.md` (Row ID rule) and `CLAUDE.md` (Current phase line)
-
-## Tests
-- Schema:
-  - Create a table with no Key and with Row ID: `row_id` is the primary key.
-  - Create one with a Key and with Row ID: the primary key is the Key and `row_id` is unique.
-  - Turn Row ID on for a table with rows: every row gets a number.
-  - Turning Row ID off with no Key is blocked.
-  - A 1-column Key with Row ID is refused, both when the table is created and when the Key changes later.
-  - A table without a Key that has Row ID, then gets a 2+ column Key: every `row_id` stays the same.
-- Uploads:
-  - Table without a Key: upload the same file twice. You get double the rows plus the duplicate warning.
-  - Undo of the second upload removes only those rows.
-  - Undo of a delete brings the row back with the same `row_id`.
-  - Full refresh gives new numbers and shows the warning.
-- Table with a Key and Row ID: Add/update changes a row and its `row_id` stays the same. New rows get the next number.
-- Screen edits on a table without a Key: edit and delete row 57 by its Row ID.
-- Run the whole suite (`uv run pytest`, which is 319 normal + 13 e2e today) and check that it all still passes. Then run `/code-review`.
+## Out of scope
+- Deleting unused code, renaming settings or URL names, any new feature.

@@ -8,16 +8,17 @@ import secrets
 from dataclasses import replace
 from pathlib import Path
 
-from data_core import conf as data_core_conf
-from data_core import databases
-from data_core.databases import check_server, open_sqlite
-from data_core.loading import UploadRejected
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_datatable.datatable import CHOICE, Column, RowsTable, table_response
+
+from findata.core import conf as core_conf
+from findata.core import databases
+from findata.core.databases import check_server, open_sqlite
+from findata.core.loading import UploadRejected
 
 from . import conf, db_define, db_source
 from . import upload as uploads
@@ -333,7 +334,7 @@ def _back_to_new(request, text: str):
 def new_db_file(request):
     """The SQLite file is kept until Create (or a day); next the tables are ticked."""
     upload_file = request.FILES.get("file")
-    max_mb = data_core_conf.get("MAX_FILE_MB")
+    max_mb = core_conf.get("MAX_FILE_MB")
     if upload_file is None:
         return _back_to_new(request, "Choose a SQLite file first.")
     if Path(upload_file.name).suffix.lower() not in SQLITE_TYPES:

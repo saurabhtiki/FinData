@@ -16,8 +16,9 @@ import re
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from data_core.loading import COMMA_NUMBER, DATE_FORMATS, TIME_PARTS
 from django.utils import timezone
+
+from findata.core.loading import COMMA_NUMBER, DATE_FORMATS, TIME_PARTS
 
 from .models import DatasetColumn
 

@@ -41,11 +41,6 @@ dependencies = [
     { name = "python-calamine" },
 ]
 
-[package.optional-dependencies]
-postgres = [
-    { name = "psycopg", extra = ["binary"] },
-]
-
 [[package]]
 name = "django"
 version = "5.2.19"
@@ -97,12 +92,18 @@ name = "findata"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "data-core", extra = ["postgres"] },
     { name = "django" },
     { name = "django-datatable" },
+    { name = "duckdb" },
+    { name = "fsspec" },
+    { name = "numpy" },
     { name = "openpyxl" },
+    { name = "pandas" },
+    { name = "psutil" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "python-calamine" },
     { name = "transform-data" },
+    { name = "xlsxwriter" },
 ]
 
 [package.optional-dependencies]
@@ -123,13 +124,19 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "data-core", extras = ["postgres"], git = "https://github.com/saurabhtiki/data-core" },
     { name = "django", specifier = ">=5.2,<5.3" },
     { name = "django-datatable", git = "https://github.com/saurabhtiki/django-datatable" },
+    { name = "duckdb", specifier = ">=1.2" },
+    { name = "fsspec", specifier = ">=2024.1" },
+    { name = "numpy", specifier = ">=2.0" },
     { name = "openpyxl", specifier = ">=3.1.5" },
+    { name = "pandas", specifier = ">=3.0" },
+    { name = "psutil", specifier = ">=6.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pymysql", marker = "extra == 'mysql'", specifier = ">=1.1" },
+    { name = "python-calamine", specifier = ">=0.3" },
     { name = "transform-data", git = "https://github.com/saurabhtiki/transform-data" },
+    { name = "xlsxwriter", specifier = ">=3.2" },
 ]
 provides-extras = ["mysql"]
 

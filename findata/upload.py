@@ -32,11 +32,12 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from data_core.loading import FILE_ROW, UploadRejected, load_file, preview_file, quote_name
-from data_core.store import DataStore
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from psycopg import sql
+
+from findata.core.loading import FILE_ROW, UploadRejected, load_file, preview_file, quote_name
+from findata.core.store import DataStore
 
 from . import conf, values
 from .models import ROW_ID, Dataset, DatasetColumn, Upload

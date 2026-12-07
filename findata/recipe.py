@@ -21,15 +21,16 @@ from pathlib import Path
 
 import openpyxl
 import pandas as pd
-from data_core import conf as data_core_conf
-from data_core import databases
-from data_core.api_fetch import ApiRequest
-from data_core.fixes import FixRejected, bad_values, convert_column
-from data_core.frames import dataset_frame
-from data_core.loading import UploadRejected, load_file, preview_file
-from data_core.store import DataStore
 from transform_data.recipes import RecipeFailed, run_recipe
 from transform_data.screens import sheet_blocks
+
+from findata.core import conf as core_conf
+from findata.core import databases
+from findata.core.api_fetch import ApiRequest
+from findata.core.fixes import FixRejected, bad_values, convert_column
+from findata.core.frames import dataset_frame
+from findata.core.loading import UploadRejected, load_file, preview_file
+from findata.core.store import DataStore
 
 from . import api_source, db_source
 from .models import Recipe, RecipeInput, Upload
@@ -88,7 +89,7 @@ def _file_name(path: Path) -> str:
 def save_file(upload: Upload, recipe_input: RecipeInput, uploaded) -> None:
     """A file dropped in the input's box. Raises UploadProblems for a wrong type."""
     name = Path(uploaded.name).name
-    max_mb = data_core_conf.get("MAX_FILE_MB")
+    max_mb = core_conf.get("MAX_FILE_MB")
     text = ""
     if Path(name).suffix.lower() not in FILE_TYPES:
         text = f"{recipe_input.label}: {name} is not a CSV or Excel (.xlsx) file."

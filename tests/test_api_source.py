@@ -9,9 +9,9 @@ import urllib.error
 from decimal import Decimal
 
 import pytest
-from data_core import api_fetch
 
 from demo.hooks import SESSION_KEY
+from findata.core import api_fetch
 from findata.models import Upload
 
 from .conftest import col, define, sql

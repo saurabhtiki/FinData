@@ -7,8 +7,15 @@ dependencies = [
     "django>=5.2,<5.3",
     "psycopg[binary]>=3.2",
     "django-datatable",
-    "data-core[postgres]",
     "openpyxl>=3.1.5",
+    # Loading and transforming data (were the data-core and transform-data packages).
+    "duckdb>=1.2",
+    "python-calamine>=0.3",
+    "psutil>=6.0",
+    "pandas>=3.0",
+    "fsspec>=2024.1",  # DuckDB needs it to read in-memory files
+    "numpy>=2.0",
+    "xlsxwriter>=3.2",
     "transform-data",
 ]
 
@@ -35,7 +42,6 @@ packages = ["findata"]
 
 [tool.uv.sources]
 django-datatable = { git = "https://github.com/saurabhtiki/django-datatable" }
-data-core = { git = "https://github.com/saurabhtiki/data-core" }
 transform-data = { git = "https://github.com/saurabhtiki/transform-data" }
 
 [tool.pytest.ini_options]
