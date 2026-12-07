@@ -8,15 +8,12 @@ requirements document (section 4.3) says must be reachable without any free-form
 - "weighted average rate per stock item" is a calculated column (`rate * qty`), two group
   totals and a second calculated column — four ordinary steps, no custom code.
 
-A simple numeric branch can also be written straight into a formula - `price * 0.9 if
-quantity > 100 else price` is one `add_calculated_column` step. That is a comparison and a
-choice between two numbers, nothing more; the expression grammar still has no functions and
-no names other than columns, which is what section 2.1 rules out.
+A formula is Excel-like (`findata.core.formula`): maths, text joined with `&`, IF / IFS /
+SWITCH, dates, CONTAINS and ISBLANK, worked out row by row in DuckDB. It can give a number,
+text, a date or yes / no.
 
-`add_conditional_column` stays a separate operation because it does the things a formula
-cannot: a **text** answer ("North" -> "high"), the comparison kinds that are not maths
-(`contains`, `is not`, `is blank` - see `ops_rows.COMPARISONS`), and carrying another
-column's text across unchanged. A formula only ever produces numbers.
+`add_conditional_column` stays a separate operation for people who prefer filling in boxes to
+writing a formula, and for carrying another column's text across unchanged.
 """
 
 import logging
@@ -27,6 +24,7 @@ from findata.transform.engine.exceptions import InvalidStepParamsError
 from findata.core.formula import Fields, FormulaError, tokenize
 from findata.core.frames import add_formula_column, formula_examples
 from findata.transform.engine.ops_common import (
+    column_kinds,
     require_columns,
     source_frame,
     to_datetime,
@@ -107,6 +105,25 @@ def _numbers_from_text(frame: pd.DataFrame, expression: str) -> pd.DataFrame:
             working = working.copy() if working is frame else working
             working[column] = numbers
     return working
+
+
+def formula_column_kinds(frame: pd.DataFrame) -> dict[str, str]:
+    """Each column's kind as a formula sees it ('number', 'text', 'date' or 'yes/no'), for
+    the formula box's chips and IF helper. Text holding only numbers counts as numbers, by the
+    same whole-column check the step uses (_numbers_from_text); text holding dates stays text."""
+    kinds = {}
+    for name, kind in column_kinds(frame).items():
+        series = frame[name]
+        if pd.api.types.is_bool_dtype(series):
+            kind = "yes/no"
+        elif pd.api.types.is_numeric_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+            pass
+        elif kind == "number":  # the sample read as numbers: check every row, as the step does
+            kind = "number" if not to_numeric(series, name)[1] else "text"
+        else:
+            kind = "text"
+        kinds[name] = kind
+    return kinds
 
 
 def formula_preview(frame: pd.DataFrame, expression: str) -> tuple[str, list[str]]:

@@ -11,7 +11,7 @@ The form posts plain names:
 
 from dataclasses import dataclass, field
 
-from .engine import ops_aggregate, ops_rows
+from .engine import ops_aggregate, ops_derive, ops_rows
 from .engine.ops_common import AGGREGATIONS_BY_KIND, column_kinds
 from .engine.params import (
     ROW_KINDS,
@@ -102,6 +102,8 @@ class StepForm:
     output_name: str
     columns: list[str]  # the first input's columns (for the formula chips)
     editing: bool = False
+    # {column: number / text / date / yes/no} of the first input, for a formula box
+    formula_kinds: dict[str, str] = field(default_factory=dict)
 
 
 def picker_groups() -> list[tuple[str, list[OperationSpec]]]:
@@ -281,6 +283,13 @@ def build_form(
     if output_mode == "new" and not output_name:
         output_name = suggested_output_name(spec, inputs, tables)
     first_role = spec.inputs[0].name if spec.inputs else "source"
+    formula_kinds: dict[str, str] = {}
+    if any(p.kind == ParamKind.EXPRESSION for p in spec.params):
+        first = inputs.get(first_role)
+        for name in first if isinstance(first, list) else [first]:
+            held = _find(tables, str(name or ""))
+            if held is not None:  # the first table that has a column decides its kind
+                formula_kinds = {**ops_derive.formula_column_kinds(held.frame), **formula_kinds}
     return StepForm(
         spec=spec,
         roles=roles,
@@ -290,6 +299,7 @@ def build_form(
         output_name=output_name,
         columns=columns_by_role.get(first_role, []),
         editing=existing is not None,
+        formula_kinds=formula_kinds,
     )
 
 

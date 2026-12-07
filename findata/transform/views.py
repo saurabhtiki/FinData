@@ -21,7 +21,7 @@ from findata.core import conf as core_conf
 from findata.core.api_fetch import ApiRequest, safe_url
 from findata.core.databases import KINDS, Server
 from findata.core.fixes import FixRejected
-from findata.core.formula import AGGREGATES, FUNCTIONS, FormulaError
+from findata.core.formula import AGGREGATES, FUNCTION_SAMPLES, FUNCTIONS, FormulaError
 from findata.core.loading import UploadRejected, display_value
 from findata.core.store import MB, ServerBusy
 from findata.core.uploads import MemoryOnlyUploadHandler
@@ -727,13 +727,49 @@ def _step_ui(proposal_id: str = "", index: int = 0) -> dict:
     }
 
 
+# The formula box's sign chips: (sign, tooltip).
+FORMULA_SIGNS = [
+    ("+", "Add (a date + 30 = 30 days later)"),
+    ("-", "Subtract (a date - 7 = 7 days earlier)"),
+    ("*", "Multiply"),
+    ("/", "Divide (÷ by 0 gives a blank)"),
+    ("(", "Open bracket"),
+    (")", "Close bracket"),
+    ("&", 'Join text, e.g. [City] & " - " & [Branch]'),
+    ("=", "Equal"),
+    ("<>", "Not equal"),
+    (">", "Greater than"),
+    ("<", "Less than"),
+    (">=", "At least"),
+    ("<=", "At most"),
+    ("AND", "Both must be true"),
+    ("OR", "Either can be true"),
+    ("NOT", "The opposite"),
+]
+# A column chip's icon and tooltip, by the kind a formula sees.
+FORMULA_KIND_ICONS = {
+    "number": ("#", "Numbers"),
+    "text": ("Aa", "Text"),
+    "date": ("📅", "Dates"),
+    "yes/no": ("✓", "Yes / No"),
+}
+
+
 def _form_context(form, error: str = "", ui: dict | None = None) -> dict:
     return {
         "form": form,
         "error": error,
         "ui": ui or _step_ui(),
+        # (name, help line, the example a click inserts)
         "functions": [
-            (name, help_text) for name, help_text in FUNCTIONS.items() if name not in AGGREGATES
+            (name, help_text, FUNCTION_SAMPLES.get(name, name + "("))
+            for name, help_text in FUNCTIONS.items()
+            if name not in AGGREGATES
+        ],
+        "signs": FORMULA_SIGNS,
+        "formula_chips": [
+            (column, *FORMULA_KIND_ICONS.get(form.formula_kinds.get(column, ""), ("", "")))
+            for column in form.columns
         ],
     }
 

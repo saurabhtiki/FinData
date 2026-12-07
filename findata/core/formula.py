@@ -10,11 +10,14 @@ run as SQL, so a formula can't reach anything but this dataset's columns.
 """
 
 import difflib
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from .loading import quote_name
+
+logger = logging.getLogger(__name__)
 
 MAX_LENGTH = 2000
 MAX_DEPTH = 60
@@ -63,6 +66,32 @@ FUNCTIONS = {  # every word a formula may use, with a short help line for the ch
     "COUNT": "COUNT(value) — rows that are not blank, per group",
     "COUNT_UNIQUE": "COUNT_UNIQUE(value) — different values, per group",
 }
+# What a clicked function chip puts in the box: a working example whose [Word?] blanks get
+# selected one by one, so a clicked column replaces them (formula_script.html).
+FUNCTION_SAMPLES = {
+    "IF": 'IF([Field?] > 10, "Yes", "No")',
+    "IFS": 'IFS([Field?] > 100, "High", [Field?] > 10, "Mid", "Low")',
+    "SWITCH": 'SWITCH([Field?], "A", "Apple", "B", "Ball", "Other")',
+    "ROUND": "ROUND([Field?], 2)",
+    "ABS": "ABS([Field?])",
+    "YEAR": "YEAR([Date?])",
+    "MONTH": "MONTH([Date?])",
+    "DAYS_BETWEEN": "DAYS_BETWEEN([Start?], [End?])",
+    "TODAY": "TODAY()",
+    "CONTAINS": 'CONTAINS([Field?], "text")',
+    "STARTS_WITH": 'STARTS_WITH([Field?], "IN")',
+    "ENDS_WITH": 'ENDS_WITH([Field?], ".com")',
+    "ISBLANK": "ISBLANK([Field?])",
+    "SUM": "SUM([Field?])",
+    "AVG": "AVG([Field?])",
+    "MEDIAN": "MEDIAN([Field?])",
+    "MIN": "MIN([Field?])",
+    "MAX": "MAX([Field?])",
+    "COUNT": "COUNT([Field?])",
+    "COUNT_UNIQUE": "COUNT_UNIQUE([Field?])",
+}
+# The words a blank may hold. Keep in step with FORMULA_BLANK in formula_script.html.
+BLANK_WORDS = ("Field", "Date", "Start", "End", "A", "B", "Rate", "Type")
 WORDS = {"AND", "OR", "NOT", "TRUE", "FALSE"}
 TEXT_TESTS = {"CONTAINS": "contains", "STARTS_WITH": "starts_with", "ENDS_WITH": "ends_with"}
 
@@ -131,6 +160,9 @@ class Fields:
     def resolve(self, typed: str) -> str:
         name = self.lookup.get(typed.casefold())
         if name is None:
+            if typed.endswith("?") and typed[:-1] in BLANK_WORDS:
+                logger.info("Formula still has the blank [%s]", typed)
+                raise FormulaError(f"Replace [{typed}] with a column: click a column chip.")
             close = difflib.get_close_matches(typed, list(self.lookup.values()), n=1, cutoff=0.6)
             hint = f" Did you mean “[{close[0]}]”?" if close else ""
             raise FormulaError(f"“[{typed}]” is not a column.{hint}")
@@ -252,6 +284,22 @@ class _Parser:
         while (token := self.peek()) and token.kind == "op" and token.text in "+-":
             self.position += 1
             right = self.term()
+            # [Bill date] + 30 → a date (whole days, as in Excel; a time of day is dropped)
+            date_first = left.kind == "date" and right.kind == "number"
+            if date_first or (token.text == "+" and left.kind == "number" and right.kind == "date"):
+                day, days = (left, right) if date_first else (right, left)
+                left = _join(
+                    f"(CAST({day.sql} AS DATE) {token.text} CAST(trunc({days.sql}) AS INTEGER))",
+                    "date",
+                    left,
+                    right,
+                )
+                continue
+            if token.text == "-" and left.kind == "date" and right.kind == "date":
+                logger.info("Formula subtracts one date from another")
+                raise FormulaError(
+                    "To count the days between two dates, use DAYS_BETWEEN(start date, end date)."
+                )
             _need(left, "number", f"before “{token.text}”")
             _need(right, "number", f"after “{token.text}”")
             left = _join(

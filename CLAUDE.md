@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 15 done: data-core and transform-data merged into `findata/core` and `findata/transform` (host adds `findata` + 2 URL lines). 1,729 normal + 14 e2e tests pass. Next: plan the next phase.
+Phase 16 done: richer "Add a calculated column" box (chips, [blanks], IF / SWITCH builders, date + days) and tabbed step picker. 1,751 normal + 15 e2e tests pass. Next: plan the next phase.

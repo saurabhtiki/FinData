@@ -258,7 +258,7 @@ OPERATION_REGISTRY: dict[str, OperationSpec] = {
                 kind=ParamKind.EXPRESSION,
                 from_role="source",
                 placeholder="[Sales] - [Cost]",
-                help="Columns go in square brackets: [Sales] * 0.18. Text goes in quotes: \"North\". Functions: IF, IFS, SWITCH, ROUND, ABS, YEAR, MONTH, DAYS_BETWEEN, TODAY, CONTAINS, STARTS_WITH, ENDS_WITH, ISBLANK. Join text with &.",
+                help="Columns go in square brackets: [Sales] * 0.18. Text goes in quotes: \"North\". Functions: IF, IFS, SWITCH, ROUND, ABS, YEAR, MONTH, DAYS_BETWEEN, TODAY, CONTAINS, STARTS_WITH, ENDS_WITH, ISBLANK. Join text with &. A date + 30 is 30 days later.",
             ),
             ParamSpec(
                 name="decimals",

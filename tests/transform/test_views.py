@@ -309,3 +309,68 @@ def test_profile_table_redraws_alone_and_never_outside_the_popup(loaded):
 def test_profile_of_a_missing_table(loaded):
     page = loaded.get("/transform/table/profile/?table=nope", **HX).content.decode()
     assert "no longer there" in page
+
+
+# ---- Phase 16: the richer formula box and the tabbed step picker ----
+
+
+def test_calculated_column_form_has_the_formula_helpers(loaded):
+    page = loaded.get(
+        "/transform/step/form/?operation=add_calculated_column&table=sales"
+    ).content.decode()
+    assert 'data-sign="&lt;&gt;"' in page and 'data-sign="AND"' in page  # sign chips
+    assert 'data-sample="IF([Field?] &gt; 10, &quot;Yes&quot;, &quot;No&quot;)"' in page
+    assert "SUM(" not in page  # group totals are not offered in a row-by-row formula
+    assert "IF / Else if" in page and "SWITCH" in page and "conditionBuilder()" in page
+    assert '"Sales": "number"' in page and '"Region": "text"' in page  # kinds for the IF helper
+    assert 'data-name="Sales"' in page and "Numbers · Click to add [Sales]" in page
+    assert "Round to this many decimals" in page and 'name="output_mode"' in page
+
+
+def test_other_steps_have_no_formula_box(loaded):
+    page = loaded.get("/transform/step/form/?operation=drop_columns&table=sales").content.decode()
+    assert "conditionBuilder()" not in page
+
+
+def test_formula_script_is_on_the_page_once(loaded):
+    page = loaded.get("/transform/").content.decode()
+    assert page.count("function conditionBuilder()") == 1
+
+
+def test_step_picker_has_an_all_tab_and_one_per_group(loaded):
+    from django.utils.html import escape
+
+    from findata.transform.step_form import picker_groups
+
+    page = loaded.get("/transform/step/pick/?table=sales").content.decode()
+    assert page.count('role="tab"') == 1 + len(picker_groups()) == 8
+    assert ">All</button>" in page
+    for category, operations in picker_groups():
+        assert f">{escape(category)}</button>" in page
+        for op in operations:
+            assert escape(op.label) in page
+
+
+def test_a_formula_built_with_the_helpers_saves(loaded):
+    response = add(
+        loaded,
+        {
+            **CALC,
+            "p_new_column": "Size",
+            "p_expression": 'IFS([Sales] > 2000, "Big", [Sales] > 1000, "Mid", "Small")',
+        },
+    )
+    assert response.status_code == 204
+    assert store_of(loaded).result["sales"].frame["Size"].tolist()[:2] == ["Mid", "Big"]
+
+
+def test_formula_kinds_check_every_row_like_the_step():
+    import pandas as pd
+
+    from findata.transform.engine.ops_derive import formula_column_kinds
+
+    codes = [str(n) for n in range(1, 300)] + ["n/a"]  # numbers at the top, text far down
+    frame = pd.DataFrame(
+        {"Code": codes, "Amount": [str(n) for n in range(300)], "Ok": [True] * 300}
+    )
+    assert formula_column_kinds(frame) == {"Code": "text", "Amount": "number", "Ok": "yes/no"}

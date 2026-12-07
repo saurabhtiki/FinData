@@ -124,29 +124,7 @@
         placeholder="{{ field.spec.placeholder }}">
 
     {% elif field.kind == "expression" %}
-      <div x-data="{ insert(text) { const box = $refs.box; const at = box.selectionStart ?? box.value.length; box.value = box.value.slice(0, at) + text + box.value.slice(box.selectionEnd ?? at); box.focus(); box.selectionStart = box.selectionEnd = at + text.length; box.dispatchEvent(new Event('input', { bubbles: true })); } }" class="space-y-2">
-        <textarea x-ref="box" name="{{ field.input_name }}" rows="3" class="textarea w-full font-mono text-sm" placeholder="{{ field.spec.placeholder }}" title="{{ field.spec.help }}"
-          hx-post="{% url 'transform_data:formula_check' %}" hx-trigger="input changed delay:400ms, load" hx-target="#{{ ui.check_id }}" hx-include="#{{ ui.form_id }}" hx-swap="innerHTML">{{ field.value|default_if_none:'' }}</textarea>
-        <div id="{{ ui.check_id }}" aria-live="polite"></div>
-        <div>
-          <p class="mb-1 text-xs text-base-content/60">Click to add a column:</p>
-          <div class="flex flex-wrap gap-1">
-            {% for column in form.columns %}<button type="button" class="badge badge-outline cursor-pointer hover:badge-primary" @click="insert('[{{ column|escapejs }}]')" title="Add [{{ column }}] to the formula">{{ column }}</button>{% endfor %}
-          </div>
-        </div>
-        <details class="text-xs">
-          <summary class="cursor-pointer text-base-content/70" title="Functions you can use">Functions and examples</summary>
-          <div class="mt-1 flex flex-wrap gap-1">
-            {% for name, help_text in functions %}<button type="button" class="badge badge-ghost cursor-pointer" @click="insert('{{ name }}(')" title="{{ help_text }}">{{ name }}</button>{% endfor %}
-          </div>
-          <ul class="mt-2 list-disc space-y-0.5 pl-5 text-base-content/70">
-            <li><code>[Sales] - [Cost]</code> — maths with + − * /</li>
-            <li><code>IF([Qty] &gt; 100, "Bulk", "Retail")</code> — choose an answer</li>
-            <li><code>[First name] &amp; " " &amp; [Last name]</code> — join text</li>
-            <li><code>DAYS_BETWEEN([Invoice date], TODAY())</code> — dates</li>
-          </ul>
-        </details>
-      </div>
+      {% include "transform_data/partials/formula_tools.html" %}
 
     {% else %}
       <input type="text" name="{{ field.input_name }}" class="input w-full" value="{{ field.value|default_if_none:'' }}" placeholder="{{ field.spec.placeholder }}" title="{{ field.spec.help }}">
