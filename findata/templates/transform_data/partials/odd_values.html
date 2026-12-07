@@ -1,7 +1,7 @@
 {% comment %}
 One column that is mostly numbers (or dates, or yes / no) but has a few odd cells like "N/A".
 Shared with host apps (FinData). No form here: the caller wraps it.
-  fix  a block from transform_data.screens.odd_block
+  fix  a block from findata.transform.screens.odd_block
 {% endcomment %}
 <fieldset class="rounded-box border border-base-300 bg-base-100 p-3">
   <legend class="px-1 text-sm"><b>{{ fix.column }}</b>{% if fix.where %} <span class="text-xs text-base-content/60">in {{ fix.where }}</span>{% endif %}</legend>
