@@ -4,7 +4,7 @@
 A reusable Django add-on that **builds and keeps a financial database per company**, for financial
 controlling and analysis. Later, queries and dashboards (My Insights) read from it.
 
-Unlike Transform Data and My Insights (data only in memory), **FinData keeps data at rest** in PostgreSQL.
+Unlike Transform and My Insights (data only in memory), **FinData keeps data at rest** in PostgreSQL.
 
 ```
 define datasets → upload files (CSV/Excel get a "Check rows" step: click the row that has the headers, how many bottom rows to skip; Transform Data's row picker, starting on last upload's pick) (or a SQL database, or another app's JSON API) → map columns (odd cells like N/A or - in a number or date column: pick blank, 0 or refuse) → check → preview changes → confirm → saved
@@ -79,7 +79,9 @@ FINDATA = {
 9. Periodic reports: expected-dates schedule (daily / weekly / monthly, every N), set while defining the dataset (done).
 10. Transform Data recipes (done). 11. Row picker and odd-values screens (done).
 12. Preview shows every row, with colours and filter buttons. Done (`plan-phase-12.md`).
-13. On-screen editing: add, change and delete rows; bulk delete; "set a column for all". Saved through the same preview, change log and undo. Done (`plan.md`).
+13. On-screen editing: add, change and delete rows; bulk delete; "set a column for all". Saved through the same preview, change log and undo. Done (`plan-phase-13.md`).
+14. Optional "Add Row ID" column (done, `plan-phase-14.md`).
+15. data-core and transform-data merged into FinData as `findata/core` and `findata/transform`: one package, one test run (done, `plan.md`).
 On hold: one recipe → several datasets.
 
 Every phase: plan → questions (grill-me) → user confirms → build → test.

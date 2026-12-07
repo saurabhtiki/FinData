@@ -1,6 +1,6 @@
 # Phase 15 plan: merge data-core and transform-data into FinData
 
-**Status: agreed with the user, not built yet.**
+**Status: done.** Changes made while building: Transform keeps its own URL line (`path("transform/", include("findata.transform.urls"))`), since Django can't put it at `/transform/` from inside `findata.urls`; the core and transform test helpers stay in `tests/core/conftest.py` and `tests/transform/conftest.py` (transform's tests get their own settings there); core has 195 tests, transform 1,194.
 Phase 14 plan: `docs/plan-phase-14.md`.
 
 ## Context
