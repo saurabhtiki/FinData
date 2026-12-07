@@ -51,11 +51,29 @@ def _own_rule(request, pk: int, rule_id: int) -> Rule:
 
 
 def _ai_settings(request):
-    """The AI provider, key and model set up in Transform Data (one setup for both)."""
+    """The AI provider, key and model: one setup for Ask AI and Transform Data, kept in this
+    browser's Transform store (memory only). None when not set up or switched off."""
+    from .transform import conf as transform_conf
     from .transform.state import registry
 
+    if not transform_conf.get("AI_PROVIDERS"):
+        return None
     store, _ = registry.for_request(request)
     return store.ai_settings if store is not None else None
+
+
+def ai_setup(request) -> dict:
+    """For the Ask AI tab: is the AI ready, and where its "Set up AI" box loads from
+    ("" = AI switched off here, or Transform Data not installed)."""
+    from .transform import conf as transform_conf
+
+    try:
+        url = f"{reverse('transform_data:ai_dialog')}?place=rules"
+    except NoReverseMatch:
+        url = ""
+    if not transform_conf.get("AI_PROVIDERS"):
+        url = ""
+    return {"ai_ready": bool(url) and _ai_settings(request) is not None, "ai_setup_url": url}
 
 
 def rule_urls(dataset) -> dict:
@@ -67,13 +85,6 @@ def rule_urls(dataset) -> dict:
         urls = {name: f"{reverse(f'transform_data:rule_{name}')}?{query}" for name in names}
         return {**urls, "transform": True, "table_query": query}
     return {name: reverse(f"findata:rule_{name}", args=[dataset.id]) for name in names}
-
-
-def _transform_url() -> str:
-    try:
-        return reverse("transform_data:home")
-    except NoReverseMatch:
-        return ""
 
 
 # ---------- the list ----------
@@ -213,8 +224,7 @@ def rule_new(request, pk: int):
         "rule": rule,
         "tab": "ai" if tab == "ai" else "check",
         "checks": list(checks.CHECKS.values()),
-        "ai_ready": _ai_settings(request) is not None,
-        "transform_url": _transform_url(),
+        **ai_setup(request),
         "kind_help": Rule.KIND_HELP,
         "rule_urls": rule_urls(dataset),
     }
@@ -376,7 +386,8 @@ def ask_response(request, dataset) -> HttpResponse:
     """Ask AI on a dataset or a Transform table (the AI set up in Transform Data)."""
     settings = _ai_settings(request)
     if settings is None:
-        return problem("Connect an AI first (in Transform Data, ✨ Transform with AI).")
+        logger.info("Ask AI on dataset %s: the AI is not set up", dataset.pk)
+        return problem("Set up the AI first: pick a provider, key and model above.")
     text = request.POST.get("request", "").strip()
     carried = rule_fields(request)
     history = _history(carried["history"])

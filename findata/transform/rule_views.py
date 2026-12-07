@@ -74,7 +74,7 @@ def rules_panel(request):
 @require_GET
 def rule_new(request):
     try:
-        store, target = _target(request)
+        _, target = _target(request)
     except RuleError as error:
         logger.info("Transform rule page refused: %s", error)
         messages.error(request, str(error))
@@ -86,7 +86,7 @@ def rule_new(request):
         "rule": None,
         "tab": tab,
         "checks": list(checks.CHECKS.values()),
-        "ai_ready": store.ai_settings is not None and bool(conf.get("AI_PROVIDERS")),
+        **shared.ai_setup(request),
         "kind_help": Rule.KIND_HELP,
         "rule_urls": shared.rule_urls(target),
         "back_url": f"{reverse('transform_data:home')}?{urlencode({'table': target.name})}",

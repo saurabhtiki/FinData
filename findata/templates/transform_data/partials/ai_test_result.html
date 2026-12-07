@@ -6,10 +6,11 @@
   hx-post="{% url 'transform_data:ai_model' %}" hx-target="#ai-dialog-body">
   {% csrf_token %}
   <input type="hidden" name="candidate_id" value="{{ candidate_id }}">
+  {% if for_rules %}<input type="hidden" name="place" value="rules">{% endif %}
   <p class="text-sm">✓ Connected to <b>{{ candidate.provider_label }}</b>. {{ models|length }} model{{ models|length|pluralize }} found.</p>
   <fieldset class="fieldset">
     <legend class="fieldset-legend">Model</legend>
-    <select name="model" class="select w-full font-mono" required title="The AI model that will suggest your steps. Bigger models are usually better at this.">
+    <select name="model" class="select w-full font-mono" required title="The AI model that will {% if for_rules %}write your rules{% else %}suggest your steps{% endif %}. Bigger models are usually better at this.">
       {% for model in models %}<option value="{{ model }}" {% if model == current %}selected{% endif %}>{{ model }}</option>{% endfor %}
     </select>
   </fieldset>

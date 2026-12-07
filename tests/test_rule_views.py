@@ -149,9 +149,9 @@ def test_changing_a_rule_keeps_its_id_and_bumps_the_version(acme, rule):
 
 def test_ask_ai_without_a_connection_says_how_to_connect(acme, loaded):
     page = acme.get(url(loaded, "new/?tab=ai")).content.decode()
-    assert "Connect an AI first" in page
+    assert "/transform/ai/?place=rules" in page and "Open Transform" not in page
     answer = acme.post(url(loaded, "new/ask/"), {"request": "x"}).content.decode()
-    assert "Connect an AI first" in answer
+    assert "Set up the AI first" in answer
 
 
 def test_ask_ai_shows_the_ai_rule_with_its_history(acme, loaded, monkeypatch):

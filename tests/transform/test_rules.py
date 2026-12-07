@@ -145,7 +145,7 @@ def test_ask_ai_on_a_table(loaded, monkeypatch):
 
 def test_ask_ai_without_an_ai_says_how_to_connect(loaded):
     page = loaded.get("/transform/rules/new/?table=sales&tab=ai").content.decode()
-    assert "Connect an AI first" in page and "Transform with AI" in page
+    assert "/transform/ai/?place=rules" in page and "go back to the Transform page" not in page
 
 
 def test_the_page_shows_the_rules_card_and_the_sheet_ticks(loaded):

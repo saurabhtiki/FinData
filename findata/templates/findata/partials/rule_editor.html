@@ -34,6 +34,14 @@ and by Transform Data (rule_urls says where each form goes; rule_urls.transform 
       </fieldset>
       <div id="rule-check-form" class="mt-3">{% if check %}{% include "findata/partials/rule_check_form.html" %}{% endif %}</div>
     {% else %}
+      {% if ai_setup_url %}
+      {# The AI in use (Change / Forget key), or the Set up AI form: one setup, shared with Transform Data #}
+      <div id="ai-dialog-body" class="mb-4" hx-get="{{ ai_setup_url }}" hx-trigger="load">
+        <span class="loading loading-spinner loading-sm" aria-label="Loading the AI setup"></span>
+      </div>
+      {% else %}
+      <div role="alert" class="alert alert-soft alert-info"><span>Ask AI is switched off on this server. Use <strong>Pick a check</strong> instead.</span></div>
+      {% endif %}
       {% if ai_ready %}
       <form class="flex flex-col gap-3" hx-post="{{ rule_urls.ask }}" hx-target="#rule-preview" hx-include="#rule-carry"
         x-data="{ busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
@@ -50,12 +58,6 @@ and by Transform Data (rule_urls says where each form goes; rule_urls.transform 
           <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> Ask
         </button>
       </form>
-      {% else %}
-      <div role="alert" class="alert alert-soft alert-info">
-        {% if rule_urls.transform %}<span>Connect an AI first: go back to the Transform page and use <strong>✨ Transform with AI</strong> to pick a provider, key and model. Then come back here.</span>
-        {% else %}<span>Connect an AI first. Open <strong>Transform Data</strong> and use <strong>✨ Transform with AI</strong> to pick a provider, key and model; the same connection is used here for this session.
-        {% if transform_url %}<a class="link" href="{{ transform_url }}" target="_blank" rel="noopener">Open Transform Data</a>, then come back and reload this page.{% endif %}</span>{% endif %}
-      </div>
       {% endif %}
     {% endif %}
     </div>

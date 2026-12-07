@@ -864,7 +864,20 @@ AI_WORK = "transform_data/partials/ai_work.html"
 AI_MAX_REQUEST_CHARS = 2000
 
 
-def _ai_context(store: TransformStore | None, **extra) -> dict:
+def _for_rules(request) -> bool:
+    """The setup box is on a New rule page (place=rules), not in Transform's AI dialog: the
+    same AI setup serves both, but there it has no Transform work area and the page reloads
+    after Save / Forget key to show (or hide) the Ask box."""
+    return (request.POST.get("place") or request.GET.get("place")) == "rules"
+
+
+def _reload_page() -> HttpResponse:
+    response = HttpResponse(status=204)
+    response["HX-Refresh"] = "true"
+    return response
+
+
+def _ai_context(store: TransformStore | None, for_rules: bool = False, **extra) -> dict:
     allowed = conf.get("AI_PROVIDERS")
     saved = store.ai_settings if store else None
     return {
@@ -872,10 +885,11 @@ def _ai_context(store: TransformStore | None, **extra) -> dict:
         "start_provider": (
             saved.provider if saved and saved.provider in allowed else next(iter(allowed), "")
         ),
-        "store_missing": store is None,
+        "store_missing": store is None and not for_rules,  # Rules make the store on Test
+        "for_rules": for_rules,
         "ai_settings": store.ai_settings if store else None,
         "providers": [(key, label) for key, label in PROVIDERS.items() if key in allowed],
-        **(_ai_work_context(store) if store and store.ai_settings else {}),
+        **(_ai_work_context(store) if store and store.ai_settings and not for_rules else {}),
         **extra,
     }
 
@@ -906,7 +920,8 @@ def ai_dialog(request):
     if off:
         return off
     store = _store(request)
-    return render(request, AI_DIALOG, _ai_context(store, change=bool(request.GET.get("change"))))
+    change = bool(request.GET.get("change"))
+    return render(request, AI_DIALOG, _ai_context(store, _for_rules(request), change=change))
 
 
 @require_POST
@@ -915,7 +930,8 @@ def ai_test(request):
     off = _ai_off(request)
     if off:
         return off
-    store = _store(request)
+    for_rules = _for_rules(request)
+    store = _store(request, create=for_rules)  # a New rule page may come before any upload
     provider = request.POST.get("provider", "")
     try:
         if store is None:
@@ -940,6 +956,7 @@ def ai_test(request):
             "current": saved.model if saved else "",
             "candidate": candidate.settings,
             "candidate_id": candidate.candidate_id,
+            "for_rules": for_rules,
         },
     )
 
@@ -965,6 +982,9 @@ def ai_model(request):
         response = render(request, AI_TEST_RESULT, {"error": str(error)})
         response["HX-Retarget"] = "#ai-model-error"
         return response
+    if _for_rules(request):
+        logger.info("AI set up from a New rule page")
+        return _reload_page()
     return render(request, AI_DIALOG, _ai_context(store, saved=True))
 
 
@@ -974,6 +994,8 @@ def ai_forget(request):
     store = _store(request)
     if store is not None:
         store.forget_ai()
+    if _for_rules(request):
+        return _reload_page()
     return render(request, AI_DIALOG, _ai_context(store, forgotten=True))
 
 
