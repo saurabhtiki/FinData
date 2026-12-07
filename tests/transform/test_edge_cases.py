@@ -252,15 +252,12 @@ def test_15_new_table_cannot_take_an_existing_name(numbers):
 
 def test_16_a_60_step_recipe_saves_and_loads(numbers):
     for number in range(1, 61):
-        assert (
-            add(numbers, calc("orders", f"Col {number}", f"[Sales] + {number}")).status_code == 204
-        )
+        assert add(numbers, calc("orders", f"Col {number}", f"[Sales] + {number}")).status_code == 204
     recipe = numbers.post("/transform/recipe/save/", {"name": "Big"}).content
     assert len(recipe) < 512 * 1024  # well under the default limit
     numbers.post("/transform/steps/clear/")
     page = numbers.post(
-        "/transform/recipe/load/",
-        {"recipe": csv_file("Big.recipe.json", recipe.decode())},
+        "/transform/recipe/load/", {"recipe": csv_file("Big.recipe.json", recipe.decode())},
         follow=True,
     ).content.decode()
     assert "applied: 60 step(s)" in page
@@ -332,7 +329,5 @@ def test_19_download_a_table_that_does_not_exist(numbers):
     ],
 )
 def test_20_pages_with_no_session_never_crash(client, method, url, data):
-    response = (
-        getattr(client, method)(url, data) if data is not None else getattr(client, method)(url)
-    )
+    response = getattr(client, method)(url, data) if data is not None else getattr(client, method)(url)
     assert response.status_code < 500

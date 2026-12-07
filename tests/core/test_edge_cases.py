@@ -164,9 +164,7 @@ def test_excel_date_cells(workspace):
 
 def test_excel_empty_rows_in_middle_and_end_are_skipped(workspace):
     blank = ["  ", ""]
-    data = excel_bytes(
-        {"S": [["Code", "Name"], ["01", "Cash"], blank, ["02", "Bank"], *[blank] * 5]}
-    )
+    data = excel_bytes({"S": [["Code", "Name"], ["01", "Cash"], blank, ["02", "Bank"], *[blank] * 5]})
     [dataset] = load_file(workspace, "e.xlsx", data, keep_text=True)
     assert rows(workspace, dataset) == [("01", "Cash", 2), ("02", "Bank", 4)]
 

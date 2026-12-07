@@ -81,8 +81,7 @@ def test_group_refuses_a_sum_of_dates_and_of_text():
     for column in ("Date", "City"):
         with pytest.raises(InvalidStepParamsError, match="can't take the sum"):
             apply_groupby_aggregate(
-                source(),
-                {"group_by": ["Invoice"], "calculations": [{"column": column, "calc": "sum"}]},
+                source(), {"group_by": ["Invoice"], "calculations": [{"column": column, "calc": "sum"}]}
             )
 
 
@@ -99,11 +98,7 @@ def test_old_group_recipe_still_gives_the_same_answer():
         source(), {"group_by": ["City"], "value_columns": ["Total"], "aggregation": "sum"}
     )
     assert list(result.columns) == ["City", "sum of Total"]
-    assert result.set_index("City")["sum of Total"].to_dict() == {
-        "Delhi": 300,
-        "Mumbai": 700,
-        "Pune": 50,
-    }
+    assert result.set_index("City")["sum of Total"].to_dict() == {"Delhi": 300, "Mumbai": 700, "Pune": 50}
 
 
 # ---------- pivot ----------
@@ -115,10 +110,7 @@ def test_pivot_with_two_values_and_two_calculations():
         {
             "row_columns": ["Invoice"],
             "column_column": "City",
-            "calculations": [
-                {"column": "Total", "calc": "sum"},
-                {"column": "Price", "calc": "max"},
-            ],
+            "calculations": [{"column": "Total", "calc": "sum"}, {"column": "Price", "calc": "max"}],
         },
     )
     assert list(result.columns) == [
@@ -137,12 +129,7 @@ def test_pivot_with_two_values_and_two_calculations():
 def test_old_pivot_recipe_keeps_plain_column_names():
     result, _ = apply_pivot(
         source(),
-        {
-            "row_columns": ["Invoice"],
-            "column_column": "City",
-            "value_column": "Total",
-            "aggregation": "sum",
-        },
+        {"row_columns": ["Invoice"], "column_column": "City", "value_column": "Total", "aggregation": "sum"},
     )
     assert list(result.columns) == ["Invoice", "Delhi", "Mumbai", "Pune"]
 
@@ -150,11 +137,7 @@ def test_old_pivot_recipe_keeps_plain_column_names():
 def test_pivot_can_count_a_text_column():
     result, _ = apply_pivot(
         source(),
-        {
-            "row_columns": ["City"],
-            "column_column": "Date",
-            "calculations": [{"column": "Invoice", "calc": "count"}],
-        },
+        {"row_columns": ["City"], "column_column": "Date", "calculations": [{"column": "Invoice", "calc": "count"}]},
     )
     assert result.set_index("City").loc["Mumbai", "15-01-2009"] == 2
 
@@ -164,8 +147,7 @@ def test_pivot_can_count_a_text_column():
 
 def test_rank_by_text_dates_has_no_false_warning():
     result, warnings_out = apply_rank_within_group(
-        source(),
-        {"order_by": "Date", "ascending": True, "method": "1, 2, 2, 4 (ties share, then skip)"},
+        source(), {"order_by": "Date", "ascending": True, "method": "1, 2, 2, 4 (ties share, then skip)"}
     )
     assert warnings_out == []
     assert result["rank"].tolist() == [2, 3, 4, 1, 4]
@@ -182,12 +164,7 @@ def test_rank_refuses_text():
 def test_sort_with_a_direction_per_column():
     result, _ = apply_sort_rows(
         source(),
-        {
-            "order": [
-                {"column": "City", "direction": "asc"},
-                {"column": "Date", "direction": "desc"},
-            ]
-        },
+        {"order": [{"column": "City", "direction": "asc"}, {"column": "Date", "direction": "desc"}]},
     )
     assert result["Invoice"].tolist() == ["A2", "A1", "A3", "A5", "A4"]
 
@@ -224,16 +201,7 @@ def test_old_wording_less_than_works_on_dates_too():
 def test_filter_dates_between_and_is_on():
     between, _ = apply_filter_rows(
         source(),
-        {
-            "conditions": [
-                {
-                    "column": "Date",
-                    "comparison": "is between dates",
-                    "value": "01-01-2009",
-                    "value2": "2009-01-31",
-                }
-            ]
-        },
+        {"conditions": [{"column": "Date", "comparison": "is between dates", "value": "01-01-2009", "value2": "2009-01-31"}]},
     )
     assert between["Invoice"].tolist() == ["A2", "A3", "A5"]
     same_day, _ = apply_filter_rows(
@@ -245,11 +213,7 @@ def test_filter_dates_between_and_is_on():
 def test_filter_numbers_between():
     result, _ = apply_filter_rows(
         source(),
-        {
-            "conditions": [
-                {"column": "Price", "comparison": "is between", "value": "10", "value2": "40"}
-            ]
-        },
+        {"conditions": [{"column": "Price", "comparison": "is between", "value": "10", "value2": "40"}]},
     )
     assert result["Invoice"].tolist() == ["A1", "A3", "A5"]
 
@@ -283,8 +247,7 @@ def test_filter_and_is_the_default():
 def test_filter_a_bad_date_says_how_to_type_it():
     with pytest.raises(InvalidStepParamsError, match="dd-mm-yyyy"):
         apply_filter_rows(
-            source(),
-            {"conditions": [{"column": "Date", "comparison": "is before", "value": "soon"}]},
+            source(), {"conditions": [{"column": "Date", "comparison": "is before", "value": "soon"}]}
         )
 
 
@@ -298,12 +261,9 @@ def test_upgrade_rows_for_old_steps():
     assert upgrade_rows("sort_rows", {"columns": ["A"], "ascending": False})["order"] == [
         {"column": "A", "direction": "desc"}
     ]
-    assert (
-        upgrade_rows("filter_rows", {"column": "A", "comparison": "is", "value": "x"})[
-            "conditions"
-        ][0]["value"]
-        == "x"
-    )
+    assert upgrade_rows("filter_rows", {"column": "A", "comparison": "is", "value": "x"})["conditions"][0][
+        "value"
+    ] == "x"
 
 
 # ---------- through the pages ----------
@@ -346,24 +306,13 @@ def test_pages_group_with_rows_then_filter_with_or(loaded):
 
 @pytest.mark.django_db
 def test_form_lists_column_kinds_and_rank_hides_text(loaded):
-    page = loaded.get(
-        "/transform/step/form/?operation=groupby_aggregate&table=sales"
-    ).content.decode()
-    setup = json.loads(
-        page.split('id="rows-p_calculations" type="application/json">')[1].split("</script>")[0]
-    )
+    page = loaded.get("/transform/step/form/?operation=groupby_aggregate&table=sales").content.decode()
+    setup = json.loads(page.split('id="rows-p_calculations" type="application/json">')[1].split("</script>")[0])
     assert setup["kinds"]["Sales"] == "number" and setup["kinds"]["Date"] == "date"
     assert setup["kinds"]["Region"] == "text"
-    assert [option[0] for option in setup["options"]["text"]] == [
-        "count",
-        "count_distinct",
-        "first",
-        "last",
-    ]
+    assert [option[0] for option in setup["options"]["text"]] == ["count", "count_distinct", "first", "last"]
 
-    rank = loaded.get(
-        "/transform/step/form/?operation=rank_within_group&table=sales"
-    ).content.decode()
+    rank = loaded.get("/transform/step/form/?operation=rank_within_group&table=sales").content.decode()
     assert '<option value="Sales"' in rank and '<option value="Region"' not in rank
 
 
@@ -374,31 +323,19 @@ def test_pivot_of_an_empty_table_is_empty_not_an_error():
     empty = INVOICES.iloc[0:0]
     result, _ = apply_pivot(
         source(empty),
-        {
-            "row_columns": ["Invoice"],
-            "column_column": "City",
-            "calculations": [{"column": "Total", "calc": "sum"}],
-        },
+        {"row_columns": ["Invoice"], "column_column": "City", "calculations": [{"column": "Total", "calc": "sum"}]},
     )
     assert result.empty and list(result.columns) == ["Invoice"]
 
 
 def test_date_tests_use_whole_days_when_times_are_present():
-    frame = pd.DataFrame(
-        {"When": pd.to_datetime(["2008-12-31 10:00", "2008-12-30 00:00", "2009-01-01 00:00"])}
-    )
+    frame = pd.DataFrame({"When": pd.to_datetime(["2008-12-31 10:00", "2008-12-30 00:00", "2009-01-01 00:00"])})
     on_or_before, _ = apply_filter_rows(
-        source(frame),
-        {
-            "conditions": [
-                {"column": "When", "comparison": "is on or before", "value": "31-12-2008"}
-            ]
-        },
+        source(frame), {"conditions": [{"column": "When", "comparison": "is on or before", "value": "31-12-2008"}]}
     )
     assert len(on_or_before) == 2
     after, _ = apply_filter_rows(
-        source(frame),
-        {"conditions": [{"column": "When", "comparison": "is after", "value": "31-12-2008"}]},
+        source(frame), {"conditions": [{"column": "When", "comparison": "is after", "value": "31-12-2008"}]}
     )
     assert len(after) == 1
 
@@ -406,8 +343,7 @@ def test_date_tests_use_whole_days_when_times_are_present():
 def test_not_equal_to_a_number_leaves_out_blanks():
     frame = pd.DataFrame({"Amount": [1.0, None, 5.0]})
     result, _ = apply_filter_rows(
-        source(frame),
-        {"conditions": [{"column": "Amount", "comparison": "is not equal to", "value": "5"}]},
+        source(frame), {"conditions": [{"column": "Amount", "comparison": "is not equal to", "value": "5"}]}
     )
     assert result["Amount"].tolist() == [1.0]
 
@@ -451,9 +387,7 @@ def test_group_by_keeps_the_order_the_columns_were_ticked(loaded):
     assert list(frame.columns)[:2] == ["Region", "Customer ID"]
     assert frame["Region"].tolist() == sorted(frame["Region"].tolist())
 
-    page = loaded.get(
-        "/transform/step/form/?operation=groupby_aggregate&table=sales"
-    ).content.decode()
+    page = loaded.get("/transform/step/form/?operation=groupby_aggregate&table=sales").content.decode()
     assert 'id="picked-p_group_by"' in page
 
 
@@ -472,9 +406,7 @@ def test_edit_form_shows_group_by_in_saved_order(loaded):
         },
     )
     page = loaded.get("/transform/step/form/?operation=groupby_aggregate&edit=1").content.decode()
-    saved = json.loads(
-        page.split('id="picked-p_group_by" type="application/json">')[1].split("</script>")[0]
-    )
+    saved = json.loads(page.split('id="picked-p_group_by" type="application/json">')[1].split("</script>")[0])
     assert saved == ["Region", "Customer ID"]
 
 
