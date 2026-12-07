@@ -15,7 +15,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from .. import conf
@@ -198,3 +198,16 @@ def rules_to_run_after_change(dataset: Dataset) -> list[Rule]:
     linked = Q(dataset__columns__references=dataset)  # e.g. Sales rules read Customers' columns
     rules = Rule.objects.filter(own | linked, active=True, auto_run=True)
     return list(rules.distinct())
+
+
+def open_counts(dataset: Dataset) -> dict:
+    """Open findings of the dataset's active rules: {"error": 3, "flag": 5}."""
+    counts = {Rule.ERROR: 0, Rule.FLAG: 0}
+    rows = (
+        Finding.objects.filter(rule__dataset=dataset, rule__active=True, status=Finding.OPEN)
+        .values("rule__kind")
+        .annotate(total=Count("id"))
+    )
+    for row in rows:
+        counts[row["rule__kind"]] = row["total"]
+    return counts

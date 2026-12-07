@@ -1,0 +1,67 @@
+{% extends base_template %}
+{% load humanize %}
+{% block title %}{{ rule.name }} · {{ dataset.name }}{% endblock %}
+{% block content %}
+{% include "findata/partials/dataset_header.html" %}
+<a href="{% url 'findata:rules' dataset.id %}" class="btn btn-ghost btn-sm mb-2" title="All errors and flags of {{ dataset.name }}">← Errors &amp; flags</a>
+
+<section class="card mb-4 border bg-base-100 {% if rule.kind == 'error' %}border-error/30{% else %}border-warning/40{% endif %}" aria-labelledby="findata-rule-name">
+  <div class="card-body gap-2 p-4">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="min-w-0">
+        <p class="flex items-center gap-2 text-sm">
+          <span class="badge badge-sm {% if rule.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}" title="{{ rule.get_kind_display }}: {% if rule.kind == 'error' %}a rule that must hold{% else %}a possible mistake{% endif %}">{{ rule.get_kind_display }}</span>
+          {% if not rule.active %}<span class="badge badge-sm badge-ghost" title="Switched off: it does not run and its rows are not counted">Off</span>{% endif %}
+          <span class="text-xs text-base-content/60">{% if rule.check_kind %}Made with a check{% elif rule.prompt %}Made with AI{% else %}SQL{% endif %} · version {{ rule.version }}{% if rule.created_by %} · by {{ rule.created_by }}{% endif %}</span>
+        </p>
+        <h2 id="findata-rule-name" class="text-xl font-semibold">{{ rule.name }}</h2>
+        {% if rule.explanation %}<p class="max-w-3xl text-sm text-base-content/70">{{ rule.explanation }}</p>{% endif %}
+      </div>
+      <div class="flex flex-wrap gap-2">
+        {% if can_run %}<form method="post" action="{% url 'findata:rule_run' dataset.id rule.id %}">{% csrf_token %}<button class="btn btn-primary btn-sm" title="Run the rule now on the saved rows">Run now</button></form>{% endif %}
+        {% if can_edit %}
+        <a class="btn btn-soft btn-sm" href="{% url 'findata:rule_new' dataset.id %}?rule={{ rule.id }}" title="Change the check or the AI's rule; waived rows stay waived">Change</a>
+        <form method="post" action="{% url 'findata:rule_delete' dataset.id rule.id %}" onsubmit="return confirm('Delete the rule “{{ rule.name|escapejs }}” and everything it found?')">{% csrf_token %}
+          <button class="btn btn-ghost btn-sm text-error" title="Delete this rule and its found rows">Delete</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+      {% if rule.last_status == 'failed' %}
+        <div role="alert" class="alert alert-soft alert-error w-full py-2"><span><strong>Could not run</strong> {{ rule.last_run_at|naturaltime }}: {{ rule.last_message }}</span></div>
+      {% elif rule.last_run_at %}
+        <span title="{{ rule.last_run_at|date:'d-m-Y H:i' }}">Last run {{ rule.last_run_at|naturaltime }}{% if last_run %}, {% if last_run.trigger == 'manual' %}by hand{% else %}after a data change{% endif %}: {{ last_run.found|intcomma }} found, {{ last_run.opened|intcomma }} new, {{ last_run.cleared|intcomma }} cleared{% endif %}</span>
+        {% if rule.last_message %}<span class="text-warning">{{ rule.last_message }}</span>{% endif %}
+      {% else %}<span>Not run yet.</span>{% endif %}
+      {% if can_edit %}
+      <form method="post" action="{% url 'findata:rule_switch' dataset.id rule.id %}" class="flex items-center gap-4">{% csrf_token %}
+        <input type="hidden" name="switch" value="active">
+        <label class="flex items-center gap-2" title="Off: the rule does not run and its rows are not counted">
+          <input type="checkbox" class="toggle toggle-sm toggle-success" name="value" {% if rule.active %}checked{% endif %} onchange="this.form.submit()"> On
+        </label>
+      </form>
+      <form method="post" action="{% url 'findata:rule_switch' dataset.id rule.id %}">{% csrf_token %}
+        <input type="hidden" name="switch" value="auto_run">
+        <label class="flex items-center gap-2" title="On: runs by itself after every upload, edit or undo. Off: only when you press Run now">
+          <input type="checkbox" class="toggle toggle-sm toggle-primary" name="value" {% if rule.auto_run %}checked{% endif %} onchange="this.form.submit()"> Run after every data change
+        </label>
+      </form>
+      {% endif %}
+    </div>
+    <details class="text-sm">
+      <summary class="cursor-pointer text-base-content/60" title="The query this rule runs">SQL</summary>
+      <pre class="mt-2 overflow-x-auto rounded-box bg-base-200 p-3 text-xs">{{ rule.sql }}</pre>
+      {% if rule.settings %}<p class="mt-1 text-xs">Settings: {% for name, value in rule.settings.items %}<code>${{ name }} = {{ value }}</code>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+    </details>
+  </div>
+</section>
+
+<div role="tablist" class="tabs tabs-box mb-3 w-fit">
+  {% for key, label, count in status_tabs %}
+  <a role="tab" class="tab gap-1{% if key == status %} tab-active{% endif %}" href="?status={{ key }}" {% if key == status %}aria-selected="true"{% endif %}
+    title="{% if key == 'open' %}Rows still broken{% elif key == 'cleared' %}Rows that were fixed{% else %}Rows someone said are fine; they stay waived{% endif %}">{{ label }} <span class="badge badge-xs {% if key == 'open' and count %}{% if rule.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}{% else %}badge-ghost{% endif %}">{{ count|intcomma }}</span></a>
+  {% endfor %}
+</div>
+<div x-data>{% include "findata/partials/findings_table.html" %}</div>
+{% endblock %}

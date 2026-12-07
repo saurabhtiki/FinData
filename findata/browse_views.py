@@ -28,6 +28,7 @@ from . import company as companies
 from . import upload as uploads
 from .edit_forms import field as edit_field
 from .models import ROW_ID, Dataset, DatasetColumn, DbConnection, Upload
+from .rules.engine import open_counts
 from .schema_builder import AS_OF
 from .views import _own_dataset, company_required
 
@@ -59,6 +60,7 @@ def page_context(request, dataset: Dataset, tab: str) -> dict:
         "can_upload": companies.can_upload(request),
         "can_edit": companies.can_edit_definitions(request),
         "pull_again": api_source.again_tab(dataset, set(saved)),
+        "rule_counts": open_counts(dataset),
     }
 
 

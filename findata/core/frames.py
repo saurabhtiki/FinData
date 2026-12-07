@@ -1,7 +1,7 @@
 """Bridge between DuckDB datasets and pandas DataFrames, and formulas run on a DataFrame.
 
-    frame = dataset_frame(store, dataset)                    # DuckDB table → pandas
-    frame = add_formula_column(frame, "Profit", "[Sales] - [Cost]")
+frame = dataset_frame(store, dataset)                    # DuckDB table → pandas
+frame = add_formula_column(frame, "Profit", "[Sales] - [Cost]")
 """
 
 import logging

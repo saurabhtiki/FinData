@@ -479,7 +479,9 @@ class RuleRun(models.Model):
 
     rule = models.ForeignKey(Rule, on_delete=models.CASCADE, related_name="runs")
     trigger = models.CharField(max_length=10, choices=TRIGGER_CHOICES, default=MANUAL)
-    upload = models.ForeignKey(Upload, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    upload = models.ForeignKey(
+        Upload, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
     started_at = models.DateTimeField(auto_now_add=True)
     seconds = models.FloatField(default=0)
     ok = models.BooleanField(default=True)

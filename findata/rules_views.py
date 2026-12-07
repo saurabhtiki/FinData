@@ -1,0 +1,576 @@
+"""Errors & Flags screens (Phase 17): a dataset's rules, making a rule (Pick a check or Ask AI),
+preview, save, run, and each rule's findings with Waive.
+
+Viewing is open to everyone of the company. Making, changing and deleting rules needs the right
+to edit definitions; running rules and waiving findings needs the right to upload.
+"""
+
+import json
+import logging
+
+from django.contrib import messages
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import NoReverseMatch, reverse
+from django.utils import timezone
+from django.utils.html import format_html
+from django.views.decorators.http import require_GET, require_POST
+from django_datatable.datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_response
+
+from . import company as companies
+from .browse_views import page_context
+from .models import Finding, Rule
+from .rules import ai, checks, engine
+from .rules.checks import CheckProblem
+from .rules.sources import RuleError
+from .rules.sqlguard import SqlRefused, parameters
+from .views import _own_dataset, company_required
+
+logger = logging.getLogger(__name__)
+
+PREVIEW_SHOWN = 10  # found rows listed in the preview
+MAX_HISTORY_TEXT = 60_000  # the Ask AI conversation sent back by the page
+MAX_NAME = 200
+SOURCE_CHECK, SOURCE_SQL = "check", "sql"
+PREVIEW = "findata/partials/rule_preview.html"
+
+
+def _user(request) -> str:
+    return getattr(request.user, "username", "") or ""
+
+
+def _own_rule(request, pk: int, rule_id: int) -> Rule:
+    return get_object_or_404(
+        Rule, pk=rule_id, dataset_id=pk, company_key=request.findata_company.key
+    )
+
+
+def _ai_settings(request):
+    """The AI provider, key and model set up in Transform Data (one setup for both)."""
+    from .transform.state import registry
+
+    store, _ = registry.for_request(request)
+    return store.ai_settings if store is not None else None
+
+
+def _transform_url() -> str:
+    try:
+        return reverse("transform_data:home")
+    except NoReverseMatch:
+        return ""
+
+
+# ---------- the list ----------
+
+
+@require_GET
+@company_required()
+def rules(request, pk: int):
+    dataset = _own_dataset(request, pk)
+    found = dataset.rules.annotate(
+        open_count=Count("findings", filter=Q(findings__status=Finding.OPEN)),
+        waived_count=Count("findings", filter=Q(findings__status=Finding.WAIVED)),
+    ).order_by("name")
+    lists = [
+        {
+            "kind": kind,
+            "title": label + "s",
+            "help": Rule.KIND_HELP[kind],
+            "rules": [rule for rule in found if rule.kind == kind],
+        }
+        for kind, label in Rule.KIND_CHOICES
+    ]
+    context = {
+        **page_context(request, dataset, "rules"),
+        "lists": lists,
+        "can_run": companies.can_upload(request),
+    }
+    return render(request, "findata/rules.html", context)
+
+
+@require_POST
+@company_required(upload=True)
+def run_all(request, pk: int):
+    dataset = _own_dataset(request, pk)
+    runs = [engine.run_rule(rule) for rule in dataset.rules.filter(active=True)]
+    failed = sum(1 for run in runs if not run.ok)
+    if not runs:
+        messages.info(request, "There are no active rules to run.")
+    elif failed:
+        messages.error(request, f"Ran {len(runs)} rules; {failed} could not run (see each rule).")
+    else:
+        messages.success(request, f"Ran {len(runs)} rule{'s' if len(runs) != 1 else ''}.")
+    return redirect("findata:rules", dataset.id)
+
+
+# ---------- making a rule ----------
+
+
+def _check_values(post, kind: str) -> dict:
+    """The check form as sent: plain values, lists for column ticks, ticks as True/False."""
+    form = {}
+    for item in checks.CHECKS[kind].fields:
+        if item.kind == "columns":
+            form[item.name] = [value for value in post.getlist(item.name) if value]
+        elif item.kind == "tick":
+            form[item.name] = post.get(item.name) == "on"
+        else:
+            form[item.name] = post.get(item.name, "").strip()
+    form["filters"] = [
+        {"column": column, "op": op, "value": value}
+        for column, op, value in zip(
+            post.getlist("filter_column"),
+            post.getlist("filter_op"),
+            post.getlist("filter_value"),
+            strict=False,
+        )
+        if column
+    ]
+    return form
+
+
+def _filter_rows(form: dict) -> list[dict]:
+    rows = list(form.get("filters") or [])[: checks.MAX_FILTERS]
+    return rows + [{"column": "", "op": "eq", "value": ""}] * (checks.MAX_FILTERS - len(rows))
+
+
+def _check_context(dataset, kind: str, form: dict | None = None) -> dict:
+    check = checks.CHECKS[kind]
+    form = form or {}
+    pickers = list(checks.pickers(dataset).values())
+    fields = []
+    for item in check.fields:
+        value = form.get(item.name, item.default)
+        fields.append(
+            {
+                "field": item,
+                "value": "" if value is None else value,
+                "options": [
+                    picker
+                    for picker in pickers
+                    if item.columns == "any" or picker.kind == item.columns
+                ],
+            }
+        )
+    return {
+        "dataset": dataset,
+        "check": check,
+        "fields": fields,
+        "pickers": pickers,
+        "filters": _filter_rows(form),
+        "filter_ops": checks.FILTER_OPS,
+        # Alpine state for "shown only when": every choice's current value
+        "choice_state": json.dumps(
+            {
+                row["field"].name: str(row["value"])
+                for row in fields
+                if row["field"].kind == "choice"
+            }
+        ),
+    }
+
+
+@require_GET
+@company_required(edit=True)
+def rule_new(request, pk: int):
+    """New rule (or ?rule=<id> to change one): the Pick a check and Ask AI tabs."""
+    dataset = _own_dataset(request, pk)
+    rule = None
+    if request.GET.get("rule"):
+        rule = _own_rule(
+            request, pk, int(request.GET["rule"]) if request.GET["rule"].isdigit() else 0
+        )
+    tab = request.GET.get("tab") or ("ai" if rule and not rule.check_kind else "check")
+    context = {
+        **page_context(request, dataset, "rules"),
+        "rule": rule,
+        "tab": "ai" if tab == "ai" else "check",
+        "checks": list(checks.CHECKS.values()),
+        "ai_ready": _ai_settings(request) is not None,
+        "transform_url": _transform_url(),
+        "kind_help": Rule.KIND_HELP,
+    }
+    if rule and rule.check_kind in checks.CHECKS:
+        context.update(_check_context(dataset, rule.check_kind, rule.check_form))
+        context["picked"] = rule.check_kind
+    if rule and not rule.check_kind:
+        context["history"] = json.dumps(
+            [[rule.prompt, json.dumps({"sql": rule.sql, "settings": rule.settings})]]
+            if rule.prompt
+            else []
+        )
+    return render(request, "findata/rule_new.html", context)
+
+
+@require_GET
+@company_required(edit=True)
+def check_form(request, pk: int):
+    """The form of one check (htmx)."""
+    dataset = _own_dataset(request, pk)
+    kind = request.GET.get("kind", "")
+    if kind not in checks.CHECKS:
+        return HttpResponse('<p class="text-sm text-error">Pick one of the checks.</p>')
+    return render(request, "findata/partials/rule_check_form.html", _check_context(dataset, kind))
+
+
+def _preview(request, dataset, carried: dict, **values) -> HttpResponse:
+    """Run the SQL on the saved rows and show what it finds, with the save form."""
+    context = {
+        "dataset": dataset,
+        "kind_choices": Rule.KIND_CHOICES,
+        "kind_help": Rule.KIND_HELP,
+        **carried,
+        **values,
+    }
+    try:
+        found = engine.find(dataset, values["sql"], values["settings"])
+    except (SqlRefused, RuleError) as error:
+        logger.info("Rule preview on dataset %s failed: %s", dataset.pk, error)
+        context["problem"] = str(error)
+    else:
+        rows = sorted(found.rows.items())[:PREVIEW_SHOWN]
+        context.update(
+            found=found,
+            found_count=len(found.rows),
+            shown=[{"key": key, **values} for key, values in rows],
+        )
+    return render(request, PREVIEW, context)
+
+
+def _settings_from_post(post, sql: str) -> dict:
+    """The $settings boxes of the preview: numbers stay numbers."""
+    found = {}
+    for name in parameters(sql):
+        text = post.get(f"setting__{name}", "").strip()
+        try:
+            number = float(text.replace(",", ""))
+        except ValueError:
+            found[name] = text
+        else:
+            found[name] = int(number) if number.is_integer() else number
+    return found
+
+
+def _problem(text: str) -> HttpResponse:
+    """A plain message in the preview area (the form stays as it was)."""
+    return HttpResponse(
+        format_html(
+            '<div role="alert" class="alert alert-soft alert-error"><span>{}</span></div>', text
+        )
+    )
+
+
+def _rule_fields(request) -> dict:
+    """What the preview form carries along: the rule being changed, its words and history."""
+    rule_id = request.POST.get("rule_id", "")
+    return {
+        "rule_id": rule_id if rule_id.isdigit() else "",
+        "name": request.POST.get("name", "").strip()[:MAX_NAME],
+        "kind": request.POST.get("kind", ""),
+        "auto_run": request.POST.get("auto_run", "on") == "on",
+        "prompt": request.POST.get("prompt", "")[:2000],
+        "history": request.POST.get("history", "[]")[:MAX_HISTORY_TEXT],
+    }
+
+
+@require_POST
+@company_required(edit=True)
+def rule_preview(request, pk: int):
+    """Preview a check's form (source=check) or SQL (source=sql, e.g. after the AI)."""
+    dataset = _own_dataset(request, pk)
+    carried = _rule_fields(request)
+    if request.POST.get("source") == SOURCE_CHECK:
+        kind = request.POST.get("check_kind", "")
+        if kind not in checks.CHECKS:
+            return _problem("Pick one of the checks.")
+        form = _check_values(request.POST, kind)
+        try:
+            built = checks.build(kind, form, dataset)
+        except CheckProblem as error:
+            logger.info("Check form refused: %s", error)
+            return _problem(str(error))
+        return _preview(
+            request,
+            dataset,
+            carried,
+            source=SOURCE_CHECK,
+            sql=built.sql,
+            settings=built.settings,
+            explanation=built.explanation,
+            check_kind=kind,
+            check_form=json.dumps(form),
+            name=carried["name"] or built.name,
+            kind=carried["kind"] or built.suggests,
+        )
+    sql = request.POST.get("sql", "").strip()
+    return _preview(
+        request,
+        dataset,
+        carried,
+        source=SOURCE_SQL,
+        sql=sql,
+        settings=_settings_from_post(request.POST, sql),
+        explanation=request.POST.get("explanation", "")[:2000],
+        kind=carried["kind"] or Rule.FLAG,
+    )
+
+
+def _history(text: str) -> list[tuple[str, str]]:
+    try:
+        raw = json.loads(text or "[]")
+    except ValueError:
+        logger.info("Ask AI: the page sent a history that is not JSON; starting afresh")
+        return []
+    if not isinstance(raw, list):
+        return []
+    return [
+        (str(item[0]), str(item[1])) for item in raw if isinstance(item, list) and len(item) == 2
+    ][-ai.MAX_HISTORY :]
+
+
+@require_POST
+@company_required(edit=True)
+def rule_ask(request, pk: int):
+    """Ask AI: the request (or a change to the last answer) → a preview, or the AI's question."""
+    dataset = _own_dataset(request, pk)
+    settings = _ai_settings(request)
+    if settings is None:
+        return _problem("Connect an AI first (in Transform Data, ✨ Transform with AI).")
+    text = request.POST.get("request", "").strip()
+    carried = _rule_fields(request)
+    history = _history(carried["history"])
+    from .transform import conf as transform_conf
+
+    try:
+        draft = ai.ask(settings, dataset, text, history, transform_conf.get("AI_TIMEOUT"))
+    except (ai.AskProblem, RuleError) as error:
+        logger.info("Ask AI on dataset %s: %s", dataset.pk, error)
+        return _problem(str(error))
+    history.append((text, draft.answer_json))
+    prompt = text if not carried["prompt"] else f"{carried['prompt']}\nThen: {text}"
+    carried.update(history=json.dumps(history[-ai.MAX_HISTORY :]), prompt=prompt[-2000:])
+    if draft.question:
+        return render(request, PREVIEW, {"question": draft.question, **carried, "dataset": dataset})
+    return _preview(
+        request,
+        dataset,
+        carried,
+        source=SOURCE_SQL,
+        sql=draft.sql,
+        settings=draft.settings,
+        explanation=draft.explanation,
+        name=carried["name"] or draft.name,
+        kind=draft.kind,
+    )
+
+
+def _hx_redirect(url: str) -> HttpResponse:
+    response = HttpResponse(status=204)
+    response["HX-Redirect"] = url
+    return response
+
+
+@require_POST
+@company_required(edit=True)
+def rule_save(request, pk: int):
+    """Save the previewed rule (new, or a change), then run it once."""
+    dataset = _own_dataset(request, pk)
+    carried = _rule_fields(request)
+    if not carried["name"]:
+        return _problem("Give the rule a name, e.g. “Cash balance below zero”.")
+    if carried["kind"] not in (Rule.ERROR, Rule.FLAG):
+        return _problem("Pick Error or Flag.")
+    values = {"check_kind": "", "check_form": {}, "prompt": carried["prompt"]}
+    if request.POST.get("source") == SOURCE_CHECK:
+        kind = request.POST.get("check_kind", "")
+        try:
+            form = json.loads(request.POST.get("check_form") or "{}")
+            built = checks.build(kind, form, dataset)
+        except (ValueError, CheckProblem) as error:
+            logger.info("Rule not saved, check form refused: %s", error)
+            return _problem(
+                str(error)
+                if isinstance(error, CheckProblem)
+                else "The form was lost. Fill it in again."
+            )
+        values.update(
+            sql=built.sql,
+            settings=built.settings,
+            explanation=built.explanation,
+            check_kind=kind,
+            check_form=form,
+            prompt="",
+        )
+    else:
+        sql = request.POST.get("sql", "").strip()
+        values.update(
+            sql=sql,
+            settings=_settings_from_post(request.POST, sql),
+            explanation=request.POST.get("explanation", "")[:2000],
+        )
+    try:  # a rule is only saved if it runs
+        engine.find(dataset, values["sql"], values["settings"])
+    except (SqlRefused, RuleError) as error:
+        logger.info("Rule not saved, it does not run: %s", error)
+        return _problem(f"Not saved: {error}")
+    if carried["rule_id"]:
+        rule = _own_rule(request, pk, int(carried["rule_id"]))
+        for name, value in values.items():
+            setattr(rule, name, value)
+        rule.version += 1
+    else:
+        rule = Rule(
+            company_key=dataset.company_key, dataset=dataset, created_by=_user(request), **values
+        )
+    rule.name, rule.kind, rule.auto_run = carried["name"], carried["kind"], carried["auto_run"]
+    try:
+        with transaction.atomic():
+            rule.save()
+    except IntegrityError:
+        logger.info("Rule name %r already used on dataset %s", rule.name, dataset.pk)
+        return _problem(f"There is already a rule called “{rule.name}”. Pick another name.")
+    run = engine.run_rule(rule)
+    logger.info("Rule %s saved by %s (version %s)", rule.pk, _user(request), rule.version)
+    messages.success(request, f"Saved “{rule.name}”. {_run_text(run)}")
+    return _hx_redirect(reverse("findata:rule", args=[dataset.id, rule.id]))
+
+
+def _run_text(run) -> str:
+    if not run.ok:
+        return f"It could not run: {run.message}"
+    return f"Found {run.found:,} row{'s' if run.found != 1 else ''} ({run.opened:,} new, {run.cleared:,} cleared)."
+
+
+# ---------- one rule ----------
+
+
+@require_GET
+@company_required()
+def rule_detail(request, pk: int, rule_id: int):
+    dataset = _own_dataset(request, pk)
+    rule = _own_rule(request, pk, rule_id)
+    status = request.GET.get("status", Finding.OPEN)
+    findings = rule.findings.all()
+    if status in dict(Finding.STATUS_CHOICES):
+        findings = findings.filter(status=status)
+    rows = [
+        {
+            "id": item.id,
+            "row_key": item.row_key,
+            "message": item.message,
+            "details": item.details,
+            "amount": item.amount,
+            "status": item.status,
+            "first_seen": item.first_seen,
+            "last_seen": item.last_seen,
+            "waive_reason": item.waive_reason,
+            "waived_by": item.waived_by,
+            "row_data": item.row_data,
+        }
+        for item in findings
+    ]
+    table = RowsTable(
+        request,
+        rows,
+        [
+            Column("row_key", "Row"),
+            Column("message", "What is wrong"),
+            Column("amount", "Amount", type=NUMBER),
+            Column("status", "Status", type=CHOICE, choices=dict(Finding.STATUS_CHOICES)),
+            Column("first_seen", "First found", type=DATE),
+            Column("last_seen", "Last found", type=DATE),
+        ],
+        table_id="findata-findings",
+        base_url=request.path,
+        default_sort=(),
+        search_fields=("row_key", "message", "details"),
+        search_placeholder="Find a row",
+        noun="rows",
+        keep=("status",),
+    )
+    counts = dict(
+        rule.findings.values_list("status")
+        .annotate(total=Count("id"))
+        .values_list("status", "total")
+    )
+    context = {
+        **page_context(request, dataset, "rules"),
+        "rule": rule,
+        "table": table,
+        "status": status,
+        "status_tabs": [(key, label, counts.get(key, 0)) for key, label in Finding.STATUS_CHOICES],
+        "last_run": rule.runs.first(),
+        "can_run": companies.can_upload(request),
+    }
+    return table_response(
+        request, table, "findata/rule_detail.html", "findata/partials/findings_table.html", context
+    )
+
+
+@require_POST
+@company_required(upload=True)
+def rule_run(request, pk: int, rule_id: int):
+    rule = _own_rule(request, pk, rule_id)
+    run = engine.run_rule(rule)
+    (messages.success if run.ok else messages.error)(request, f"“{rule.name}”: {_run_text(run)}")
+    back = request.POST.get("back") == "list"
+    return redirect("findata:rules", pk) if back else redirect("findata:rule", pk, rule.id)
+
+
+@require_POST
+@company_required(edit=True)
+def rule_switch(request, pk: int, rule_id: int):
+    """Turn a rule on or off, or switch "run after every data change" (htmx or a plain post)."""
+    rule = _own_rule(request, pk, rule_id)
+    name = request.POST.get("switch", "")
+    if name not in ("active", "auto_run"):
+        return HttpResponse("Unknown switch.", status=400)
+    setattr(rule, name, request.POST.get("value") == "on")
+    rule.save(update_fields=[name, "updated_at"])
+    logger.info("Rule %s: %s set to %s by %s", rule.pk, name, getattr(rule, name), _user(request))
+    if request.headers.get("HX-Request"):
+        return HttpResponse(status=204)
+    return redirect("findata:rule", pk, rule.id)
+
+
+@require_POST
+@company_required(edit=True)
+def rule_delete(request, pk: int, rule_id: int):
+    rule = _own_rule(request, pk, rule_id)
+    name = rule.name
+    rule.delete()
+    logger.info("Rule %s (%s) deleted by %s", rule_id, name, _user(request))
+    messages.success(request, f"Deleted the rule “{name}” and its findings.")
+    return redirect("findata:rules", pk)
+
+
+@require_POST
+@company_required(upload=True)
+def finding_waive(request, pk: int, rule_id: int, finding_id: int):
+    """Waive an open finding (with a reason), or undo a waive."""
+    rule = _own_rule(request, pk, rule_id)
+    finding = get_object_or_404(Finding, pk=finding_id, rule=rule)
+    back = reverse("findata:rule", args=[pk, rule.id]) + f"?status={finding.status}"
+    if request.POST.get("action") == "unwaive":
+        if finding.status == Finding.WAIVED:
+            finding.status = Finding.OPEN
+            finding.waive_reason = finding.waived_by = ""
+            finding.waived_at = None
+            finding.save()
+            messages.success(request, f"{finding.row_key} is open again.")
+        return redirect(back)
+    reason = request.POST.get("reason", "").strip()[:1000]
+    if not reason:
+        messages.error(request, "Say why it is fine, e.g. “Refund agreed with the customer”.")
+        return redirect(back)
+    if finding.status == Finding.CLEARED:
+        messages.error(request, f"{finding.row_key} is already fixed: nothing to waive.")
+        return redirect(back)
+    finding.status, finding.waive_reason = Finding.WAIVED, reason
+    finding.waived_by, finding.waived_at = _user(request), timezone.now()
+    finding.save()
+    logger.info("Finding %s waived by %s", finding.pk, finding.waived_by)
+    messages.success(request, f"Waived {finding.row_key}. It stays waived on later runs.")
+    return redirect(back)

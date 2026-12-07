@@ -1,0 +1,84 @@
+{% load humanize %}{# What a rule finds, then the form to save it. Also: the AI's question. #}
+{% if source == "sql" or question %}<input type="hidden" id="ai-history" name="history" value="{{ history }}" hx-swap-oob="true"><input type="hidden" id="ai-prompt" name="prompt" value="{{ prompt }}" hx-swap-oob="true">{% endif %}
+{% if question %}
+<div role="alert" class="alert alert-soft alert-info">
+  <span><strong>The AI asks:</strong> {{ question }}<br><span class="text-xs">Type your answer in the box and press Ask.</span></span>
+</div>
+{% else %}
+<form class="flex flex-col gap-3" hx-post="{% url 'findata:rule_save' dataset.id %}" hx-target="#rule-save-problem"
+  x-data="{ busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+  <input type="hidden" name="source" value="{{ source }}">
+  <input type="hidden" name="rule_id" value="{{ rule_id }}">
+  <input type="hidden" name="prompt" value="{{ prompt }}">
+  <input type="hidden" name="history" value="{{ history|default:'[]' }}">
+  <input type="hidden" name="explanation" value="{{ explanation }}">
+  {% if source == "check" %}<input type="hidden" name="check_kind" value="{{ check_kind }}"><input type="hidden" name="check_form" value="{{ check_form }}">{% endif %}
+
+  {% if problem %}
+  <div role="alert" class="alert alert-soft alert-error"><span>{{ problem }}</span></div>
+  {% else %}
+  <div class="rounded-box border {% if found_count %}border-warning/50 bg-warning/5{% else %}border-success/40 bg-success/5{% endif %} p-3">
+    <p class="text-sm">
+      {% if found_count %}<strong>{{ found_count|intcomma }}</strong> row{{ found_count|pluralize }} found{% else %}✓ Nothing found{% endif %}
+      in {{ found.rows_checked|intcomma }} saved row{{ found.rows_checked|pluralize }}.
+      <span class="text-xs text-base-content/60">({{ found.seconds|floatformat:2 }} s)</span>
+    </p>
+    {% if found.truncated %}<p class="text-xs text-warning">Only the first {{ found_count|intcomma }} are kept: the rule finds too many rows. Make it stricter.</p>{% endif %}
+    {% if shown %}
+    <ul class="mt-2 flex flex-col gap-1 text-sm">
+      {% for item in shown %}<li class="flex gap-2"><code class="shrink-0 text-xs">{{ item.key }}</code><span class="truncate" title="{{ item.message }} {{ item.details }}">{{ item.message|default:"" }}</span></li>{% endfor %}
+      {% if found_count > shown|length %}<li class="text-xs text-base-content/60">…and {{ found_count|intcomma }} in all. Save to see them all.</li>{% endif %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if explanation %}<p class="text-sm"><span class="font-medium">The rule:</span> {{ explanation }}</p>{% endif %}
+
+  {% if source == "sql" and settings %}
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">Settings</legend>
+    <div class="grid gap-2 sm:grid-cols-2">
+      {% for name, value in settings.items %}
+      <label class="input input-sm w-full" title="Used in the SQL as ${{ name }}. Change it and press Preview again."><span class="label">{{ name }}</span><input name="setting__{{ name }}" value="{{ value }}"></label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {% endif %}
+  <details class="collapse collapse-arrow border border-base-300" {% if problem and source == "sql" %}open{% endif %}>
+    <summary class="collapse-title min-h-0 py-2 text-sm" title="The query that finds the rows">SQL {% if source == "sql" %}(you may change it){% else %}(made by the check){% endif %}</summary>
+    <div class="collapse-content">
+      <textarea name="sql" rows="8" class="textarea textarea-sm w-full font-mono text-xs" {% if source != "sql" %}readonly{% endif %} spellcheck="false"
+        title="One SELECT returning _row_key AS row_key, and optionally message, amount, details">{{ sql }}</textarea>
+    </div>
+  </details>
+
+  <div class="grid gap-3 sm:grid-cols-2">
+    <fieldset class="fieldset">
+      <legend class="fieldset-legend">Name</legend>
+      <input name="name" value="{{ name }}" maxlength="200" required class="input input-sm w-full" placeholder="e.g. Cash balance below zero" title="A short name, shown in the Errors or Flags list">
+    </fieldset>
+    <fieldset class="fieldset">
+      <legend class="fieldset-legend">Save as</legend>
+      <div class="join">
+        {% for value, label in kind_choices %}
+        <input type="radio" name="kind" value="{{ value }}" class="join-item btn btn-sm {% if value == 'error' %}checked:btn-error{% else %}checked:btn-warning{% endif %}" aria-label="{{ label }}" title="{% for key, text in kind_help.items %}{% if key == value %}{{ text }}{% endif %}{% endfor %}" {% if value == kind %}checked{% endif %}>
+        {% endfor %}
+      </div>
+    </fieldset>
+  </div>
+  <input type="hidden" name="auto_run" value="off">
+  <label class="flex items-center gap-2 text-sm" title="On: the rule runs by itself after every upload, edit or undo of this dataset or a dataset it links to">
+    <input type="checkbox" name="auto_run" value="on" class="toggle toggle-sm toggle-primary" {% if auto_run %}checked{% endif %}> Run after every data change
+  </label>
+  <div class="flex flex-wrap gap-2">
+    <button class="btn btn-primary" :disabled="busy" title="Save the rule and run it now">
+      <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> {% if rule_id %}Save changes{% else %}Save rule{% endif %}
+    </button>
+    {% if source == "sql" %}
+    <button type="button" class="btn btn-soft" hx-post="{% url 'findata:rule_preview' dataset.id %}" hx-target="#rule-preview" hx-include="closest form"
+      title="Run the SQL and settings above again, without saving">Preview again</button>
+    {% endif %}
+  </div>
+  <div id="rule-save-problem"></div>
+</form>
+{% endif %}

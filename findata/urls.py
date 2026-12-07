@@ -1,6 +1,15 @@
 from django.urls import path
 
-from . import api_views, browse_views, db_views, edit_views, recipe_views, upload_views, views
+from . import (
+    api_views,
+    browse_views,
+    db_views,
+    edit_views,
+    recipe_views,
+    rules_views,
+    upload_views,
+    views,
+)
 
 app_name = "findata"
 
@@ -78,4 +87,20 @@ urlpatterns = [
         name="recipe_continue",
     ),
     path("uploads/<int:upload_id>/recipe/cancel/", recipe_views.cancel, name="recipe_cancel"),
+    path("<int:pk>/rules/", rules_views.rules, name="rules"),
+    path("<int:pk>/rules/run/", rules_views.run_all, name="rules_run"),
+    path("<int:pk>/rules/new/", rules_views.rule_new, name="rule_new"),
+    path("<int:pk>/rules/new/check/", rules_views.check_form, name="rule_check_form"),
+    path("<int:pk>/rules/new/preview/", rules_views.rule_preview, name="rule_preview"),
+    path("<int:pk>/rules/new/ask/", rules_views.rule_ask, name="rule_ask"),
+    path("<int:pk>/rules/new/save/", rules_views.rule_save, name="rule_save"),
+    path("<int:pk>/rules/<int:rule_id>/", rules_views.rule_detail, name="rule"),
+    path("<int:pk>/rules/<int:rule_id>/run/", rules_views.rule_run, name="rule_run"),
+    path("<int:pk>/rules/<int:rule_id>/switch/", rules_views.rule_switch, name="rule_switch"),
+    path("<int:pk>/rules/<int:rule_id>/delete/", rules_views.rule_delete, name="rule_delete"),
+    path(
+        "<int:pk>/rules/<int:rule_id>/findings/<int:finding_id>/waive/",
+        rules_views.finding_waive,
+        name="finding_waive",
+    ),
 ]

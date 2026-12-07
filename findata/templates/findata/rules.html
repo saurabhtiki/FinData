@@ -1,0 +1,71 @@
+{% extends base_template %}
+{% load humanize %}
+{% block title %}{{ dataset.name }} · errors & flags{% endblock %}
+{% block content %}
+{% include "findata/partials/dataset_header.html" %}
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <p class="max-w-2xl text-sm text-base-content/70">
+    Rules check the saved rows of {{ dataset.name }}. An <strong class="text-error">error</strong> is a rule that must hold (e.g. cash balance below zero).
+    A <strong class="text-warning">flag</strong> points at a possible mistake (e.g. the 5 sales with the lowest margin).
+    Rules run again by themselves after every upload, edit or undo, unless you switch that off.
+  </p>
+  <div class="flex flex-wrap gap-2">
+    {% if can_run and lists.0.rules or can_run and lists.1.rules %}
+    <form method="post" action="{% url 'findata:rules_run' dataset.id %}">{% csrf_token %}
+      <button class="btn btn-soft" title="Run every switched-on rule now on the saved rows">Run all now</button>
+    </form>
+    {% endif %}
+    {% if can_edit %}<a class="btn btn-primary" href="{% url 'findata:rule_new' dataset.id %}" title="Make a rule: pick a ready-made check, or say what to look for and the AI writes it">+ New rule</a>{% endif %}
+  </div>
+</div>
+
+<div class="grid gap-4 lg:grid-cols-2" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  {% for list in lists %}
+  <section class="card border bg-base-100 {% if list.kind == 'error' %}border-error/30{% else %}border-warning/40{% endif %}" aria-labelledby="findata-rules-{{ list.kind }}">
+    <div class="card-body gap-3 p-4">
+      <div class="flex items-center justify-between gap-2">
+        <h2 id="findata-rules-{{ list.kind }}" class="card-title text-lg">
+          <span class="status {% if list.kind == 'error' %}status-error{% else %}status-warning{% endif %}" aria-hidden="true"></span>
+          {{ list.title }}
+        </h2>
+        {% if list.kind == 'error' %}{% with count=rule_counts.error %}<span class="badge {% if count %}badge-error{% else %}badge-ghost{% endif %}" title="Open rows found by switched-on error rules">{{ count|intcomma }} open</span>{% endwith %}{% else %}{% with count=rule_counts.flag %}<span class="badge {% if count %}badge-warning{% else %}badge-ghost{% endif %}" title="Open rows found by switched-on flag rules">{{ count|intcomma }} open</span>{% endwith %}{% endif %}
+      </div>
+      <p class="text-xs text-base-content/60">{{ list.help }}</p>
+      {% if list.rules %}
+      <ul class="list -mx-2">
+        {% for rule in list.rules %}
+        <li class="list-row items-center{% if not rule.active %} opacity-60{% endif %}">
+          <div class="min-w-0 list-col-grow">
+            <a class="link link-hover font-medium" href="{% url 'findata:rule' dataset.id rule.id %}" title="See what this rule found">{{ rule.name }}</a>
+            <div class="flex flex-wrap items-center gap-x-2 text-xs text-base-content/60">
+              {% if not rule.active %}<span class="badge badge-xs badge-ghost" title="Switched off: it does not run and its rows are not counted">Off</span>{% endif %}
+              {% if rule.last_status == 'failed' %}<span class="text-error" title="{{ rule.last_message }}">Could not run</span>
+              {% elif rule.last_status == 'never' %}<span>Not run yet</span>
+              {% else %}<span title="Last run {{ rule.last_run_at|date:'d-m-Y H:i' }}">Last run {{ rule.last_run_at|naturaltime }}</span>{% endif %}
+              {% if rule.waived_count %}<span title="Rows someone said are fine">· {{ rule.waived_count }} waived</span>{% endif %}
+            </div>
+          </div>
+          <a href="{% url 'findata:rule' dataset.id rule.id %}" class="badge {% if rule.open_count %}{% if list.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}{% else %}badge-ghost{% endif %}" title="Open rows found by this rule">{{ rule.open_count|intcomma }}</a>
+          {% if can_edit %}
+          <label class="flex items-center gap-1 text-xs" title="On: runs by itself after every upload, edit or undo. Off: only when you press Run now">
+            <input type="checkbox" class="toggle toggle-xs" name="value" {% if rule.auto_run %}checked{% endif %}
+              hx-post="{% url 'findata:rule_switch' dataset.id rule.id %}" hx-vals='{"switch": "auto_run"}' hx-trigger="change" hx-swap="none">
+            Auto
+          </label>
+          {% endif %}
+          {% if can_run %}
+          <form method="post" action="{% url 'findata:rule_run' dataset.id rule.id %}">{% csrf_token %}<input type="hidden" name="back" value="list">
+            <button class="btn btn-ghost btn-xs" title="Run this rule now">Run</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="rounded-box bg-base-200 p-3 text-sm text-base-content/70">No {% if list.kind == "error" %}error{% else %}flag{% endif %} rules yet.{% if can_edit %} <a class="link" href="{% url 'findata:rule_new' dataset.id %}">Make one</a>.{% endif %}</p>
+      {% endif %}
+    </div>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

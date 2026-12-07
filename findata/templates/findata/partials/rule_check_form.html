@@ -1,0 +1,56 @@
+{# One ready-made check's form. Preview builds the SQL and shows what it finds. #}
+<form class="flex flex-col gap-2" hx-post="{% url 'findata:rule_preview' dataset.id %}" hx-target="#rule-preview" hx-include="#rule-carry"
+  x-data="{ state: {{ choice_state }}, busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+  <input type="hidden" name="source" value="check">
+  <input type="hidden" name="check_kind" value="{{ check.kind }}">
+  <p class="text-xs text-base-content/60">e.g. {{ check.examples }}</p>
+  {% for row in fields %}{% with item=row.field %}
+  <fieldset class="fieldset py-1" {% if item.show_if %}x-show="['{{ item.show_if.1|join:"','" }}'].includes(state['{{ item.show_if.0 }}'])" x-cloak{% endif %}>
+    <legend class="fieldset-legend">{{ item.label }}{% if item.required %} <span class="text-error" title="Needed">*</span>{% endif %}</legend>
+    {% if item.kind == "column" %}
+      <select name="{{ item.name }}" class="select select-sm w-full" title="{{ item.help|default:item.label }}">
+        <option value="">— pick a column —</option>
+        {% for option in row.options %}<option value="{{ option.name }}" {% if option.name == row.value %}selected{% endif %}>{{ option.label }}{% if option.linked %} (linked){% endif %}</option>{% endfor %}
+      </select>
+    {% elif item.kind == "columns" %}
+      <div class="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-box border border-base-300 p-2" title="{{ item.help|default:item.label }}">
+        {% for option in row.options %}
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="checkbox checkbox-xs" name="{{ item.name }}" value="{{ option.name }}" {% if option.name in row.value %}checked{% endif %}>{{ option.label }}{% if option.linked %} <span class="text-xs text-base-content/50">(linked)</span>{% endif %}</label>
+        {% endfor %}
+      </div>
+    {% elif item.kind == "choice" %}
+      <select name="{{ item.name }}" class="select select-sm w-full" x-model="state['{{ item.name }}']" title="{{ item.help|default:item.label }}">
+        {% for value, label in item.choices %}<option value="{{ value }}" {% if value == row.value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    {% elif item.kind == "tick" %}
+      <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="checkbox checkbox-sm" name="{{ item.name }}" {% if row.value %}checked{% endif %}>{{ item.help }}</label>
+    {% else %}
+      <input name="{{ item.name }}" value="{{ row.value }}" inputmode="decimal" class="input input-sm w-full" placeholder="{{ item.placeholder }}" title="{{ item.help|default:item.label }}">
+    {% endif %}
+    {% if item.help and item.kind != "tick" %}<p class="label whitespace-normal">{{ item.help }}</p>{% endif %}
+  </fieldset>
+  {% endwith %}{% endfor %}
+
+  <details class="collapse collapse-arrow border border-base-300 bg-base-100" {% if filters.0.column %}open{% endif %}>
+    <summary class="collapse-title min-h-0 py-2 text-sm font-medium" title="Check only some rows, e.g. Status is Open">Only rows where… <span class="font-normal text-base-content/60">(optional)</span></summary>
+    <div class="collapse-content flex flex-col gap-2">
+      {% for line in filters %}
+      <div class="join w-full" x-data="{ op: '{{ line.op|default:'eq' }}' }">
+        <select name="filter_column" class="select select-sm join-item" aria-label="Column" title="The column to test">
+          <option value="">— column —</option>
+          {% for option in pickers %}<option value="{{ option.name }}" {% if option.name == line.column %}selected{% endif %}>{{ option.label }}</option>{% endfor %}
+        </select>
+        <select name="filter_op" class="select select-sm join-item w-36" x-model="op" aria-label="Test" title="How to test it">
+          {% for value, label in filter_ops %}<option value="{{ value }}" {% if value == line.op %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <input name="filter_value" value="{{ line.value }}" class="input input-sm join-item flex-1" aria-label="Value" placeholder="value"
+          :disabled="op === 'blank' || op === 'not_blank'" title="Dates like 2026-04-01; numbers without commas or with them">
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+
+  <button class="btn btn-primary btn-sm mt-1 self-start" :disabled="busy" title="Build the rule and show the rows it finds (nothing is saved yet)">
+    <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> Preview
+  </button>
+</form>
