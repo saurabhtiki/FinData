@@ -200,6 +200,44 @@ def rules_to_run_after_change(dataset: Dataset) -> list[Rule]:
     return list(rules.distinct())
 
 
+def run_after_change(dataset: Dataset, upload: Upload) -> list[RuleRun]:
+    """After an upload, screen edit, undo or date removal is saved: re-run the rules that
+    read this dataset. The data is already saved, so a rule that breaks is only logged."""
+    runs = []
+    for rule in rules_to_run_after_change(dataset):
+        try:
+            runs.append(run_rule(rule, RuleRun.AFTER_LOAD, upload))
+        except Exception:  # the saved upload must not fail because of a rule
+            logger.exception("Rule %s (%s) failed after upload %s", rule.pk, rule.name, upload.pk)
+    if runs:
+        logger.info("Upload %s of %s re-ran %s rule(s)", upload.pk, dataset.name, len(runs))
+    return runs
+
+
+def change_summary(upload: Upload, since: datetime) -> str:
+    """One line for the message after a save, e.g. 'Rules re-checked: 2 new errors, 1 fixed.'
+    Only runs from `since` on count: an undo re-runs rules for the same upload again."""
+    runs = RuleRun.objects.filter(upload=upload, started_at__gte=since).select_related("rule")
+    if not runs:
+        return ""
+    new = {Rule.ERROR: 0, Rule.FLAG: 0}
+    for run in runs:
+        new[run.rule.kind] += run.opened
+    failed = sum(1 for run in runs if not run.ok)
+    cleared = sum(run.cleared for run in runs)
+    parts = [
+        f"{count:,} new {kind}{'' if count == 1 else 's'}"
+        for kind, count in ((Rule.ERROR, new[Rule.ERROR]), (Rule.FLAG, new[Rule.FLAG]))
+        if count
+    ]
+    text = f"Rules re-checked: {' and '.join(parts) if parts else 'nothing new'}"
+    if cleared:
+        text += f", {cleared:,} fixed"
+    if failed:
+        text += f", {failed} rule{'' if failed == 1 else 's'} could not run"
+    return text + "."
+
+
 def open_counts(dataset: Dataset) -> dict:
     """Open findings of the dataset's active rules: {"error": 3, "flag": 5}."""
     counts = {Rule.ERROR: 0, Rule.FLAG: 0}

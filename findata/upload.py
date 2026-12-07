@@ -41,6 +41,7 @@ from findata.core.store import DataStore
 
 from . import conf, values
 from .models import ROW_ID, Dataset, DatasetColumn, Upload
+from .rules.engine import run_after_change
 from .schema_builder import (
     AS_OF,
     ROW_ID_SPEC,
@@ -1168,6 +1169,7 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
         ) from error
     _remove_file(upload)
     logger.info("Upload %s into %s confirmed by %s", upload.id, plan.dataset.name, user)
+    run_after_change(plan.dataset, upload)
 
 
 def _number_new_rows(plan: Plan, stage_table: sql.Identifier, not_saved: sql.Composable) -> None:
@@ -1314,6 +1316,7 @@ def undo(upload: Upload, user: str) -> None:
             ]
         ) from error
     logger.info("Upload %s of %s undone by %s", upload.id, dataset.name, user)
+    run_after_change(dataset, upload)
 
 
 # ---------- periodic reports: dates loaded, remove a date ----------
@@ -1428,6 +1431,7 @@ def remove_date(dataset: Dataset, day: date, user: str) -> Upload:
             [problem(f"{shown} can't be removed: other data still uses these rows.")]
         ) from error
     logger.info("Removed %s (%s rows) from %s by %s", shown, rows, dataset.name, user)
+    run_after_change(dataset, upload)
     return upload
 
 

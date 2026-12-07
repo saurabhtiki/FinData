@@ -33,6 +33,7 @@ from . import company as companies
 from . import upload as uploads
 from .browse_views import FILTER_TYPES, YES_NO, page_context
 from .models import ROW_ID, Dataset, DatasetColumn, DbConnection, Recipe, Upload
+from .rules.engine import change_summary
 from .schema_builder import AS_OF
 from .views import _own_dataset, _page, company_required
 
@@ -793,6 +794,7 @@ def _decorate_preview_row(row, shown: list[DatasetColumn], filled: set[str]) -> 
 @company_required(upload=True)
 def confirm(request, upload_id: int):
     upload = _own_upload(request, upload_id)
+    started = timezone.now()
     try:
         uploads.confirm(upload, _user(request), request.POST.get("delete_ok") == "yes")
     except uploads.UploadProblems as error:
@@ -811,7 +813,15 @@ def confirm(request, upload_id: int):
         f"Saved into {upload.dataset.name}{when}: {upload.added:,} new · "
         f"{upload.changed:,} changed · {upload.deleted:,} deleted.",
     )
+    _rules_message(request, upload, started)
     return redirect("findata:history", upload.dataset_id)
+
+
+def _rules_message(request, upload: Upload, started) -> None:
+    """After a save: what the rules that re-ran by themselves found."""
+    text = change_summary(upload, started)
+    if text:
+        messages.info(request, text)
 
 
 @require_POST
@@ -884,6 +894,7 @@ def history(request, pk: int):
 def undo(request, upload_id: int):
     upload = _own_upload(request, upload_id)
     if request.method == "POST":
+        started = timezone.now()
         try:
             uploads.undo(upload, _user(request))
         except uploads.UploadProblems as error:
@@ -893,6 +904,7 @@ def undo(request, upload_id: int):
         messages.success(
             request, f"Undone: {upload.dataset.name} is back as it was before {upload.file_name}."
         )
+        _rules_message(request, upload, started)
         return redirect("findata:history", upload.dataset_id)
     problems = uploads.undo_problems(upload)
     if problems:
@@ -1043,6 +1055,7 @@ def remove_date(request, pk: int, day: str):
         raise Http404("Only periodic reports have As-of dates.")
     back = reverse("findata:dates", args=[dataset.id]) + f"?year={as_of.year}"
     if request.method == "POST":
+        started = timezone.now()
         try:
             upload = uploads.remove_date(dataset, as_of, _user(request))
         except uploads.UploadProblems as error:
@@ -1054,6 +1067,7 @@ def remove_date(request, pk: int, day: str):
             f"Removed {as_of:%d-%m-%Y} from {dataset.name} ({upload.deleted:,} rows). "
             "Undo it from History if this was a mistake.",
         )
+        _rules_message(request, upload, started)
         return redirect(back)
     rows = uploads.rows_on(dataset, as_of)
     context = {
