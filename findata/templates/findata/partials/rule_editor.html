@@ -1,71 +1,100 @@
-{% comment %}The rule maker: Pick a check / Ask AI tabs and the preview. Used by a dataset's New rule page
-and by Transform Data (rule_urls says where each form goes; rule_urls.transform = in memory).{% endcomment %}
+{% comment %}The rule maker, used by a dataset's New rule page and by Transform Data (rule_urls says where
+each form goes; rule_urls.transform = in memory). Three views:
+  Pick a check, no check yet → the picker (search, group tabs, cards);
+  Pick a check with ?check=… (or a rule being changed) → "1 · <check>" form, "2 · What it finds";
+  Ask AI → the AI setup, "1 · What to look for" (notes, sample rows, recent questions), "2 · What it finds".{% endcomment %}
 {# Sent with every form of this page: which rule is being changed, and its name and type so far #}
 <div id="rule-carry" hidden>
   <input type="hidden" name="rule_id" value="{{ rule.id|default:'' }}">
   {% if rule %}<input type="hidden" name="name" value="{{ rule.name }}"><input type="hidden" name="kind" value="{{ rule.kind }}"><input type="hidden" name="auto_run" value="{% if rule.auto_run %}on{% else %}off{% endif %}">{% endif %}
 </div>
 
-<div role="tablist" class="tabs tabs-box mb-4 w-fit">
-  <a role="tab" class="tab{% if tab == 'check' %} tab-active{% endif %}" href="?tab=check{% if rule %}&amp;rule={{ rule.id }}{% endif %}{% if rule_urls.table_query %}&amp;{{ rule_urls.table_query }}{% endif %}" title="Fill in a short form: no SQL, no AI" {% if tab == 'check' %}aria-selected="true"{% endif %}>Pick a check</a>
-  <a role="tab" class="tab{% if tab == 'ai' %} tab-active{% endif %}" href="?tab=ai{% if rule %}&amp;rule={{ rule.id }}{% endif %}{% if rule_urls.table_query %}&amp;{{ rule_urls.table_query }}{% endif %}" title="Say what to look for in plain words; the AI writes the rule" {% if tab == 'ai' %}aria-selected="true"{% endif %}>✨ Ask AI</a>
+<div role="tablist" class="tabs tabs-border mb-5" aria-label="How to make the rule">
+  <a role="tab" class="tab{% if tab == 'check' %} tab-active{% endif %}" href="?tab=check{% if rule %}&amp;rule={{ rule.id }}{% endif %}{% if rule_urls.table_query %}&amp;{{ rule_urls.table_query }}{% endif %}"
+     title="Fill in a small form, e.g. duplicates or amounts above a limit. No AI or SQL needed." {% if tab == 'check' %}aria-selected="true"{% endif %}>🧩 Pick a check</a>
+  <a role="tab" class="tab{% if tab == 'ai' %} tab-active{% endif %}" href="?tab=ai{% if rule %}&amp;rule={{ rule.id }}{% endif %}{% if rule_urls.table_query %}&amp;{{ rule_urls.table_query }}{% endif %}"
+     title="Describe anything else in plain words; the AI writes the rule" {% if tab == 'ai' %}aria-selected="true"{% endif %}>✨ Ask AI</a>
 </div>
 
-<div class="grid gap-4 xl:grid-cols-2" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
-  <section class="card border border-base-300 bg-base-100" aria-label="Make the rule">
-    <div class="card-body p-4">
-    {% if tab == 'check' %}
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">What to check</legend>
-        <div class="grid gap-2 sm:grid-cols-2">
-          {% for check in checks %}
-          <label class="flex cursor-pointer gap-2 rounded-box border border-base-300 p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/5" title="e.g. {{ check.examples }}">
-            <input type="radio" name="check_kind" value="{{ check.kind }}" class="radio radio-sm radio-primary mt-0.5" {% if check.kind == picked %}checked{% endif %}
-              hx-get="{{ rule_urls.check_form }}" hx-vals='{"kind": "{{ check.kind }}"}' hx-target="#rule-check-form" hx-trigger="change">
-            <span>
-              <span class="flex items-center gap-1 font-medium">{{ check.title }}
-                <span class="badge badge-xs {% if check.suggests == 'error' %}badge-error{% else %}badge-warning{% endif %} badge-soft" title="Usually saved as a{% if check.suggests == 'error' %}n Error{% else %} Flag{% endif %}; you choose when saving">{% if check.suggests == 'error' %}Error{% else %}Flag{% endif %}</span>
-              </span>
-              <span class="block text-xs text-base-content/60">{{ check.summary }}</span>
-            </span>
-          </label>
-          {% endfor %}
+<div class="flex flex-col gap-6" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+{% if tab == 'check' and not check %}
+  {% include "findata/partials/rule_check_pick.html" %}
+{% else %}
+  {% if tab == 'check' %}
+  <section class="card card-border bg-base-100" aria-labelledby="check-form-heading">
+    <div class="card-body gap-3 p-4">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 id="check-form-heading" class="card-title text-base">1 · {{ check.title }}
+            <span class="badge badge-sm badge-soft {% if check.suggests == 'error' %}badge-error{% else %}badge-warning{% endif %}" title="Usually saved as a{% if check.suggests == 'error' %}n Error{% else %} Flag{% endif %}; you choose when saving">{% if check.suggests == 'error' %}Error{% else %}Flag{% endif %}</span>
+          </h3>
+          <p class="text-sm text-base-content/70">{{ check.summary }}</p>
+          <p class="text-xs text-base-content/60"><span class="font-medium">For example:</span> {{ check.examples }}</p>
         </div>
-      </fieldset>
-      <div id="rule-check-form" class="mt-3">{% if check %}{% include "findata/partials/rule_check_form.html" %}{% endif %}</div>
-    {% else %}
-      {% if ai_setup_url %}
-      {# The AI in use (Change / Forget key), or the Set up AI form: one setup, shared with Transform Data #}
-      <div id="ai-dialog-body" class="mb-4" hx-get="{{ ai_setup_url }}" hx-trigger="load">
-        <span class="loading loading-spinner loading-sm" aria-label="Loading the AI setup"></span>
+        <a class="btn btn-ghost btn-sm" href="?tab=check&amp;pick=1{% if rule %}&amp;rule={{ rule.id }}{% endif %}{% if rule_urls.table_query %}&amp;{{ rule_urls.table_query }}{% endif %}" title="See every ready-made check and pick another one">← All checks</a>
       </div>
-      {% else %}
-      <div role="alert" class="alert alert-soft alert-info"><span>Ask AI is switched off on this server. Use <strong>Pick a check</strong> instead.</span></div>
-      {% endif %}
-      {% if ai_ready %}
-      <form class="flex flex-col gap-3" hx-post="{{ rule_urls.ask }}" hx-target="#rule-preview" hx-include="#rule-carry"
-        x-data="{ busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
-        <input type="hidden" id="ai-history" name="history" value="{{ history|default:'[]' }}">
-        <input type="hidden" id="ai-prompt" name="prompt" value="{{ rule.prompt|default:'' }}">
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">What should the rule find?</legend>
-          <textarea name="request" rows="3" maxlength="2000" required class="textarea w-full"
-            placeholder="e.g. sales where the amount is above the customer's credit limit"
-            title="Plain words. Name columns as you see them. Linked datasets' columns can be used too. After an answer, type a change here, e.g. “only for this year”."></textarea>
-          <p class="label">The AI sees column names and types only, never your rows. Write a change after the first answer to adjust it.</p>
-        </fieldset>
-        <button class="btn btn-primary self-start" :disabled="busy" title="Send to the AI; its rule is tried on the {% if rule_urls.transform %}tables{% else %}saved rows{% endif %}">
-          <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> Ask
-        </button>
-      </form>
-      {% endif %}
-    {% endif %}
+      <div id="rule-check-form">{% include "findata/partials/rule_check_form.html" %}</div>
     </div>
   </section>
+  {% else %}
+  {% if ai_setup_url %}
+  {# The AI in use (Change / Forget key), or the Set up AI form: one setup, shared with Transform Data #}
+  <div id="ai-dialog-body" hx-get="{{ ai_setup_url }}" hx-trigger="load">
+    <span class="loading loading-spinner loading-sm" aria-label="Loading the AI setup"></span>
+  </div>
+  {% else %}
+  <div role="alert" class="alert alert-soft alert-info"><span>Ask AI is switched off on this server. Use <strong>Pick a check</strong> instead.</span></div>
+  {% endif %}
+  {% if ai_ready %}
+  <section class="card card-border bg-base-100" aria-labelledby="ask-heading">
+    <form class="card-body gap-3 p-4" hx-post="{{ rule_urls.ask }}" hx-target="#rule-preview" hx-include="#rule-carry"
+      x-data="{ busy: false, samples: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+      <h3 id="ask-heading" class="card-title text-base">1 · What to look for</h3>
+      <input type="hidden" id="ai-history" name="history" value="{{ history|default:'[]' }}">
+      <input type="hidden" id="ai-prompt" name="prompt" value="{{ rule.prompt|default:'' }}">
+      <fieldset class="fieldset py-0">
+        <legend class="fieldset-legend">Notes for AI <span class="font-normal text-base-content/50">(optional, {% if rule_urls.transform %}kept until you log out{% else %}saved with {{ dataset.name }}{% endif %})</span></legend>
+        <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
+          placeholder="e.g. Party = the customer. Leave out returns (Type = R)."
+          title="Your words for columns, and anything the AI should know. Sent with every question{% if not rule_urls.transform %} and kept for next time{% endif %}. Names only: don't paste data here.">{{ ai_notes }}</textarea>
+      </fieldset>
+      <fieldset class="fieldset py-0">
+        <legend class="fieldset-legend">What should the rule find?</legend>
+        <textarea name="request" x-ref="request" rows="3" maxlength="2000" required class="textarea w-full"
+          placeholder="e.g. sales where the amount is above the customer's credit limit"
+          @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"
+          title="Plain words. Name columns as you see them. {% if not rule_urls.transform %}Linked datasets' columns can be used too. {% endif %}After an answer, type a change here, e.g. “only for this year”. Ctrl+Enter sends it."></textarea>
+        {% if recent_questions %}
+        <div class="mt-1 flex flex-wrap items-center gap-1" aria-label="Recent questions">
+          <span class="text-xs text-base-content/60" title="Your last questions here, until you log out. Click one to put it in the box.">Recent:</span>
+          {% for text in recent_questions %}
+          <button type="button" class="badge badge-ghost badge-sm max-w-xs cursor-pointer truncate" data-text="{{ text }}"
+            @click="$refs.request.value = $el.dataset.text; $refs.request.focus()" title="Ask again: {{ text }}">{{ text|truncatechars:60 }}</button>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </fieldset>
+      <label class="flex cursor-pointer items-center gap-2 rounded-box bg-base-200 px-3 py-2 text-sm"
+        title="Helps the AI see how values look (e.g. dates, codes). Off: the AI sees column names and types only. On: the first {{ sample_count }} rows of {{ dataset.name }}{% if not rule_urls.transform %}, with linked columns,{% endif %} go to the AI provider too.">
+        <input type="checkbox" name="samples" class="checkbox checkbox-sm" x-model="samples">
+        <span>Send {{ sample_count }} sample rows to the AI</span>
+        <span class="text-xs text-base-content/60" x-show="!samples">(off: column names and types only)</span>
+        <span class="text-xs text-warning" x-show="samples" x-cloak>(the first {{ sample_count }} rows will be sent)</span>
+      </label>
+      <div class="flex flex-wrap items-center gap-3">
+        <button class="btn btn-primary" :disabled="busy" title="Send to the AI; its rule is tried on the {% if rule_urls.transform %}table{% else %}saved rows{% endif %} (nothing is saved yet)">
+          <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> ✨ Ask
+        </button>
+        <span class="text-xs text-base-content/60">Write a change after the first answer to adjust it.</span>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+  {% endif %}
 
-  <section class="card border border-base-300 bg-base-100" aria-label="What the rule finds">
-    <div class="card-body p-4">
-      <h3 class="font-semibold">What it finds</h3>
+  <section class="card card-border bg-base-100" aria-labelledby="rule-preview-heading">
+    <div class="card-body gap-3 p-4">
+      <h3 id="rule-preview-heading" class="card-title text-base">2 · What it finds</h3>
       <div id="rule-preview" aria-live="polite">
         {% if rule and not rule.check_kind %}
         <form hx-post="{{ rule_urls.preview }}" hx-trigger="load" hx-target="#rule-preview" hx-include="#rule-carry">
@@ -78,9 +107,14 @@ and by Transform Data (rule_urls says where each form goes; rule_urls.transform 
           <span class="loading loading-spinner loading-sm" aria-label="Loading"></span>
         </form>
         {% else %}
-        <p class="text-sm text-base-content/60">{% if tab == 'check' %}Pick a check, fill it in and press <strong>Preview</strong>.{% else %}Ask, and the rows the AI's rule finds show here.{% endif %}</p>
+        <p class="text-sm text-base-content/60">{% if tab == 'check' %}Fill in the form and press <strong>Preview</strong>. Nothing is saved until you press Save.{% else %}Ask, and the rows the AI's rule finds show here.{% endif %}</p>
         {% endif %}
       </div>
     </div>
   </section>
+
+  {% if tab == 'check' %}
+  <p class="text-sm text-base-content/70">Something else? <a class="link" href="?tab=ai{% if rule %}&amp;rule={{ rule.id }}{% endif %}{% if rule_urls.table_query %}&amp;{{ rule_urls.table_query }}{% endif %}" title="Describe the rule in plain words; the AI writes it">Ask AI</a> instead.</p>
+  {% endif %}
+{% endif %}
 </div>

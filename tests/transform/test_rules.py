@@ -83,7 +83,10 @@ def test_a_check_builds_on_a_table_too():
 def test_new_rule_page_shows_the_checks_for_the_table(loaded):
     page = loaded.get("/transform/rules/new/?table=sales").content.decode()
     assert "New rule on “sales”" in page and "Pick a check" in page
-    assert "/transform/rules/new/check/?table=sales" in page
+    assert "?tab=check&amp;check=limit&amp;table=sales" in page  # a card of the picker
+    form_page = loaded.get("/transform/rules/new/?table=sales&check=limit").content.decode()
+    assert "1 · Limit" in form_page and "2 · What it finds" in form_page
+    assert 'name="amount"' in form_page  # Amount at stake
     form = loaded.get("/transform/rules/new/check/?table=sales&kind=limit").content.decode()
     assert '<option value="Sales"' in form and "/transform/rules/new/preview/?table=sales" in form
 

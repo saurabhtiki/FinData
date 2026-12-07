@@ -79,16 +79,10 @@ def rule_new(request):
         logger.info("Transform rule page refused: %s", error)
         messages.error(request, str(error))
         return _home()
-    tab = "ai" if request.GET.get("tab") == "ai" else "check"
     context = {
         "base_template": conf.get("BASE_TEMPLATE"),
         "dataset": target,
-        "rule": None,
-        "tab": tab,
-        "checks": list(checks.CHECKS.values()),
-        **shared.ai_setup(request),
-        "kind_help": Rule.KIND_HELP,
-        "rule_urls": shared.rule_urls(target),
+        **shared.editor_context(request, target),
         "back_url": f"{reverse('transform_data:home')}?{urlencode({'table': target.name})}",
     }
     return render(request, "transform_data/rule_new.html", context)

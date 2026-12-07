@@ -1,6 +1,7 @@
 """Ask AI: a sentence in, a rule out ("customers over their credit limit" → SQL).
 
-The AI sees column names and types only, never the rows. Its answer is one JSON object; the SQL
+The AI sees column names and types, the user's Notes for AI, and the first few rows only when
+"Send sample rows" is ticked. Its answer is one JSON object; the SQL
 is run once on the real data to be sure it works, and if the SQL guard or DuckDB refuses it, the
 AI is told why and gets one more try. Provider, key and model come from `AiSettings` (the same
 ones Transform uses); this module does not store them.
@@ -15,12 +16,15 @@ from ..models import Dataset, Rule
 from ..transform.ai.proposal import parse_reply
 from ..transform.ai.providers import AiFailed, AiSettings, chat
 from . import engine, frames, sources
-from .sqlguard import SqlRefused, parameters
+from .sqlguard import SqlRefused, parameters, quote
 
 logger = logging.getLogger(__name__)
 
 MAX_HISTORY = 6  # earlier messages of one conversation kept (ask + refinements)
 MAX_REQUEST = 2000
+MAX_NOTES = 1000  # Notes for AI
+SAMPLE_ROWS = 5  # rows sent when "Send sample rows" is ticked
+MAX_CELL = 60  # a long sample value is cut
 SETTING_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,30}$")
 TYPE_WORDS = {
     "text": "text",
@@ -102,6 +106,44 @@ def describe(dataset: Dataset) -> str:
     return "\n".join(lines)
 
 
+def _cell(value) -> str:
+    text = engine.text_of(value)
+    return text if len(text) <= MAX_CELL else text[: MAX_CELL - 1] + "…"
+
+
+def sample_rows(dataset: Dataset, count: int = SAMPLE_ROWS) -> str:
+    """The first `count` rows of the checked dataset (or Transform table), one JSON object per
+    row, for "Send sample rows". Linked columns are included. Raises RuleError (no rows yet)."""
+    data = engine.load(dataset, f"SELECT * FROM {quote(dataset.name)}")
+    try:
+        cursor = data.connection.execute(
+            f"SELECT * FROM ({data.sources[dataset.name]}) AS main LIMIT {int(count)}"
+        )
+        names = [item[0] for item in cursor.description]
+        rows = cursor.fetchall()
+    finally:
+        data.connection.close()
+    keep = [index for index, name in enumerate(names) if name != sources.ROW_KEY]
+    lines = [f"First {len(rows)} rows of “{dataset.name}”:"]
+    lines += [
+        json.dumps({names[index]: _cell(row[index]) for index in keep}, ensure_ascii=False)
+        for row in rows
+    ]
+    return "\n".join(lines)
+
+
+def system_text(dataset: Dataset, notes: str = "", samples: bool = False) -> str:
+    """What the AI is told before the question: the rules of the answer, the datasets, the
+    user's notes, and sample rows only when asked for."""
+    system = INSTRUCTIONS + "\nDatasets:\n" + describe(dataset)
+    notes = notes.strip()[:MAX_NOTES]
+    if notes:
+        system += "\n\nThe user's notes (their words for columns, and other hints):\n" + notes
+    if samples:
+        system += "\n\n" + sample_rows(dataset)
+    return system
+
+
 def _settings_from(value) -> dict:
     if not isinstance(value, dict):
         return {}
@@ -166,16 +208,19 @@ def ask(
     text: str,
     history: list[tuple[str, str]] | None = None,
     timeout: float = 60,
+    notes: str = "",
+    samples: bool = False,
 ) -> Draft:
     """Ask the AI for a rule on this dataset and try its SQL on the real data. `history` is
     [(request, AI answer JSON)] of this conversation; add `(text, draft.answer_json)` after.
+    `notes`: the user's Notes for AI; `samples`: also send the first few rows.
     Raises AskProblem (or RuleError for data problems, e.g. no rows yet) with a plain message."""
     text = text.strip()
     if not text:
         raise AskProblem("Say what to look for, e.g. “sales above the customer's credit limit”.")
     text = text[:MAX_REQUEST]
     history = history or []
-    system = INSTRUCTIONS + "\nDatasets:\n" + describe(dataset)
+    system = system_text(dataset, notes, samples)
     draft = _ask_once(settings, system, history, text, timeout)
     if draft.question:
         return draft

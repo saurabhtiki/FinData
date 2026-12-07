@@ -30,7 +30,9 @@ def test_a_check_rule_on_a_table_shows_its_rows_and_downloads_a_flags_sheet(page
     shot(page, "t1-card-empty")
 
     page.get_by_role("link", name="+ New rule on sales").click()
-    page.locator("label", has_text="Finds rows where a number is below").click()
+    page.get_by_role("tab", name="💰 Amounts that stand out").click()
+    page.locator("a.card", has_text="Finds rows where a number is below").click()
+    expect(page.get_by_role("heading", name="1 · Limit")).to_be_visible()
     form = page.locator("#rule-check-form")
     form.locator("select[name=column]").select_option("Sales")
     form.locator("input[name=limit]").fill("1000")

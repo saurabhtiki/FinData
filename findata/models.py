@@ -46,6 +46,9 @@ class Dataset(models.Model):
     # row. No key: it is the key (uploads only add rows). 2+ key columns: an extra fixed number.
     # Not with a 1-column key: that column already names the row.
     has_row_id = models.BooleanField(default=False)
+    # Ask AI (rules): the user's words for columns and other hints, sent with every question,
+    # e.g. "Party = customer. Leave out returns (Type = R)". Names only, never data.
+    ai_notes = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)  # the definition's last change
 

@@ -228,6 +228,10 @@ class TransformStore(DataStore):
         self.host: HostLink | None = None
         # Errors & flags on the result tables (findata.transform.rules), kept with the recipe.
         self.rules: list[dict] = []
+        # Ask AI on a rule page: the last questions per dataset or table ({"dataset:3": [...]},
+        # newest first) and Notes for AI of Transform tables (a dataset's are saved with it).
+        self.rule_questions: dict[str, list[str]] = {}
+        self.rule_notes: dict[str, str] = {}
         # Transform with AI: provider, key and model. In memory only (never the session
         # database, never logged); gone when this store is discarded.
         self.ai_settings: AiSettings | None = None

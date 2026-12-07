@@ -1,0 +1,55 @@
+{# The ready-made checks: search, a tab per group, a card per check (opens its form). #}
+<div class="flex flex-col gap-5"
+  x-data="{ query: '', tab: '{{ check_groups.0.0.key }}',
+            searching() { return this.query.trim() !== '' },
+            matches(text) { return text.includes(this.query.trim().toLowerCase()) } }">
+  <div class="flex flex-col gap-3">
+    <label class="input w-full sm:w-80" title="Type a word, e.g. limit, blank, duplicate or customer. Searches every group's names, descriptions and examples.">
+      <span aria-hidden="true">🔎</span>
+      <input type="search" x-model="query" placeholder="Search checks, e.g. limit or duplicate" aria-label="Search checks">
+    </label>
+    <div role="tablist" class="tabs tabs-box w-fit max-w-full flex-nowrap overflow-x-auto" aria-label="Groups of checks" x-show="!searching()">
+      {% for group, group_checks in check_groups %}
+      <button type="button" role="tab" id="tab-{{ group.key }}" aria-controls="checks-{{ group.key }}"
+        class="tab whitespace-nowrap{% if forloop.first %} tab-active{% endif %}"
+        :class="{ 'tab-active': tab === '{{ group.key }}' }" :aria-selected="tab === '{{ group.key }}'"
+        @click="tab = '{{ group.key }}'"
+        title="{{ group.title }}: {{ group_checks|length }} check{{ group_checks|length|pluralize }}{% if group.hint %}, {{ group.hint }}{% endif %}">{{ group.icon }} {{ group.title }}</button>
+      {% endfor %}
+    </div>
+    <p class="text-sm text-base-content/60" x-show="searching()" x-cloak>Showing matches from every group. Clear the search to see the tabs again.</p>
+  </div>
+
+  {% for group, group_checks in check_groups %}
+  <section id="checks-{{ group.key }}" role="tabpanel" class="flex flex-col gap-3" aria-labelledby="checks-{{ group.key }}-title"
+    data-search="{% for check in group_checks %}{{ group.title|lower }} {{ check.title|lower }} {{ check.summary|lower }} {{ check.examples|lower }} {% endfor %}"
+    {% if not forloop.first %}x-cloak {% endif %}x-show="searching() ? matches($el.dataset.search) : tab === '{{ group.key }}'">
+    <div>
+      <h3 id="checks-{{ group.key }}-title" class="text-lg font-semibold">{{ group.icon }} {{ group.title }}</h3>
+      {% if group.hint %}<p class="text-sm text-base-content/60">{{ group.hint }}</p>{% endif %}
+    </div>
+    <ul class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="{{ group.title }}">
+      {% for check in group_checks %}
+      <li data-search="{{ group.title|lower }} {{ check.title|lower }} {{ check.summary|lower }} {{ check.examples|lower }}" x-show="matches($el.dataset.search)">
+        <a href="?tab=check&amp;check={{ check.kind }}{% if rule %}&amp;rule={{ rule.id }}{% endif %}{% if rule_urls.table_query %}&amp;{{ rule_urls.table_query }}{% endif %}"
+          class="card card-border card-sm h-full bg-base-100 transition hover:border-primary hover:shadow-md" title="Open the {{ check.title }} form">
+          <div class="card-body gap-1">
+            <h4 class="card-title text-base">{{ check.title }}
+              <span class="badge badge-xs badge-soft {% if check.suggests == 'error' %}badge-error{% else %}badge-warning{% endif %}" title="Usually saved as a{% if check.suggests == 'error' %}n Error{% else %} Flag{% endif %}; you choose when saving">{% if check.suggests == 'error' %}Error{% else %}Flag{% endif %}</span>
+            </h4>
+            <p class="text-sm">{{ check.summary }}</p>
+            <p class="text-xs text-base-content/60"><span class="font-medium">For example:</span> {{ check.examples }}</p>
+          </div>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+
+  <div role="status" class="alert" x-cloak
+    x-show="searching() && ![...$root.querySelectorAll('section[data-search]')].some(section => matches(section.dataset.search))">
+    <span>No check matches “<span x-text="query"></span>”. Try another word, or Ask AI below.</span>
+  </div>
+  <p class="text-sm text-base-content/70">Something else? <a class="link" href="?tab=ai{% if rule %}&amp;rule={{ rule.id }}{% endif %}{% if rule_urls.table_query %}&amp;{{ rule_urls.table_query }}{% endif %}" title="Describe the rule in plain words; the AI writes it">Ask AI</a> instead.</p>
+</div>

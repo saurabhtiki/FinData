@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 PREVIEW_SHOWN = 10  # found rows listed in the preview
 MAX_HISTORY_TEXT = 60_000  # the Ask AI conversation sent back by the page
 MAX_NAME = 200
+MAX_RECENT = 5  # recent Ask AI questions shown per dataset (memory only)
 SOURCE_CHECK, SOURCE_SQL = "check", "sql"
 PREVIEW = "findata/partials/rule_preview.html"
 
@@ -62,9 +63,56 @@ def _ai_settings(request):
     return store.ai_settings if store is not None else None
 
 
-def ai_setup(request) -> dict:
-    """For the Ask AI tab: is the AI ready, and where its "Set up AI" box loads from
-    ("" = AI switched off here, or Transform Data not installed)."""
+def _store(request):
+    """This browser's Transform store (memory), or None."""
+    from .transform.state import registry
+
+    store, _ = registry.for_request(request)
+    return store
+
+
+def _place(dataset) -> str:
+    """Where recent questions are kept: per dataset, or per Transform table."""
+    if isinstance(dataset, FrameTarget):
+        return f"table:{dataset.name}"
+    return f"dataset:{dataset.pk}"
+
+
+def ai_notes(request, dataset) -> str:
+    """Notes for AI: saved with a dataset; for a Transform table, kept in memory."""
+    if isinstance(dataset, FrameTarget):
+        store = _store(request)
+        return store.rule_notes.get(dataset.name, "") if store else ""
+    return dataset.ai_notes
+
+
+def _keep_notes(request, dataset, notes: str) -> None:
+    if isinstance(dataset, FrameTarget):
+        store = _store(request)
+        if store is not None:
+            store.rule_notes[dataset.name] = notes
+    elif notes != dataset.ai_notes:
+        dataset.ai_notes = notes
+        dataset.save(update_fields=["ai_notes"])  # not a definition change: updated_at stays
+        logger.info("Notes for AI of dataset %s changed by %s", dataset.pk, _user(request))
+
+
+def recent_questions(request, dataset) -> list[str]:
+    store = _store(request)
+    return list(store.rule_questions.get(_place(dataset), [])) if store else []
+
+
+def _remember_question(request, dataset, text: str) -> None:
+    store = _store(request)
+    if store is None:
+        return
+    earlier = [item for item in store.rule_questions.get(_place(dataset), []) if item != text]
+    store.rule_questions[_place(dataset)] = [text, *earlier][:MAX_RECENT]
+
+
+def ai_setup(request, dataset=None) -> dict:
+    """For the Ask AI tab: is the AI ready, where its "Set up AI" box loads from ("" = AI
+    switched off here, or Transform Data not installed), and the notes and recent questions."""
     from .transform import conf as transform_conf
 
     try:
@@ -73,7 +121,15 @@ def ai_setup(request) -> dict:
         url = ""
     if not transform_conf.get("AI_PROVIDERS"):
         url = ""
-    return {"ai_ready": bool(url) and _ai_settings(request) is not None, "ai_setup_url": url}
+    found = {"ai_ready": bool(url) and _ai_settings(request) is not None, "ai_setup_url": url}
+    if dataset is not None:
+        found.update(
+            ai_notes=ai_notes(request, dataset),
+            recent_questions=recent_questions(request, dataset),
+            max_notes=ai.MAX_NOTES,
+            sample_count=ai.SAMPLE_ROWS,
+        )
+    return found
 
 
 def rule_urls(dataset) -> dict:
@@ -136,7 +192,7 @@ def run_all(request, pk: int):
 def _check_values(post, kind: str) -> dict:
     """The check form as sent: plain values, lists for column ticks, ticks as True/False."""
     form = {}
-    for item in checks.CHECKS[kind].fields:
+    for item in checks.form_fields(checks.CHECKS[kind]):
         if item.kind == "columns":
             form[item.name] = [value for value in post.getlist(item.name) if value]
         elif item.kind == "tick":
@@ -152,23 +208,22 @@ def _check_values(post, kind: str) -> dict:
             strict=False,
         )
         if column
-    ]
+    ][: checks.MAX_FILTERS]
     return form
 
 
 def _filter_rows(form: dict) -> list[dict]:
-    """The form's "Only rows where" lines, padded to MAX_FILTERS; an unknown test shows as "eq"."""
+    """The form's filled-in "Only rows where" lines; an unknown test shows as "eq"."""
     ops = dict(checks.FILTER_OPS)
-    rows = [
+    return [
         {
             "column": str(line.get("column") or ""),
             "op": line.get("op") if line.get("op") in ops else "eq",
             "value": str(line.get("value") or ""),
         }
         for line in list(form.get("filters") or [])[: checks.MAX_FILTERS]
-        if isinstance(line, dict)
+        if isinstance(line, dict) and line.get("column")
     ]
-    return rows + [{"column": "", "op": "eq", "value": ""}] * (checks.MAX_FILTERS - len(rows))
 
 
 def check_context(dataset, kind: str, form: dict | None = None) -> dict:
@@ -176,7 +231,7 @@ def check_context(dataset, kind: str, form: dict | None = None) -> dict:
     form = form or {}
     pickers = list(checks.pickers(dataset).values())
     fields = []
-    for item in check.fields:
+    for item in checks.form_fields(check):
         value = form.get(item.name, item.default)
         fields.append(
             {
@@ -194,9 +249,16 @@ def check_context(dataset, kind: str, form: dict | None = None) -> dict:
         "rule_urls": rule_urls(dataset),
         "check": check,
         "fields": fields,
-        "pickers": pickers,
-        "filters": _filter_rows(form),
-        "filter_ops": checks.FILTER_OPS,
+        # the "Only rows where" box (Alpine): columns, tests, and the lines filled in so far
+        "filter_config": {
+            "columns": [
+                {"name": item.name, "label": item.label + (" (linked)" if item.linked else "")}
+                for item in pickers
+            ],
+            "ops": checks.FILTER_OPS,
+            "rows": _filter_rows(form),
+            "max": checks.MAX_FILTERS,
+        },
         # Alpine state for "shown only when": every choice's current value
         "choice_state": json.dumps(
             {
@@ -208,35 +270,44 @@ def check_context(dataset, kind: str, form: dict | None = None) -> dict:
     }
 
 
-@require_GET
-@company_required(edit=True)
-def rule_new(request, pk: int):
-    """New rule (or ?rule=<id> to change one): the Pick a check and Ask AI tabs."""
-    dataset = _own_dataset(request, pk)
-    rule = None
-    if request.GET.get("rule"):
-        rule = _own_rule(
-            request, pk, int(request.GET["rule"]) if request.GET["rule"].isdigit() else 0
-        )
+def editor_context(request, dataset, rule: Rule | None = None) -> dict:
+    """The rule maker, for a dataset or a Transform table: the check picker (?tab=check), one
+    check's form (?check=limit, or the rule being changed), or Ask AI (?tab=ai)."""
     tab = request.GET.get("tab") or ("ai" if rule and not rule.check_kind else "check")
     context = {
-        **page_context(request, dataset, "rules"),
         "rule": rule,
         "tab": "ai" if tab == "ai" else "check",
-        "checks": list(checks.CHECKS.values()),
-        **ai_setup(request),
+        "check_groups": checks.grouped_checks(),
+        **ai_setup(request, dataset),
         "kind_help": Rule.KIND_HELP,
         "rule_urls": rule_urls(dataset),
     }
-    if rule and rule.check_kind in checks.CHECKS:
-        context.update(check_context(dataset, rule.check_kind, rule.check_form))
-        context["picked"] = rule.check_kind
+    kind = request.GET.get("check", "")
+    if kind not in checks.CHECKS and rule and not request.GET.get("pick"):
+        kind = rule.check_kind
+    if context["tab"] == "check" and kind in checks.CHECKS:
+        own = rule.check_form if rule and rule.check_kind == kind else None
+        context.update(check_context(dataset, kind, own))
     if rule and not rule.check_kind:
         context["history"] = json.dumps(
             [[rule.prompt, json.dumps({"sql": rule.sql, "settings": rule.settings})]]
             if rule.prompt
             else []
         )
+    return context
+
+
+@require_GET
+@company_required(edit=True)
+def rule_new(request, pk: int):
+    """New rule (or ?rule=<id> to change one): Pick a check (picker, then a form) or Ask AI."""
+    dataset = _own_dataset(request, pk)
+    rule = None
+    if request.GET.get("rule"):
+        rule = _own_rule(
+            request, pk, int(request.GET["rule"]) if request.GET["rule"].isdigit() else 0
+        )
+    context = {**page_context(request, dataset, "rules"), **editor_context(request, dataset, rule)}
     return render(request, "findata/rule_new.html", context)
 
 
@@ -391,13 +462,29 @@ def ask_response(request, dataset) -> HttpResponse:
     text = request.POST.get("request", "").strip()
     carried = rule_fields(request)
     history = _history(carried["history"])
+    notes = request.POST.get("notes", "").strip()[: ai.MAX_NOTES]
+    if "notes" in request.POST:  # an older page without the box must not wipe them
+        _keep_notes(request, dataset, notes)
+    else:
+        notes = ai_notes(request, dataset)
+    samples = request.POST.get("samples") == "on"
     from .transform import conf as transform_conf
 
     try:
-        draft = ai.ask(settings, dataset, text, history, transform_conf.get("AI_TIMEOUT"))
+        draft = ai.ask(
+            settings,
+            dataset,
+            text,
+            history,
+            transform_conf.get("AI_TIMEOUT"),
+            notes=notes,
+            samples=samples,
+        )
     except (ai.AskProblem, RuleError) as error:
         logger.info("Ask AI on dataset %s: %s", dataset.pk, error)
         return problem(str(error))
+    if text:
+        _remember_question(request, dataset, text[: ai.MAX_REQUEST])
     history.append((text, draft.answer_json))
     prompt = text if not carried["prompt"] else f"{carried['prompt']}\nThen: {text}"
     carried.update(history=json.dumps(history[-ai.MAX_HISTORY :]), prompt=prompt[-2000:])

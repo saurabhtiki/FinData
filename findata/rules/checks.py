@@ -23,7 +23,7 @@ from .sqlguard import parameters, quote
 
 logger = logging.getLogger(__name__)
 
-MAX_FILTERS = 3
+MAX_FILTERS = 10  # "Only rows where" lines
 MAX_PICKED = 8  # columns one check may pick
 MIN_OUTLIER_ROWS = 5  # a smaller group has no reliable "normal range"
 SENSITIVITY = {"low": 4, "medium": 3, "high": 2.5}  # typical spreads away from the median
@@ -79,6 +79,18 @@ class Check:
     examples: str
     fields: list[FormField]
     suggests: str = Rule.FLAG  # the type this check usually is: Error or Flag
+    has_amount: bool = True  # offers "Amount at stake" (not when the amount is a group total)
+
+
+@dataclass
+class CheckGroup:
+    """A tab of the check picker, e.g. 💰 Amounts that stand out."""
+
+    key: str
+    icon: str
+    title: str
+    hint: str
+    kinds: tuple
 
 
 @dataclass
@@ -269,8 +281,74 @@ _add(
             ),
             FormField("n", "How many (N)", "number", "e.g. 5.", required=True, default=5),
         ],
+        has_amount=False,
     )
 )
+
+AMOUNT = FormField(
+    "amount",
+    "Amount at stake",
+    "column",
+    "Optional. The money each found row puts at risk, e.g. Bill amount. Shown with every "
+    "finding as its Amount.",
+    NUMBER,
+)
+
+# The picker's tabs. A kind not built yet is left out of its tab.
+CHECK_GROUPS = (
+    CheckGroup(
+        "row",
+        "🔍",
+        "Wrong or missing data in a row",
+        "e.g. a bad GSTIN, an empty field, a weekend date, maker = approver",
+        ("custom", "calculation", "format", "blank", "keyword", "date", "two_columns"),
+    ),
+    CheckGroup(
+        "amounts",
+        "💰",
+        "Amounts that stand out",
+        "e.g. below a limit, round amounts, far above the usual",
+        ("limit", "round", "outlier", "compare", "ratio"),
+    ),
+    CheckGroup(
+        "repeats",
+        "👯",
+        "Repeats and look-alikes",
+        "e.g. the same bill twice, one bank account for two vendors",
+        ("duplicate", "similar", "shared", "opposite"),
+    ),
+    CheckGroup(
+        "missing",
+        "🔗",
+        "Something missing",
+        "e.g. a skipped bill number, an order with no invoice",
+        ("gap", "missing_match"),
+    ),
+    CheckGroup(
+        "time",
+        "📈",
+        "Over time and big players",
+        "e.g. a sudden rise, old unpaid bills, the biggest customers",
+        ("trend", "ageing", "new_value", "quiet", "top", "top_rows", "top_groups"),
+    ),
+)
+
+
+def grouped_checks() -> list[tuple[CheckGroup, list[Check]]]:
+    """Each group with its checks (empty groups left out); a check in no group goes last."""
+    placed = {kind for group in CHECK_GROUPS for kind in group.kinds}
+    groups = [
+        (group, [CHECKS[kind] for kind in group.kinds if kind in CHECKS]) for group in CHECK_GROUPS
+    ]
+    rest = [check for kind, check in CHECKS.items() if kind not in placed]
+    if rest:
+        groups.append((CheckGroup("other", "🧩", "Other checks", "", ()), rest))
+    return [(group, found) for group, found in groups if found]
+
+
+def form_fields(check: Check) -> list[FormField]:
+    """The check's own boxes, then Amount at stake (unless the check has its own amount)."""
+    return check.fields + ([AMOUNT] if check.has_amount else [])
 
 
 # ---------- columns ----------
@@ -346,6 +424,15 @@ def _blank(picker: Picker) -> str:
 
 def _shown(number: float) -> str:
     return f"{number:,.10g}"
+
+
+def _amount(form: dict, available: dict, default: str = "CAST(NULL AS DOUBLE)") -> str:
+    """The SQL of a found row's amount: the "Amount at stake" column when one is picked, else
+    the check's own number (or none)."""
+    if not str(form.get("amount") or "").strip():
+        return default
+    picked = _column(form, "amount", "Amount at stake", NUMBER, available)
+    return f"CAST({quote(picked.name)} AS DOUBLE)"
 
 
 # ---------- the "Only rows where" filter ----------
@@ -450,7 +537,8 @@ def _limit(form, available, base, settings):
         )
     sql = (
         f"{base}\nSELECT _row_key AS row_key, {message} AS message, "
-        f"CAST({column} AS DOUBLE) AS amount\nFROM base\nWHERE {where}\nORDER BY _row_key"
+        f"{_amount(form, available, f'CAST({column} AS DOUBLE)')} AS amount\n"
+        f"FROM base\nWHERE {where}\nORDER BY _row_key"
     )
     return sql, f"{picked.label} is {rule}", f"{picked.label} {rule}"
 
@@ -460,8 +548,8 @@ def _blank_check(form, available, base, settings):
     parts = ", ".join(f"CASE WHEN {_blank(item)} THEN {_text(item.label)} END" for item in picked)
     where = " OR ".join(_blank(item) for item in picked)
     sql = (
-        f"{base}\nSELECT _row_key AS row_key, 'Blank: ' || concat_ws(', ', {parts}) AS message\n"
-        f"FROM base\nWHERE {where}\nORDER BY _row_key"
+        f"{base}\nSELECT _row_key AS row_key, 'Blank: ' || concat_ws(', ', {parts}) AS message,\n"
+        f"  {_amount(form, available)} AS amount\nFROM base\nWHERE {where}\nORDER BY _row_key"
     )
     names = ", ".join(item.label for item in picked)
     return sql, f"Any of {names} is blank", f"{names} missing"
@@ -476,7 +564,7 @@ def _duplicate(form, available, base, settings):
     sql = (
         f"{base}\nSELECT _row_key AS row_key,\n"
         f"  {_text(f'Same {names} as ')} || (_same - 1) || ' other row(s)' AS message,\n"
-        f"  concat_ws(' | ', {shown}) AS details\n"
+        f"  concat_ws(' | ', {shown}) AS details,\n  {_amount(form, available)} AS amount\n"
         f"FROM (\n  SELECT *, count(*) OVER (PARTITION BY {partition}) AS _same\n"
         f"  FROM base WHERE {present}\n) AS counted\nWHERE _same > 1\nORDER BY details, _row_key"
     )
@@ -504,7 +592,7 @@ def _outlier(form, available, base, settings):
         f"SELECT _row_key AS row_key,\n"
         f"  {_text(picked.label + ' is ')} || CAST(_value AS VARCHAR) || ' but usually about ' "
         f"|| CAST(round(_usual, 2) AS VARCHAR) AS message,\n"
-        f"  _value AS amount\n"
+        f"  {_amount(form, available, '_value')} AS amount\n"
         f"FROM spread\nWHERE _rows >= $min_rows AND _spread > 0\n"
         f"  AND {away} > $times * {MAD_TO_SPREAD} * _spread\nORDER BY _row_key"
     )
@@ -526,7 +614,7 @@ def _top_rows(form, available, base, settings):
         f"{base}\nSELECT _row_key AS row_key,\n"
         f"  'No. ' || _rank || {_text(f' {way} {picked.label}: ')} || CAST({column} AS VARCHAR)"
         " AS message,\n"
-        f"  CAST({column} AS DOUBLE) AS amount\n"
+        f"  {_amount(form, available, f'CAST({column} AS DOUBLE)')} AS amount\n"
         f"FROM (\n  SELECT *, row_number() OVER (ORDER BY {column} {order}, _row_key) AS _rank\n"
         f"  FROM base WHERE {column} IS NOT NULL\n) AS ranked\nWHERE _rank <= $n\nORDER BY _rank"
     )
