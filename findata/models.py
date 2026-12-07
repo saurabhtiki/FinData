@@ -417,3 +417,104 @@ class RecipeInput(models.Model):
         if self.kind == self.API:
             return f"{self.method} {self.url}"
         return "File" + (f" · sheet {self.sheet}" if self.sheet else "")
+
+
+class Rule(models.Model):
+    """A saved check on one dataset (Phase 17).
+
+    Error: a hard condition is broken, e.g. "Cash balance is below zero".
+    Flag: a soft alert that something may be wrong, e.g. "Top 5 sales with a low margin".
+    """
+
+    ERROR, FLAG = "error", "flag"
+    KIND_CHOICES = [(ERROR, "Error"), (FLAG, "Flag")]
+    KIND_HELP = {
+        ERROR: "A rule that must hold, e.g. cash balance below zero. A broken rule is a mistake.",
+        FLAG: "A warning that something may be wrong, e.g. top 5 sales with a low margin.",
+    }
+    NEVER, OK, FAILED, FOUND = "never", "ok", "failed", "found"
+    STATUS_CHOICES = [
+        (NEVER, "Not run yet"),
+        (OK, "Nothing found"),
+        (FAILED, "Could not run"),
+        (FOUND, "Rows found"),
+    ]
+
+    company_key = models.CharField(max_length=40, db_index=True)
+    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="rules")
+    kind = models.CharField(max_length=5, choices=KIND_CHOICES, default=ERROR)
+    name = models.CharField(max_length=200)
+    prompt = models.TextField(blank=True)  # the user's words, when written with Ask AI
+    sql = models.TextField()  # SELECT returning one row per broken row; may use $settings
+    explanation = models.TextField(blank=True)
+    settings = models.JSONField(default=dict, blank=True)  # {"limit": 0}
+    # A ready-made check: its kind and filled form, so the rule opens as that form again.
+    check_kind = models.CharField(max_length=30, blank=True)
+    check_form = models.JSONField(default=dict, blank=True)
+    version = models.PositiveIntegerField(default=1)
+    active = models.BooleanField(default=True)
+    auto_run = models.BooleanField(default=True)  # False = only when "Run now" is pressed
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    last_status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=NEVER)
+    last_message = models.TextField(blank=True)  # why it could not run
+    last_run_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["kind", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["dataset", "name"], name="findata_rule_name_unique")
+        ]
+
+    def __str__(self):
+        return f"{self.get_kind_display()}: {self.name}"
+
+
+class RuleRun(models.Model):
+    """One run of a rule: what it found, and what started it."""
+
+    MANUAL, AFTER_LOAD = "manual", "after_load"
+    TRIGGER_CHOICES = [(MANUAL, "Run now"), (AFTER_LOAD, "After a data change")]
+
+    rule = models.ForeignKey(Rule, on_delete=models.CASCADE, related_name="runs")
+    trigger = models.CharField(max_length=10, choices=TRIGGER_CHOICES, default=MANUAL)
+    upload = models.ForeignKey(Upload, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    started_at = models.DateTimeField(auto_now_add=True)
+    seconds = models.FloatField(default=0)
+    ok = models.BooleanField(default=True)
+    message = models.TextField(blank=True)
+    found = models.PositiveIntegerField(default=0)  # rows broken in this run
+    opened = models.PositiveIntegerField(default=0)  # new ones
+    cleared = models.PositiveIntegerField(default=0)  # fixed since the last run
+
+    class Meta:
+        ordering = ["-started_at"]
+
+
+class Finding(models.Model):
+    """One broken row found by a rule (an error, or a flag, as the rule's kind says)."""
+
+    OPEN, CLEARED, WAIVED = "open", "cleared", "waived"
+    STATUS_CHOICES = [(OPEN, "Open"), (CLEARED, "Cleared"), (WAIVED, "Waived")]
+
+    rule = models.ForeignKey(Rule, on_delete=models.CASCADE, related_name="findings")
+    row_key = models.CharField(max_length=500)  # the row's key (or row id) in the dataset
+    message = models.TextField(blank=True)
+    details = models.TextField(blank=True)
+    amount = models.FloatField(null=True, blank=True)
+    row_data = models.JSONField(default=dict, blank=True)  # copy of the row, refreshed each run
+    status = models.CharField(max_length=8, choices=STATUS_CHOICES, default=OPEN)
+    waive_reason = models.TextField(blank=True)
+    waived_by = models.CharField(max_length=150, blank=True)
+    waived_at = models.DateTimeField(null=True, blank=True)
+    first_seen = models.DateTimeField(auto_now_add=True)
+    last_seen = models.DateTimeField(null=True, blank=True)
+    cleared_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["rule", "row_key"]
+        constraints = [
+            models.UniqueConstraint(fields=["rule", "row_key"], name="findata_finding_unique")
+        ]
+        indexes = [models.Index(fields=["rule", "status"], name="findata_finding_status")]
