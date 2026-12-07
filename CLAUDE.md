@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 16 done: richer "Add a calculated column" box (chips, [blanks], IF / SWITCH builders, date + days) and tabbed step picker. 1,754 normal + 15 e2e tests pass. Next: plan the next phase.
+Phase 17 done: Errors & flags (rules on datasets and Transform tables, Pick a check / Ask AI, auto-run after data changes, waive, Errors/Flags sheets). 1,855 normal + 17 e2e tests pass. Next: plan the next phase.

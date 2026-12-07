@@ -1,6 +1,6 @@
 # Phase 17 plan: Errors & Flags
 
-**Status: in progress.** Phase 16 plan: `docs/plan-phase-16.md`.
+**Status: done** (all 8 steps). Phase 16 plan: `docs/plan-phase-16.md`.
 
 ## Context
 Users want rules on each dataset. **Error** = a hard condition is broken (e.g. cash balance below zero). **Flag** = a soft alert that something may be wrong (e.g. top 5 sales with low margin, top 5 overdue customers). My Insights already has rules (AI-written SQL, preview, save, waive) but no error / flag split. We port that idea into FinData, kept simple: no tasks, no playbook.
@@ -33,3 +33,9 @@ Run per kind; finding states; linked-table rule; auto-run hooks; unsafe SQL refu
 
 ## Out of scope
 Tasks, playbook, per-row (incremental) checking.
+
+## What was built (summary)
+- **Datasets** (`findata/rules/`): a rule is saved SQL, run with DuckDB on a copy of the dataset and its linked datasets (read-only guard, time limit, row cap). Each row found is a `Finding`: open → cleared when fixed, waived stays waived. Errors and Flags are separate lists with their own totals.
+- **New rule**: "Pick a check" (limit, duplicates, blanks, outliers, top N; the server always rebuilds the SQL) or "Ask AI" (sends column names and types only, never rows; one retry when the SQL is refused). Preview before saving.
+- **Running**: "Run now", and by itself after upload, screen edit, undo and date removal (rules with "Run after every data change" on). A broken rule is logged and counted; it never undoes the upload.
+- **Transform**: an "Errors & flags" card runs every rule on the tables in memory (row key = row number from 1). Rules are kept in the recipe; the Excel download can add Errors / Flags sheets. Nothing is saved on the server there (no waive).

@@ -82,7 +82,8 @@ FINDATA = {
 13. On-screen editing: add, change and delete rows; bulk delete; "set a column for all". Saved through the same preview, change log and undo. Done (`plan-phase-13.md`).
 14. Optional "Add Row ID" column (done, `plan-phase-14.md`).
 15. data-core and transform-data merged into FinData as `findata/core` and `findata/transform`: one package, one test run (done, `plan-phase-15.md`).
-16. Transform: a richer "Add a calculated column" box (sign and function chips, fill-in [blanks], IF / SWITCH builders, date + days) and tabs in the "What would you like to do?" picker (done, `plan.md`).
+16. Transform: a richer "Add a calculated column" box (sign and function chips, fill-in [blanks], IF / SWITCH builders, date + days) and tabs in the "What would you like to do?" picker (done, `plan-phase-16.md`).
+17. Errors & flags: rules on a dataset (error = must hold, e.g. cash below 0; flag = may be wrong, e.g. 5 biggest discounts), made with "Pick a check" or "Ask AI", run on demand and after every data change, can use linked datasets' columns; findings can be waived. Also on Transform tables, kept in the recipe, with Errors / Flags sheets in the download (done, `plan.md`).
 On hold: one recipe → several datasets.
 
 Every phase: plan → questions (grill-me) → user confirms → build → test.
