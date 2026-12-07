@@ -1,5 +1,5 @@
 {# One ready-made check's form. Preview builds the SQL and shows what it finds. #}
-<form class="flex flex-col gap-2" hx-post="{% url 'findata:rule_preview' dataset.id %}" hx-target="#rule-preview" hx-include="#rule-carry"
+<form class="flex flex-col gap-2" hx-post="{{ rule_urls.preview }}" hx-target="#rule-preview" hx-include="#rule-carry"
   x-data="{ state: {{ choice_state }}, busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
   <input type="hidden" name="source" value="check">
   <input type="hidden" name="check_kind" value="{{ check.kind }}">

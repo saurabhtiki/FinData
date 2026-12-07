@@ -11,6 +11,8 @@ exported, which is the same rule phase 16 set for the report tables.
 
 import logging
 
+import pandas as pd
+
 from findata.transform.engine.cleaner.exceptions import ExportError
 from findata.transform.engine.cleaner.export import build_workbook
 from findata.transform.engine.cleaner.naming import sanitize_sheet_names
@@ -25,6 +27,7 @@ def build_transform_workbook(
     workspace: dict[str, NamedFrame],
     selected_names: list[str],
     steps: list[TransformStep] | None = None,
+    extra: list[tuple[str, pd.DataFrame]] | None = None,
 ) -> bytes:
     """Builds one .xlsx holding the chosen tables, plus a sheet listing the steps.
 
@@ -36,6 +39,7 @@ def build_transform_workbook(
         workspace: every table currently in the workspace.
         selected_names: the tables to export, in the order the user chose them.
         steps: the pipeline, written into the log sheet so the workbook explains itself.
+        extra: more sheets after the tables, e.g. [("Errors", rows the rules found)].
 
     Returns:
         The workbook's bytes.
@@ -44,14 +48,19 @@ def build_transform_workbook(
         TransformExportError: if nothing was selected, if a chosen table has gone, or if
             Excel's limits are exceeded.
     """
-    if not selected_names:
+    extra = extra or []
+    if not selected_names and not extra:
         raise TransformExportError("Choose at least one table to download.")
 
     chosen: list[tuple[str, NamedFrame]] = []
     missing: list[str] = []
     for name in selected_names:
         held = next(
-            (frame for held_name, frame in workspace.items() if name_key(held_name) == name_key(name)),
+            (
+                frame
+                for held_name, frame in workspace.items()
+                if name_key(held_name) == name_key(name)
+            ),
             None,
         )
         if held is None:
@@ -65,8 +74,11 @@ def build_transform_workbook(
             f"Pick again and download."
         )
 
-    sheet_names = sanitize_sheet_names([name for name, _ in chosen])
-    tables = [(sheet_name, held.frame) for sheet_name, (_, held) in zip(sheet_names, chosen, strict=True)]
+    frames = [(name, held.frame) for name, held in chosen] + list(extra)
+    sheet_names = sanitize_sheet_names([name for name, _ in frames])  # "Errors" twice → two names
+    tables = [
+        (sheet_name, frame) for sheet_name, (_, frame) in zip(sheet_names, frames, strict=True)
+    ]
 
     # One log sheet for the whole pipeline rather than one per table: a step here can read
     # two tables and write a third, so "what was done to this sheet" is not answerable

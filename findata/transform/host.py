@@ -40,6 +40,7 @@ import pandas as pd
 from django.contrib import messages
 from django.urls import reverse
 
+from .downloads import recipe_rules
 from .recipes import read
 from .state import HostLink, registry
 
@@ -91,6 +92,7 @@ def open_for_host(
         recipe_tables=pipeline.tables if pipeline and not tables else None,
         sources=sources,
     )
+    store.rules = recipe_rules(recipe)  # the recipe's errors & flags
     if notice:
         messages.warning(request, notice)
     logger.info("Opened for %s with %s table(s)", host_name, len(tables))

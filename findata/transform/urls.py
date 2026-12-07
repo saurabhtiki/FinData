@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import rule_views, views
 
 app_name = "transform_data"
 urlpatterns = [
@@ -38,6 +38,13 @@ urlpatterns = [
     path("recipe/load/", views.recipe_load, name="recipe_load"),
     path("recipe/open/", views.recipe_open, name="recipe_open"),
     path("recipe/template/", views.recipe_template, name="recipe_template"),
+    path("rules/", rule_views.rules_panel, name="rules_panel"),
+    path("rules/new/", rule_views.rule_new, name="rule_new"),
+    path("rules/new/check/", rule_views.rule_check_form, name="rule_check_form"),
+    path("rules/new/preview/", rule_views.rule_preview, name="rule_preview"),
+    path("rules/new/ask/", rule_views.rule_ask, name="rule_ask"),
+    path("rules/new/save/", rule_views.rule_save, name="rule_save"),
+    path("rules/remove/", rule_views.rule_remove, name="rule_remove"),
     path("host/return/", views.host_return, name="host_return"),
     path("host/cancel/", views.host_cancel, name="host_cancel"),
 ]

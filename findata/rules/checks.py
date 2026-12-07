@@ -19,7 +19,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from ..models import Dataset, DatasetColumn, Rule
-from . import sources
+from . import frames, sources
 from .sqlguard import quote
 
 logger = logging.getLogger(__name__)
@@ -278,7 +278,10 @@ _add(
 
 
 def pickers(dataset: Dataset) -> dict[str, Picker]:
-    """The columns a form may use, by name: the dataset's own, then the linked datasets'."""
+    """The columns a form may use, by name: the dataset's own, then the linked datasets'.
+    For a Transform table (FrameTarget): its own columns, typed by what they hold."""
+    if isinstance(dataset, frames.FrameTarget):
+        return {name: Picker(name, name, kind) for name, kind in dataset.column_kinds().items()}
     found = {
         column.name: Picker(column.name, column.label, KIND_OF[column.data_type])
         for column in dataset.columns.all()

@@ -20,7 +20,7 @@ from django.utils import timezone
 
 from .. import conf
 from ..models import Dataset, Finding, Rule, RuleRun, Upload
-from . import sources
+from . import frames, sources
 from .sources import ROW_KEY, RuleError
 from .sqlguard import SqlRefused
 from .sqlguard import run as run_guarded
@@ -66,7 +66,10 @@ def _amount(value) -> float | None:
 def find(dataset: Dataset, sql: str, settings: dict | None = None) -> Found:
     """Run the SQL on the dataset's saved rows. Raises SqlRefused or RuleError (messages for
     the user). Used by saved rules and by the preview while a rule is being written."""
-    data = sources.load(dataset)
+    if isinstance(dataset, frames.FrameTarget):  # Transform Data's in-memory tables
+        data = frames.load(dataset)
+    else:
+        data = sources.load(dataset)
     try:
         result = run_guarded(
             data.connection, sql, data.sources, settings or {}, conf.get("RULE_RUN_SECONDS")
@@ -102,6 +105,11 @@ def find(dataset: Dataset, sql: str, settings: dict | None = None) -> Found:
         return found
     finally:
         data.connection.close()
+
+
+def row_order(key: str) -> tuple:
+    """Sort keys as people read them: row "2" before row "10", then text keys A to Z."""
+    return (0, int(key), "") if key.isdigit() else (1, 0, key)
 
 
 def _add_row_copies(data, found: Found) -> None:

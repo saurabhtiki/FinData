@@ -7,7 +7,7 @@ import logging
 
 import pandas as pd
 
-from . import conf
+from . import conf, rules
 from .engine.exceptions import PipelineStorageError, TransformExportError
 from .engine.export import build_transform_workbook
 from .engine.template import SavedPipeline, capture, from_json, to_json
@@ -31,10 +31,21 @@ def chosen_tables(store: TransformStore, names: list[str]) -> list[tuple[str, Na
     return chosen
 
 
-def excel_bytes(store: TransformStore, names: list[str]) -> bytes:
-    """One sheet per table, plus a sheet listing the steps."""
-    chosen = chosen_tables(store, names)
-    return build_transform_workbook(store.result, [held for held, _ in chosen], store.steps)
+RULE_SHEETS = {"error": "Errors", "flag": "Flags"}
+
+
+def excel_bytes(store: TransformStore, names: list[str], rule_sheets: list[str] = ()) -> bytes:
+    """One sheet per table, the Errors / Flags sheets asked for ("error", "flag"), plus a
+    sheet listing the steps. With a rule sheet ticked, no table is needed."""
+    wanted = [kind for kind in RULE_SHEETS if kind in rule_sheets and store.rules]
+    chosen = chosen_tables(store, names) if names or not wanted else []
+    extra = []
+    if wanted:
+        frames = rules.sheet_frames(rules.run_all(store))
+        extra = [(RULE_SHEETS[kind], frames[kind]) for kind in wanted]
+    return build_transform_workbook(
+        store.result, [held for held, _ in chosen], store.steps, extra=extra
+    )
 
 
 def json_bytes(store: TransformStore, names: list[str]) -> bytes:
@@ -81,6 +92,8 @@ def recipe_dict(
     payload = json.loads(to_json(pipeline))
     # A recipe file carries its own name (the Streamlit app kept it in a database column).
     recipe = {"kind": RECIPE_KIND, "name": pipeline.display_name(), **payload}
+    if store.rules:  # errors & flags on the result tables travel with the steps
+        recipe["rules"] = rules.for_recipe(store)
     keep = conf.get("RECIPE_KEEP_SECRETS") if keep_secrets is None else keep_secrets
     return recipe if keep else blank_secrets(recipe)
 
@@ -94,6 +107,16 @@ def read_recipe(text: str) -> SavedPipeline:
     if not isinstance(payload, dict) or "steps" not in payload:
         raise PipelineStorageError("This file is not a Transform Data recipe.")
     return from_json(text, name=str(payload.get("name", "")))
+
+
+def recipe_rules(recipe: dict | str | None) -> list[dict]:
+    """The errors & flags rules a recipe carries (checked), [] for none or an older recipe."""
+    if isinstance(recipe, str):
+        try:
+            recipe = json.loads(recipe)
+        except ValueError:
+            return []
+    return rules.clean(recipe.get("rules")) if isinstance(recipe, dict) else []
 
 
 def missing_tables(store: TransformStore, pipeline: SavedPipeline) -> list[str]:

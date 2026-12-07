@@ -257,3 +257,20 @@ def test_an_empty_open_with_a_recipe_lists_its_tables_and_pre_ticks_its_outputs(
     page = client.get("/transform/").content.decode()
     assert 'value="Sales with names" class="checkbox checkbox-sm checkbox-primary" checked' in page
     assert 'value="Sales" class="checkbox checkbox-sm checkbox-primary" checked' not in page
+
+
+@override_settings(TRANSFORM_DATA=HOOK)
+def test_a_recipes_rules_open_with_it_and_go_back_to_the_host(client):
+    rule = {
+        "table": "Sales with names",
+        "name": "Small sale",
+        "kind": "flag",
+        "sql": 'SELECT _row_key AS row_key FROM "Sales with names" WHERE "Sales" < 15',
+        "settings": {},
+    }
+    CALLS.clear()
+    open_page(client, {**RECIPE, "rules": [rule]})
+    assert [kept["name"] for kept in store_of(client).rules] == ["Small sale"]
+    client.post("/transform/host/return/", {"output": "Sales with names"})
+    recipe, _, _ = CALLS[-1]
+    assert recipe["rules"][0]["name"] == "Small sale" and "id" not in recipe["rules"][0]

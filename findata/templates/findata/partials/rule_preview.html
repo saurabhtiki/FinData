@@ -5,7 +5,7 @@
   <span><strong>The AI asks:</strong> {{ question }}<br><span class="text-xs">Type your answer in the box and press Ask.</span></span>
 </div>
 {% else %}
-<form class="flex flex-col gap-3" hx-post="{% url 'findata:rule_save' dataset.id %}" hx-target="#rule-save-problem"
+<form class="flex flex-col gap-3" hx-post="{{ rule_urls.save }}" hx-target="#rule-save-problem"
   x-data="{ busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
   <input type="hidden" name="source" value="{{ source }}">
   <input type="hidden" name="rule_id" value="{{ rule_id }}">
@@ -20,13 +20,13 @@
   <div class="rounded-box border {% if found_count %}border-warning/50 bg-warning/5{% else %}border-success/40 bg-success/5{% endif %} p-3">
     <p class="text-sm">
       {% if found_count %}<strong>{{ found_count|intcomma }}</strong> row{{ found_count|pluralize }} found{% else %}✓ Nothing found{% endif %}
-      in {{ found.rows_checked|intcomma }} saved row{{ found.rows_checked|pluralize }}.
+      in {{ found.rows_checked|intcomma }} {% if not rule_urls.transform %}saved {% endif %}row{{ found.rows_checked|pluralize }}.
       <span class="text-xs text-base-content/60">({{ found.seconds|floatformat:2 }} s)</span>
     </p>
     {% if found.truncated %}<p class="text-xs text-warning">Only the first {{ found_count|intcomma }} are kept: the rule finds too many rows. Make it stricter.</p>{% endif %}
     {% if shown %}
     <ul class="mt-2 flex flex-col gap-1 text-sm">
-      {% for item in shown %}<li class="flex gap-2"><code class="shrink-0 text-xs">{{ item.key }}</code><span class="truncate" title="{{ item.message }} {{ item.details }}">{{ item.message|default:"" }}</span></li>{% endfor %}
+      {% for item in shown %}<li class="flex gap-2"><code class="shrink-0 text-xs">{% if rule_urls.transform and item.key.isdigit %}Row {% endif %}{{ item.key }}</code><span class="truncate" title="{{ item.message }} {{ item.details }}">{{ item.message|default:"" }}</span></li>{% endfor %}
       {% if found_count > shown|length %}<li class="text-xs text-base-content/60">…and {{ found_count|intcomma }} in all. Save to see them all.</li>{% endif %}
     </ul>
     {% endif %}
@@ -66,16 +66,18 @@
       </div>
     </fieldset>
   </div>
+  {% if not rule_urls.transform %}
   <input type="hidden" name="auto_run" value="off">
   <label class="flex items-center gap-2 text-sm" title="On: the rule runs by itself after every upload, edit or undo of this dataset or a dataset it links to">
     <input type="checkbox" name="auto_run" value="on" class="toggle toggle-sm toggle-primary" {% if auto_run %}checked{% endif %}> Run after every data change
   </label>
+  {% endif %}
   <div class="flex flex-wrap gap-2">
-    <button class="btn btn-primary" :disabled="busy" title="Save the rule and run it now">
+    <button class="btn btn-primary" :disabled="busy" title="{% if rule_urls.transform %}Keep the rule: it runs on these tables and goes into the recipe{% else %}Save the rule and run it now{% endif %}">
       <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> {% if rule_id %}Save changes{% else %}Save rule{% endif %}
     </button>
     {% if source == "sql" %}
-    <button type="button" class="btn btn-soft" hx-post="{% url 'findata:rule_preview' dataset.id %}" hx-target="#rule-preview" hx-include="closest form"
+    <button type="button" class="btn btn-soft" hx-post="{{ rule_urls.preview }}" hx-target="#rule-preview" hx-include="closest form"
       title="Run the SQL and settings above again, without saving">Preview again</button>
     {% endif %}
   </div>

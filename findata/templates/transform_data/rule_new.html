@@ -1,0 +1,12 @@
+{% extends base_template %}
+{% block title %}New rule · {{ dataset.name }} · Transform data{% endblock %}
+{% block content %}
+<a href="{{ back_url }}" class="btn btn-ghost btn-sm mb-2" title="Back to your tables without adding a rule">← Back to Transform data</a>
+<h1 class="mb-1 text-2xl font-semibold tracking-tight">New rule on “{{ dataset.name }}”</h1>
+<p class="mb-4 max-w-2xl text-sm text-base-content/70">
+  Make the rule, check what it finds in this table, then keep it as an <strong class="text-error">Error</strong> (must hold, e.g. Amount below 0)
+  or a <strong class="text-warning">Flag</strong> (a possible mistake, e.g. the 5 biggest discounts). Rows are numbered from 1, as in the preview.
+  Rules run again after every step, go into the recipe, and their rows can be downloaded as Errors / Flags sheets.
+</p>
+{% include "findata/partials/rule_editor.html" %}
+{% endblock %}

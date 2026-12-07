@@ -226,6 +226,8 @@ class TransformStore(DataStore):
         # The tables a loaded recipe expects, to show what is still missing.
         self.recipe_tables: list[PipelineTable] = []
         self.host: HostLink | None = None
+        # Errors & flags on the result tables (findata.transform.rules), kept with the recipe.
+        self.rules: list[dict] = []
         # Transform with AI: provider, key and model. In memory only (never the session
         # database, never logged); gone when this store is discarded.
         self.ai_settings: AiSettings | None = None
@@ -962,7 +964,7 @@ class TransformStore(DataStore):
         with self.lock:
             self.uploads, self.result, self.steps, self.outcomes = {}, {}, [], []
             self._pending = self._pending_files = self._staged = None
-            self.recipe_tables, self.host = [], None
+            self.recipe_tables, self.host, self.rules = [], None, []
             self.ai_settings = self._ai_candidate = self.ai_proposal = None
             self.ai_chat, self.ai_ask_options = [], {}
         super().close()  # closes DuckDB, staged tables and all

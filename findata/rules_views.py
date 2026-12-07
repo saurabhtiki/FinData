@@ -7,6 +7,7 @@ to edit definitions; running rules and waiving findings needs the right to uploa
 
 import json
 import logging
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.db import IntegrityError, transaction
@@ -24,6 +25,7 @@ from .browse_views import page_context
 from .models import Finding, Rule
 from .rules import ai, checks, engine
 from .rules.checks import CheckProblem
+from .rules.frames import FrameTarget
 from .rules.sources import RuleError
 from .rules.sqlguard import SqlRefused, parameters
 from .views import _own_dataset, company_required
@@ -53,6 +55,17 @@ def _ai_settings(request):
 
     store, _ = registry.for_request(request)
     return store.ai_settings if store is not None else None
+
+
+def rule_urls(dataset) -> dict:
+    """Where the rule maker's forms go. The shared templates are also used by Transform Data,
+    whose table (a FrameTarget) travels in the query string: …/rules/preview/?table=Sales."""
+    names = ("check_form", "preview", "ask", "save")
+    if isinstance(dataset, FrameTarget):
+        query = urlencode({"table": dataset.name})
+        urls = {name: f"{reverse(f'transform_data:rule_{name}')}?{query}" for name in names}
+        return {**urls, "transform": True, "table_query": query}
+    return {name: reverse(f"findata:rule_{name}", args=[dataset.id]) for name in names}
 
 
 def _transform_url() -> str:
@@ -136,7 +149,7 @@ def _filter_rows(form: dict) -> list[dict]:
     return rows + [{"column": "", "op": "eq", "value": ""}] * (checks.MAX_FILTERS - len(rows))
 
 
-def _check_context(dataset, kind: str, form: dict | None = None) -> dict:
+def check_context(dataset, kind: str, form: dict | None = None) -> dict:
     check = checks.CHECKS[kind]
     form = form or {}
     pickers = list(checks.pickers(dataset).values())
@@ -156,6 +169,7 @@ def _check_context(dataset, kind: str, form: dict | None = None) -> dict:
         )
     return {
         "dataset": dataset,
+        "rule_urls": rule_urls(dataset),
         "check": check,
         "fields": fields,
         "pickers": pickers,
@@ -191,9 +205,10 @@ def rule_new(request, pk: int):
         "ai_ready": _ai_settings(request) is not None,
         "transform_url": _transform_url(),
         "kind_help": Rule.KIND_HELP,
+        "rule_urls": rule_urls(dataset),
     }
     if rule and rule.check_kind in checks.CHECKS:
-        context.update(_check_context(dataset, rule.check_kind, rule.check_form))
+        context.update(check_context(dataset, rule.check_kind, rule.check_form))
         context["picked"] = rule.check_kind
     if rule and not rule.check_kind:
         context["history"] = json.dumps(
@@ -212,13 +227,14 @@ def check_form(request, pk: int):
     kind = request.GET.get("kind", "")
     if kind not in checks.CHECKS:
         return HttpResponse('<p class="text-sm text-error">Pick one of the checks.</p>')
-    return render(request, "findata/partials/rule_check_form.html", _check_context(dataset, kind))
+    return render(request, "findata/partials/rule_check_form.html", check_context(dataset, kind))
 
 
 def _preview(request, dataset, carried: dict, **values) -> HttpResponse:
     """Run the SQL on the saved rows and show what it finds, with the save form."""
     context = {
         "dataset": dataset,
+        "rule_urls": rule_urls(dataset),
         "kind_choices": Rule.KIND_CHOICES,
         "kind_help": Rule.KIND_HELP,
         **carried,
@@ -230,7 +246,9 @@ def _preview(request, dataset, carried: dict, **values) -> HttpResponse:
         logger.info("Rule preview on dataset %s failed: %s", dataset.pk, error)
         context["problem"] = str(error)
     else:
-        rows = sorted(found.rows.items())[:PREVIEW_SHOWN]
+        rows = sorted(found.rows.items(), key=lambda item: engine.row_order(item[0]))[
+            :PREVIEW_SHOWN
+        ]
         context.update(
             found=found,
             found_count=len(found.rows),
@@ -253,7 +271,7 @@ def _settings_from_post(post, sql: str) -> dict:
     return found
 
 
-def _problem(text: str) -> HttpResponse:
+def problem(text: str) -> HttpResponse:
     """A plain message in the preview area (the form stays as it was)."""
     return HttpResponse(
         format_html(
@@ -262,7 +280,7 @@ def _problem(text: str) -> HttpResponse:
     )
 
 
-def _rule_fields(request) -> dict:
+def rule_fields(request) -> dict:
     """What the preview form carries along: the rule being changed, its words and history."""
     rule_id = request.POST.get("rule_id", "")
     return {
@@ -279,18 +297,22 @@ def _rule_fields(request) -> dict:
 @company_required(edit=True)
 def rule_preview(request, pk: int):
     """Preview a check's form (source=check) or SQL (source=sql, e.g. after the AI)."""
-    dataset = _own_dataset(request, pk)
-    carried = _rule_fields(request)
+    return preview_response(request, _own_dataset(request, pk))
+
+
+def preview_response(request, dataset) -> HttpResponse:
+    """The preview of the posted check form or SQL, on a dataset or a Transform table."""
+    carried = rule_fields(request)
     if request.POST.get("source") == SOURCE_CHECK:
         kind = request.POST.get("check_kind", "")
         if kind not in checks.CHECKS:
-            return _problem("Pick one of the checks.")
+            return problem("Pick one of the checks.")
         form = _check_values(request.POST, kind)
         try:
             built = checks.build(kind, form, dataset)
         except CheckProblem as error:
             logger.info("Check form refused: %s", error)
-            return _problem(str(error))
+            return problem(str(error))
         return _preview(
             request,
             dataset,
@@ -334,12 +356,16 @@ def _history(text: str) -> list[tuple[str, str]]:
 @company_required(edit=True)
 def rule_ask(request, pk: int):
     """Ask AI: the request (or a change to the last answer) → a preview, or the AI's question."""
-    dataset = _own_dataset(request, pk)
+    return ask_response(request, _own_dataset(request, pk))
+
+
+def ask_response(request, dataset) -> HttpResponse:
+    """Ask AI on a dataset or a Transform table (the AI set up in Transform Data)."""
     settings = _ai_settings(request)
     if settings is None:
-        return _problem("Connect an AI first (in Transform Data, ✨ Transform with AI).")
+        return problem("Connect an AI first (in Transform Data, ✨ Transform with AI).")
     text = request.POST.get("request", "").strip()
-    carried = _rule_fields(request)
+    carried = rule_fields(request)
     history = _history(carried["history"])
     from .transform import conf as transform_conf
 
@@ -347,12 +373,13 @@ def rule_ask(request, pk: int):
         draft = ai.ask(settings, dataset, text, history, transform_conf.get("AI_TIMEOUT"))
     except (ai.AskProblem, RuleError) as error:
         logger.info("Ask AI on dataset %s: %s", dataset.pk, error)
-        return _problem(str(error))
+        return problem(str(error))
     history.append((text, draft.answer_json))
     prompt = text if not carried["prompt"] else f"{carried['prompt']}\nThen: {text}"
     carried.update(history=json.dumps(history[-ai.MAX_HISTORY :]), prompt=prompt[-2000:])
     if draft.question:
-        return render(request, PREVIEW, {"question": draft.question, **carried, "dataset": dataset})
+        context = {"question": draft.question, **carried, "dataset": dataset}
+        return render(request, PREVIEW, {**context, "rule_urls": rule_urls(dataset)})
     return _preview(
         request,
         dataset,
@@ -366,22 +393,19 @@ def rule_ask(request, pk: int):
     )
 
 
-def _hx_redirect(url: str) -> HttpResponse:
+def hx_redirect(url: str) -> HttpResponse:
     response = HttpResponse(status=204)
     response["HX-Redirect"] = url
     return response
 
 
-@require_POST
-@company_required(edit=True)
-def rule_save(request, pk: int):
-    """Save the previewed rule (new, or a change), then run it once."""
-    dataset = _own_dataset(request, pk)
-    carried = _rule_fields(request)
+def rule_values(request, dataset, carried: dict) -> dict | HttpResponse:
+    """The rule's fields from the save form, checked: a check's SQL is built again here (the
+    page's copy is not trusted), and the rule must run. A problem comes back as a response."""
     if not carried["name"]:
-        return _problem("Give the rule a name, e.g. “Cash balance below zero”.")
+        return problem("Give the rule a name, e.g. “Cash balance below zero”.")
     if carried["kind"] not in (Rule.ERROR, Rule.FLAG):
-        return _problem("Pick Error or Flag.")
+        return problem("Pick Error or Flag.")
     values = {"check_kind": "", "check_form": {}, "prompt": carried["prompt"]}
     if request.POST.get("source") == SOURCE_CHECK:
         kind = request.POST.get("check_kind", "")
@@ -390,7 +414,7 @@ def rule_save(request, pk: int):
             built = checks.build(kind, form, dataset)
         except (ValueError, CheckProblem) as error:
             logger.info("Rule not saved, check form refused: %s", error)
-            return _problem(
+            return problem(
                 str(error)
                 if isinstance(error, CheckProblem)
                 else "The form was lost. Fill it in again."
@@ -414,7 +438,19 @@ def rule_save(request, pk: int):
         engine.find(dataset, values["sql"], values["settings"])
     except (SqlRefused, RuleError) as error:
         logger.info("Rule not saved, it does not run: %s", error)
-        return _problem(f"Not saved: {error}")
+        return problem(f"Not saved: {error}")
+    return values
+
+
+@require_POST
+@company_required(edit=True)
+def rule_save(request, pk: int):
+    """Save the previewed rule (new, or a change), then run it once."""
+    dataset = _own_dataset(request, pk)
+    carried = rule_fields(request)
+    values = rule_values(request, dataset, carried)
+    if isinstance(values, HttpResponse):
+        return values
     if carried["rule_id"]:
         rule = _own_rule(request, pk, int(carried["rule_id"]))
         for name, value in values.items():
@@ -430,11 +466,11 @@ def rule_save(request, pk: int):
             rule.save()
     except IntegrityError:
         logger.info("Rule name %r already used on dataset %s", rule.name, dataset.pk)
-        return _problem(f"There is already a rule called “{rule.name}”. Pick another name.")
+        return problem(f"There is already a rule called “{rule.name}”. Pick another name.")
     run = engine.run_rule(rule)
     logger.info("Rule %s saved by %s (version %s)", rule.pk, _user(request), rule.version)
     messages.success(request, f"Saved “{rule.name}”. {_run_text(run)}")
-    return _hx_redirect(reverse("findata:rule", args=[dataset.id, rule.id]))
+    return hx_redirect(reverse("findata:rule", args=[dataset.id, rule.id]))
 
 
 def _run_text(run) -> str:

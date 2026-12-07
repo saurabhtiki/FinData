@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from ..models import Dataset, Rule
 from ..transform.ai.proposal import parse_reply
 from ..transform.ai.providers import AiFailed, AiSettings, chat
-from . import engine, sources
+from . import engine, frames, sources
 from .sqlguard import SqlRefused, parameters
 
 logger = logging.getLogger(__name__)
@@ -82,6 +82,8 @@ class Draft:
 
 def describe(dataset: Dataset) -> str:
     """Names and types the AI may see: the dataset, its key, and what it links to."""
+    if isinstance(dataset, frames.FrameTarget):  # a Transform Data table
+        return frames.describe(dataset)
     keys = " + ".join(column.name for column in dataset.own_key_columns()) or "the row number"
     lines = [f'Main dataset "{dataset.name}", _row_key = {keys}:']
     lines += [

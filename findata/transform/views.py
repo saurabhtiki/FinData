@@ -1270,7 +1270,7 @@ def download(request):
             payload = downloads.json_bytes(store, names)
             content_type, suffix = "application/json", "json"
         else:
-            payload = downloads.excel_bytes(store, names)
+            payload = downloads.excel_bytes(store, names, request.GET.getlist("sheets"))
             content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             suffix = "xlsx"
     except TransformExportError as error:
@@ -1403,6 +1403,7 @@ def _apply_recipe(request, store: TransformStore, text: str):
         store.clear_steps()
         return _home()
     store.recipe_tables = list(pipeline.tables)  # after load_steps: shown until all are here
+    store.rules = downloads.recipe_rules(text)  # the recipe's errors & flags replace these
     if missing:
         count = len(missing)
         messages.warning(
@@ -1418,8 +1419,10 @@ def _apply_recipe(request, store: TransformStore, text: str):
             request, f"Recipe loaded, but step {failed.index + 1} stopped: {failed.message}"
         )
     else:
+        rule_count = f", {len(store.rules)} rule(s)" if store.rules else ""
         messages.success(
-            request, f"Recipe “{pipeline.display_name()}” applied: {len(store.steps)} step(s)."
+            request,
+            f"Recipe “{pipeline.display_name()}” applied: {len(store.steps)} step(s){rule_count}.",
         )
     last = store.outcomes[-1].output_name if store.outcomes else ""
     return _home(last)
