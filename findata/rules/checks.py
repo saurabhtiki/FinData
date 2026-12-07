@@ -1,0 +1,590 @@
+"""Ready-made checks: a small form writes a rule's SQL, so nobody has to type SQL.
+
+`build(kind, form, dataset)` turns a filled-in form into SQL (numbers go in as $settings, column
+names are always quoted), a plain explanation, a suggested name and a suggested type (Error or
+Flag). The form is kept with the rule (Rule.check_form) so the rule opens as its form again.
+
+Every SQL reads the dataset through a `base` block that applies the "Only rows where" filter:
+
+    WITH base AS (SELECT * FROM "Sales" WHERE <filter>)
+    SELECT _row_key AS row_key, … FROM base …
+
+Columns come from the dataset itself plus the linked datasets' columns ("customer_id.credit_limit").
+"""
+
+import logging
+import re
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from ..models import Dataset, DatasetColumn, Rule
+from . import sources
+from .sqlguard import quote
+
+logger = logging.getLogger(__name__)
+
+MAX_FILTERS = 3
+MAX_PICKED = 8  # columns one check may pick
+MIN_OUTLIER_ROWS = 5  # a smaller group has no reliable "normal range"
+SENSITIVITY = {"low": 4, "medium": 3, "high": 2.5}  # typical spreads away from the median
+MAD_TO_SPREAD = 1.4826  # makes the median absolute deviation comparable to a standard deviation
+NUMBER, TEXT, DATE_KIND, OTHER = "number", "text", "date", "other"
+KIND_OF = {
+    DatasetColumn.INTEGER: NUMBER,
+    DatasetColumn.DECIMAL: NUMBER,
+    DatasetColumn.DATE: DATE_KIND,
+    DatasetColumn.DATETIME: DATE_KIND,
+    DatasetColumn.TEXT: TEXT,
+    DatasetColumn.BOOLEAN: OTHER,
+}
+FILTER_OPS = (
+    ("eq", "is"),
+    ("ne", "is not"),
+    ("gt", "is more than"),
+    ("ge", "is at least"),
+    ("lt", "is less than"),
+    ("le", "is at most"),
+    ("contains", "contains"),
+    ("blank", "is blank"),
+    ("not_blank", "is not blank"),
+)
+COMPARE_SQL = {"eq": "=", "ne": "<>", "gt": ">", "ge": ">=", "lt": "<", "le": "<="}
+
+
+class CheckProblem(Exception):
+    """The form can't make a check yet. The message is shown to the user as it is."""
+
+
+@dataclass
+class FormField:
+    """One box of a check's form."""
+
+    name: str
+    label: str
+    kind: str  # column | columns | number | choice | tick
+    help: str = ""
+    columns: str = "any"  # which columns a picker offers: number | date | text | any
+    required: bool = False
+    default: object = ""
+    choices: tuple = ()  # ((value, label), …) for a choice
+    placeholder: str = ""
+    show_if: tuple = ()  # (other field, (values…)): shown only when that field has one of them
+
+
+@dataclass
+class Check:
+    kind: str
+    title: str
+    summary: str
+    examples: str
+    fields: list[FormField]
+    suggests: str = Rule.FLAG  # the type this check usually is: Error or Flag
+
+
+@dataclass
+class Built:
+    """What a filled-in form makes: SQL plus the words around it."""
+
+    sql: str
+    settings: dict
+    explanation: str
+    name: str
+    suggests: str = Rule.FLAG
+
+
+@dataclass
+class Picker:
+    """A column a form box may offer: own or from a linked dataset."""
+
+    name: str
+    label: str
+    kind: str  # number | text | date | other
+    linked: bool = False
+
+
+CHECKS: dict[str, Check] = {}
+
+
+def _add(check: Check) -> None:
+    CHECKS[check.kind] = check
+
+
+_add(
+    Check(
+        "limit",
+        "Limit",
+        "Finds rows where a number is below, above or outside a limit.",
+        "Cash balance below 0; discount above 20%; credit used above the customer's credit limit "
+        "(pick Customer › Credit limit as the limit column).",
+        [
+            FormField("column", "Number to test", "column", "e.g. Cash balance.", NUMBER, True),
+            FormField(
+                "test",
+                "Broken when it is",
+                "choice",
+                "",
+                choices=(("below", "below"), ("above", "above"), ("outside", "outside a range")),
+                default="below",
+            ),
+            FormField(
+                "limit",
+                "Limit",
+                "number",
+                "e.g. 0. For a range, the lowest allowed value.",
+                required=True,
+                default=0,
+            ),
+            FormField(
+                "limit_high",
+                "Highest allowed",
+                "number",
+                "The highest value that is fine, e.g. 100.",
+                show_if=("test", ("outside",)),
+            ),
+        ],
+        suggests=Rule.ERROR,
+    )
+)
+_add(
+    Check(
+        "blank",
+        "Missing value",
+        "Finds rows where any of the columns you pick is blank.",
+        "Sale without a GSTIN; payment without a bank reference.",
+        [
+            FormField(
+                "columns",
+                "These must not be blank",
+                "columns",
+                "Pick one or more columns.",
+                required=True,
+            )
+        ],
+        suggests=Rule.ERROR,
+    )
+)
+_add(
+    Check(
+        "duplicate",
+        "Duplicate",
+        "Finds rows that repeat on the columns you pick. Blank values never count as a match.",
+        "Same bill number entered twice; same customer + bill no. + date.",
+        [
+            FormField(
+                "columns",
+                "Rows are the same when these match",
+                "columns",
+                "e.g. Customer + Bill no.",
+                required=True,
+            )
+        ],
+        suggests=Rule.ERROR,
+    )
+)
+_add(
+    Check(
+        "outlier",
+        "Outlier",
+        "Works out the normal range of a number from the data itself and finds values far "
+        "outside it. Groups with fewer than 5 rows are skipped.",
+        "A rate far above the item's usual rate; an unusually big expense.",
+        [
+            FormField("column", "Number", "column", "e.g. Rate.", NUMBER, True),
+            FormField(
+                "per",
+                "Per",
+                "columns",
+                "Optional, e.g. Item: each item gets its own normal range.",
+            ),
+            FormField(
+                "sensitivity",
+                "Sensitivity",
+                "choice",
+                "High finds more rows (smaller differences).",
+                choices=(("low", "Low (fewest)"), ("medium", "Medium"), ("high", "High")),
+                default="medium",
+            ),
+            FormField(
+                "direction",
+                "Look for values",
+                "choice",
+                "",
+                choices=(("either", "below or above"), ("above", "above"), ("below", "below")),
+                default="either",
+            ),
+        ],
+    )
+)
+_add(
+    Check(
+        "top_rows",
+        "Top N rows",
+        "Lists the N rows with the highest or lowest value of a column.",
+        "The 5 sales with the lowest margin; the 10 biggest payments. Add “Only rows where” to "
+        "narrow it, e.g. Status is Open.",
+        [
+            FormField("column", "Number", "column", "e.g. Margin %.", NUMBER, True),
+            FormField(
+                "way",
+                "Take the",
+                "choice",
+                "",
+                choices=(("lowest", "lowest"), ("highest", "highest")),
+                default="lowest",
+            ),
+            FormField("n", "How many (N)", "number", "e.g. 5.", required=True, default=5),
+        ],
+    )
+)
+_add(
+    Check(
+        "top_groups",
+        "Top N groups",
+        "Adds up a number (or counts rows) per group and lists the N biggest groups.",
+        "The 5 customers with the most overdue amount; the 10 vendors we pay most.",
+        [
+            FormField(
+                "by",
+                "Group by",
+                "column",
+                "e.g. Customer. Each value is one finding.",
+                required=True,
+            ),
+            FormField(
+                "measure",
+                "Measure",
+                "choice",
+                "",
+                choices=(("sum", "total of a column"), ("count", "number of rows")),
+                default="sum",
+            ),
+            FormField(
+                "column",
+                "Of",
+                "column",
+                "e.g. Overdue amount.",
+                NUMBER,
+                True,
+                show_if=("measure", ("sum",)),
+            ),
+            FormField("n", "How many (N)", "number", "e.g. 5.", required=True, default=5),
+        ],
+    )
+)
+
+
+# ---------- columns ----------
+
+
+def pickers(dataset: Dataset) -> dict[str, Picker]:
+    """The columns a form may use, by name: the dataset's own, then the linked datasets'."""
+    found = {
+        column.name: Picker(column.name, column.label, KIND_OF[column.data_type])
+        for column in dataset.columns.all()
+    }
+    for item in sources.link_columns(dataset):
+        found[item["name"]] = Picker(
+            item["name"], item["label"], KIND_OF[item["data_type"]], linked=True
+        )
+    return found
+
+
+def _column(form: dict, name: str, label: str, wanted: str, available: dict) -> Picker:
+    picked = available.get(str(form.get(name) or "").strip())
+    if picked is None:
+        raise CheckProblem(f"Pick a column for “{label}”.")
+    if wanted != "any" and picked.kind != wanted:
+        raise CheckProblem(f"“{label}” needs a {wanted} column, but {picked.label} is not one.")
+    return picked
+
+
+def _columns(form: dict, name: str, label: str, available: dict, required: bool) -> list[Picker]:
+    raw = form.get(name) or []
+    names = [raw] if isinstance(raw, str) else list(raw)
+    names = [item for item in dict.fromkeys(str(item).strip() for item in names) if item]
+    if required and not names:
+        raise CheckProblem(f"Pick at least one column for “{label}”.")
+    unknown = [item for item in names if item not in available]
+    if unknown:
+        raise CheckProblem(f"“{unknown[0]}” is not a column of this dataset.")
+    if len(names) > MAX_PICKED:
+        raise CheckProblem(f"Pick at most {MAX_PICKED} columns for “{label}”.")
+    return [available[item] for item in names]
+
+
+def _number(form: dict, name: str, label: str, required: bool = True) -> float | None:
+    text = str(form.get(name) if form.get(name) is not None else "").strip().replace(",", "")
+    if not text:
+        if required:
+            raise CheckProblem(f"Type a number for “{label}”.")
+        return None
+    try:
+        value = Decimal(text)
+    except InvalidOperation as error:
+        raise CheckProblem(f"“{label}” must be a number, e.g. 100. You typed “{text}”.") from error
+    if not value.is_finite():
+        raise CheckProblem(f"“{label}” must be a number, e.g. 100.")
+    return float(value)
+
+
+def _choice(form: dict, field_: FormField) -> str:
+    value = str(form.get(field_.name) or field_.default)
+    if value not in {key for key, _ in field_.choices}:
+        raise CheckProblem(f"Pick one of the choices for “{field_.label}”.")
+    return value
+
+
+def _blank(picker: Picker) -> str:
+    column = quote(picker.name)
+    if picker.kind == TEXT:
+        return f"({column} IS NULL OR trim({column}) = '')"
+    return f"{column} IS NULL"
+
+
+def _shown(number: float) -> str:
+    return f"{number:,.10g}"
+
+
+# ---------- the "Only rows where" filter ----------
+
+
+def _typed(text: str, picker: Picker, label: str):
+    """The filter's value as the column's own kind, so DuckDB compares numbers with numbers."""
+    text = text.strip()
+    if picker.kind == NUMBER:
+        return _number({"v": text}, "v", label)
+    if picker.kind == DATE_KIND:
+        try:
+            return date.fromisoformat(text)
+        except ValueError as error:
+            raise CheckProblem(
+                f"“{label}” needs a date like 2026-04-01. You typed “{text}”."
+            ) from error
+    return text
+
+
+def read_filters(form: dict, available: dict) -> list[dict]:
+    """The filled-in "Only rows where" lines, as [{column, op, value}]. Empty lines are dropped."""
+    raw = form.get("filters") or []
+    lines = []
+    for line in raw[:MAX_FILTERS]:
+        name = str(line.get("column") or "").strip()
+        operator = str(line.get("op") or "").strip()
+        if not name:
+            continue
+        if name not in available:
+            raise CheckProblem(f"“{name}” is not a column of this dataset.")
+        if operator not in dict(FILTER_OPS):
+            raise CheckProblem("Pick what the “Only rows where” test should do.")
+        value = str(line.get("value") or "").strip()
+        if operator not in ("blank", "not_blank") and not value:
+            raise CheckProblem(
+                f"Type a value for “{available[name].label} {dict(FILTER_OPS)[operator]}”."
+            )
+        lines.append({"column": name, "op": operator, "value": value})
+    return lines
+
+
+def _filter_sql(lines: list[dict], available: dict, settings: dict) -> tuple[str, str]:
+    """(WHERE text, words for the explanation). Values go in as $f1, $f2 …"""
+    tests, words = [], []
+    for number, line in enumerate(lines, start=1):
+        picker = available[line["column"]]
+        column, operator = quote(picker.name), line["op"]
+        phrase = f"{picker.label} {dict(FILTER_OPS)[operator]}"
+        if operator == "blank":
+            tests.append(_blank(picker))
+        elif operator == "not_blank":
+            tests.append(f"NOT {_blank(picker)}")
+        else:
+            key = f"f{number}"
+            if operator == "contains":
+                settings[key] = line["value"].casefold()
+                tests.append(f"contains(lower(CAST({column} AS VARCHAR)), ${key})")
+            else:
+                settings[key] = _typed(line["value"], picker, phrase)
+                tests.append(f"{column} {COMPARE_SQL[operator]} ${key}")
+            phrase += f" {line['value']}"
+        words.append(phrase)
+    return " AND ".join(tests), " and ".join(words)
+
+
+# ---------- each check's SQL ----------
+
+
+def _limit(form, available, base, settings):
+    picked = _column(form, "column", "Number to test", NUMBER, available)
+    test = _choice(form, CHECKS["limit"].fields[1])
+    column = quote(picked.name)
+    low = _number(form, "limit", "Limit")
+    settings["limit"] = low
+    if test == "outside":
+        high = _number(form, "limit_high", "Highest allowed")
+        if high < low:
+            raise CheckProblem("“Highest allowed” must not be less than the limit.")
+        settings["limit_high"] = high
+        where = f"{column} < $limit OR {column} > $limit_high"
+        rule = f"outside {_shown(low)} to {_shown(high)}"
+        message = (
+            f"{_text(picked.label + ' is ')} || CAST({column} AS VARCHAR) || "
+            f"{_text(f' (allowed {_shown(low)} to {_shown(high)})')}"
+        )
+    else:
+        sign = "<" if test == "below" else ">"
+        where = f"{column} {sign} $limit"
+        rule = f"{test} {_shown(low)}"
+        message = (
+            f"{_text(picked.label + ' is ')} || CAST({column} AS VARCHAR) || "
+            f"{_text(f' ({test} {_shown(low)})')}"
+        )
+    sql = (
+        f"{base}\nSELECT _row_key AS row_key, {message} AS message, "
+        f"CAST({column} AS DOUBLE) AS amount\nFROM base\nWHERE {where}\nORDER BY _row_key"
+    )
+    return sql, f"{picked.label} is {rule}", f"{picked.label} {rule}"
+
+
+def _blank_check(form, available, base, settings):
+    picked = _columns(form, "columns", "These must not be blank", available, True)
+    parts = ", ".join(f"CASE WHEN {_blank(item)} THEN {_text(item.label)} END" for item in picked)
+    where = " OR ".join(_blank(item) for item in picked)
+    sql = (
+        f"{base}\nSELECT _row_key AS row_key, 'Blank: ' || concat_ws(', ', {parts}) AS message\n"
+        f"FROM base\nWHERE {where}\nORDER BY _row_key"
+    )
+    names = ", ".join(item.label for item in picked)
+    return sql, f"Any of {names} is blank", f"{names} missing"
+
+
+def _duplicate(form, available, base, settings):
+    picked = _columns(form, "columns", "Rows are the same when these match", available, True)
+    names = ", ".join(item.label for item in picked)
+    partition = ", ".join(quote(item.name) for item in picked)
+    present = " AND ".join(f"NOT {_blank(item)}" for item in picked)
+    shown = ", ".join(f"CAST({quote(item.name)} AS VARCHAR)" for item in picked)
+    sql = (
+        f"{base}\nSELECT _row_key AS row_key,\n"
+        f"  'Same {names} as ' || (_same - 1) || ' other row(s)' AS message,\n"
+        f"  concat_ws(' | ', {shown}) AS details\n"
+        f"FROM (\n  SELECT *, count(*) OVER (PARTITION BY {partition}) AS _same\n"
+        f"  FROM base WHERE {present}\n) AS counted\nWHERE _same > 1\nORDER BY details, _row_key"
+    )
+    return sql, f"Two or more rows have the same {names}", f"Duplicate {names}"
+
+
+def _outlier(form, available, base, settings):
+    picked = _column(form, "column", "Number", NUMBER, available)
+    per = _columns(form, "per", "Per", available, False)
+    fields = CHECKS["outlier"].fields
+    level = _choice(form, fields[2])
+    direction = _choice(form, fields[3])
+    settings["times"] = SENSITIVITY[level]
+    settings["min_rows"] = MIN_OUTLIER_ROWS
+    value = f"CAST({quote(picked.name)} AS DOUBLE)"
+    partition = f"PARTITION BY {', '.join(quote(item.name) for item in per)}" if per else ""
+    away = {"either": "abs(_gap)", "above": "_gap", "below": "-_gap"}[direction]
+    sql = (
+        f"{base}\n, middle AS (\n  SELECT *, {value} AS _value,\n"
+        f"    median({value}) OVER ({partition}) AS _usual,\n"
+        f"    count({value}) OVER ({partition}) AS _rows\n"
+        f"  FROM base WHERE {value} IS NOT NULL\n)\n"
+        f", spread AS (\n  SELECT *, _value - _usual AS _gap,\n"
+        f"    median(abs(_value - _usual)) OVER ({partition}) AS _spread\n  FROM middle\n)\n"
+        f"SELECT _row_key AS row_key,\n"
+        f"  {_text(picked.label + ' is ')} || CAST(_value AS VARCHAR) || ' but usually about ' "
+        f"|| CAST(round(_usual, 2) AS VARCHAR) AS message,\n"
+        f"  _value AS amount\n"
+        f"FROM spread\nWHERE _rows >= $min_rows AND _spread > 0\n"
+        f"  AND {away} > $times * {MAD_TO_SPREAD} * _spread\nORDER BY _row_key"
+    )
+    where = f" per {', '.join(item.label for item in per)}" if per else ""
+    side = {"either": "far from", "above": "far above", "below": "far below"}[direction]
+    return sql, f"{picked.label} is {side} its usual value{where}", f"{picked.label} outlier"
+
+
+def _top_rows(form, available, base, settings):
+    picked = _column(form, "column", "Number", NUMBER, available)
+    way = _choice(form, CHECKS["top_rows"].fields[1])
+    count = int(_number(form, "n", "How many (N)"))
+    if count < 1:
+        raise CheckProblem("“How many (N)” must be 1 or more.")
+    settings["n"] = count
+    column = quote(picked.name)
+    order = "ASC" if way == "lowest" else "DESC"
+    sql = (
+        f"{base}\nSELECT _row_key AS row_key,\n"
+        f"  'No. ' || _rank || ' {way} {picked.label}: ' || CAST({column} AS VARCHAR) AS message,\n"
+        f"  CAST({column} AS DOUBLE) AS amount\n"
+        f"FROM (\n  SELECT *, row_number() OVER (ORDER BY {column} {order}, _row_key) AS _rank\n"
+        f"  FROM base WHERE {column} IS NOT NULL\n) AS ranked\nWHERE _rank <= $n\nORDER BY _rank"
+    )
+    return (
+        sql,
+        f"The {count} rows with the {way} {picked.label}",
+        f"Top {count} {way} {picked.label}",
+    )
+
+
+def _top_groups(form, available, base, settings):
+    by = _column(form, "by", "Group by", "any", available)
+    fields = CHECKS["top_groups"].fields
+    measure = _choice(form, fields[1])
+    count = int(_number(form, "n", "How many (N)"))
+    if count < 1:
+        raise CheckProblem("“How many (N)” must be 1 or more.")
+    settings["n"] = count
+    group = quote(by.name)
+    if measure == "sum":
+        picked = _column(form, "column", "Of", NUMBER, available)
+        total, what = f"sum(CAST({quote(picked.name)} AS DOUBLE))", f"total {picked.label}"
+    else:
+        total, what = "count(*)", "number of rows"
+    sql = (
+        f"{base}\nSELECT row_key,\n"
+        f"  'No. ' || _rank || ' by {what}: ' || CAST(_total AS VARCHAR) AS message,\n"
+        f"  CAST(_total AS DOUBLE) AS amount\n"
+        f"FROM (\n  SELECT CAST({group} AS VARCHAR) AS row_key, {total} AS _total,\n"
+        f"    row_number() OVER (ORDER BY {total} DESC, CAST({group} AS VARCHAR)) AS _rank\n"
+        f"  FROM base WHERE NOT {_blank(by)}\n  GROUP BY CAST({group} AS VARCHAR)\n"
+        f") AS ranked\nWHERE _rank <= $n\nORDER BY _rank"
+    )
+    return sql, f"The {count} {by.label} values with the highest {what}", f"Top {count} {by.label}"
+
+
+def _text(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+BUILDERS = {
+    "limit": _limit,
+    "blank": _blank_check,
+    "duplicate": _duplicate,
+    "outlier": _outlier,
+    "top_rows": _top_rows,
+    "top_groups": _top_groups,
+}
+
+
+def build(kind: str, form: dict, dataset: Dataset) -> Built:
+    """Make the rule's SQL from a filled-in form. Raises CheckProblem (message for the user)."""
+    check = CHECKS.get(kind)
+    if check is None:
+        raise CheckProblem("Pick one of the checks.")
+    available = pickers(dataset)
+    filters = read_filters(form, available)
+    settings: dict = {}
+    where, filter_words = _filter_sql(filters, available, settings)
+    base = f"WITH base AS (SELECT * FROM {quote(dataset.name)}" + (
+        f" WHERE {where})" if where else ")"
+    )
+    sql, explanation, name = BUILDERS[kind](form, available, base, settings)
+    if filter_words:
+        explanation += f", only for rows where {filter_words}"
+    if len(name) > 100:
+        name = name[:97] + "…"
+    # a number the SQL does not use must not be sent as a setting
+    used = set(re.findall(r"\$([A-Za-z_]\w*)", sql))
+    settings = {key: value for key, value in settings.items() if key in used}
+    logger.info("Check %s built for dataset %s", kind, dataset.pk)
+    return Built(sql, settings, explanation, name, check.suggests)
