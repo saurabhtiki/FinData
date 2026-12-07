@@ -7,6 +7,7 @@ to edit definitions; running rules and waiving findings needs the right to uploa
 
 import json
 import logging
+import math
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -107,7 +108,7 @@ def rules(request, pk: int):
 @company_required(upload=True)
 def run_all(request, pk: int):
     dataset = _own_dataset(request, pk)
-    runs = [engine.run_rule(rule) for rule in dataset.rules.filter(active=True)]
+    runs = engine.run_rules(dataset.rules.filter(active=True))
     failed = sum(1 for run in runs if not run.ok)
     if not runs:
         messages.info(request, "There are no active rules to run.")
@@ -145,7 +146,17 @@ def _check_values(post, kind: str) -> dict:
 
 
 def _filter_rows(form: dict) -> list[dict]:
-    rows = list(form.get("filters") or [])[: checks.MAX_FILTERS]
+    """The form's "Only rows where" lines, padded to MAX_FILTERS; an unknown test shows as "eq"."""
+    ops = dict(checks.FILTER_OPS)
+    rows = [
+        {
+            "column": str(line.get("column") or ""),
+            "op": line.get("op") if line.get("op") in ops else "eq",
+            "value": str(line.get("value") or ""),
+        }
+        for line in list(form.get("filters") or [])[: checks.MAX_FILTERS]
+        if isinstance(line, dict)
+    ]
     return rows + [{"column": "", "op": "eq", "value": ""}] * (checks.MAX_FILTERS - len(rows))
 
 
@@ -226,6 +237,7 @@ def check_form(request, pk: int):
     dataset = _own_dataset(request, pk)
     kind = request.GET.get("kind", "")
     if kind not in checks.CHECKS:
+        logger.info("Check form asked for an unknown check %r", kind[:50])
         return HttpResponse('<p class="text-sm text-error">Pick one of the checks.</p>')
     return render(request, "findata/partials/rule_check_form.html", check_context(dataset, kind))
 
@@ -306,6 +318,7 @@ def preview_response(request, dataset) -> HttpResponse:
     if request.POST.get("source") == SOURCE_CHECK:
         kind = request.POST.get("check_kind", "")
         if kind not in checks.CHECKS:
+            logger.info("Rule preview asked for an unknown check %r", kind[:50])
             return problem("Pick one of the checks.")
         form = _check_values(request.POST, kind)
         try:
@@ -403,8 +416,10 @@ def rule_values(request, dataset, carried: dict) -> dict | HttpResponse:
     """The rule's fields from the save form, checked: a check's SQL is built again here (the
     page's copy is not trusted), and the rule must run. A problem comes back as a response."""
     if not carried["name"]:
+        logger.info("Rule not saved on %s: no name", dataset.pk)
         return problem("Give the rule a name, e.g. “Cash balance below zero”.")
     if carried["kind"] not in (Rule.ERROR, Rule.FLAG):
+        logger.info("Rule not saved on %s: kind %r", dataset.pk, carried["kind"][:20])
         return problem("Pick Error or Flag.")
     values = {"check_kind": "", "check_form": {}, "prompt": carried["prompt"]}
     if request.POST.get("source") == SOURCE_CHECK:
@@ -412,6 +427,8 @@ def rule_values(request, dataset, carried: dict) -> dict | HttpResponse:
         try:
             form = json.loads(request.POST.get("check_form") or "{}")
             built = checks.build(kind, form, dataset)
+            # keep only the checked lines: the form is shown again when the rule is changed
+            form["filters"] = checks.read_filters(form, checks.pickers(dataset))
         except (ValueError, CheckProblem) as error:
             logger.info("Rule not saved, check form refused: %s", error)
             return problem(
@@ -434,6 +451,14 @@ def rule_values(request, dataset, carried: dict) -> dict | HttpResponse:
             settings=_settings_from_post(request.POST, sql),
             explanation=request.POST.get("explanation", "")[:2000],
         )
+    odd = [
+        name
+        for name, value in values["settings"].items()
+        if isinstance(value, float) and not math.isfinite(value)
+    ]
+    if odd:  # "nan" or "inf" can't be saved (and means nothing as a limit)
+        logger.info("Rule not saved on %s: setting %s is not a number", dataset.pk, odd[0])
+        return problem(f"Not saved: type a real number for “{odd[0]}”, e.g. 1000.")
     try:  # a rule is only saved if it runs
         engine.find(dataset, values["sql"], values["settings"])
     except (SqlRefused, RuleError) as error:
@@ -562,6 +587,7 @@ def rule_switch(request, pk: int, rule_id: int):
     rule = _own_rule(request, pk, rule_id)
     name = request.POST.get("switch", "")
     if name not in ("active", "auto_run"):
+        logger.info("Rule %s: unknown switch %r", rule.pk, name[:50])
         return HttpResponse("Unknown switch.", status=400)
     setattr(rule, name, request.POST.get("value") == "on")
     rule.save(update_fields=[name, "updated_at"])
@@ -599,9 +625,11 @@ def finding_waive(request, pk: int, rule_id: int, finding_id: int):
         return redirect(back)
     reason = request.POST.get("reason", "").strip()[:1000]
     if not reason:
+        logger.info("Finding %s not waived: no reason given", finding.pk)
         messages.error(request, "Say why it is fine, e.g. “Refund agreed with the customer”.")
         return redirect(back)
     if finding.status == Finding.CLEARED:
+        logger.info("Finding %s not waived: already cleared", finding.pk)
         messages.error(request, f"{finding.row_key} is already fixed: nothing to waive.")
         return redirect(back)
     finding.status, finding.waive_reason = Finding.WAIVED, reason

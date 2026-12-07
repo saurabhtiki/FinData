@@ -35,7 +35,7 @@
     <summary class="collapse-title min-h-0 py-2 text-sm font-medium" title="Check only some rows, e.g. Status is Open">Only rows where… <span class="font-normal text-base-content/60">(optional)</span></summary>
     <div class="collapse-content flex flex-col gap-2">
       {% for line in filters %}
-      <div class="join w-full" x-data="{ op: '{{ line.op|default:'eq' }}' }">
+      <div class="join w-full" x-data="{ op: '{{ line.op|default:'eq'|escapejs }}' }">
         <select name="filter_column" class="select select-sm join-item" aria-label="Column" title="The column to test">
           <option value="">— column —</option>
           {% for option in pickers %}<option value="{{ option.name }}" {% if option.name == line.column %}selected{% endif %}>{{ option.label }}</option>{% endfor %}

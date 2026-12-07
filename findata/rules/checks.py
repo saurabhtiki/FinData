@@ -13,14 +13,13 @@ Columns come from the dataset itself plus the linked datasets' columns ("custome
 """
 
 import logging
-import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from ..models import Dataset, DatasetColumn, Rule
 from . import frames, sources
-from .sqlguard import quote
+from .sqlguard import parameters, quote
 
 logger = logging.getLogger(__name__)
 
@@ -370,15 +369,23 @@ def _typed(text: str, picker: Picker, label: str):
 def read_filters(form: dict, available: dict) -> list[dict]:
     """The filled-in "Only rows where" lines, as [{column, op, value}]. Empty lines are dropped."""
     raw = form.get("filters") or []
+    if not isinstance(raw, list | tuple) or not all(isinstance(line, dict) for line in raw):
+        logger.info("Check refused: filters are not a list of lines")
+        raise CheckProblem("The “Only rows where” lines were lost. Fill them in again.")
     lines = []
     for line in raw[:MAX_FILTERS]:
         name = str(line.get("column") or "").strip()
         operator = str(line.get("op") or "").strip()
+        if operator and operator not in dict(FILTER_OPS):  # checked on blank lines too
+            logger.info("Check refused: unknown filter test %r", operator[:50])
+            raise CheckProblem("Pick what the “Only rows where” test should do.")
         if not name:
             continue
         if name not in available:
+            logger.info("Check refused: filter column %r not found", name[:100])
             raise CheckProblem(f"“{name}” is not a column of this dataset.")
-        if operator not in dict(FILTER_OPS):
+        if not operator:
+            logger.info("Check refused: filter on %r has no test", name[:100])
             raise CheckProblem("Pick what the “Only rows where” test should do.")
         value = str(line.get("value") or "").strip()
         if operator not in ("blank", "not_blank") and not value:
@@ -468,7 +475,7 @@ def _duplicate(form, available, base, settings):
     shown = ", ".join(f"CAST({quote(item.name)} AS VARCHAR)" for item in picked)
     sql = (
         f"{base}\nSELECT _row_key AS row_key,\n"
-        f"  'Same {names} as ' || (_same - 1) || ' other row(s)' AS message,\n"
+        f"  {_text(f'Same {names} as ')} || (_same - 1) || ' other row(s)' AS message,\n"
         f"  concat_ws(' | ', {shown}) AS details\n"
         f"FROM (\n  SELECT *, count(*) OVER (PARTITION BY {partition}) AS _same\n"
         f"  FROM base WHERE {present}\n) AS counted\nWHERE _same > 1\nORDER BY details, _row_key"
@@ -517,7 +524,8 @@ def _top_rows(form, available, base, settings):
     order = "ASC" if way == "lowest" else "DESC"
     sql = (
         f"{base}\nSELECT _row_key AS row_key,\n"
-        f"  'No. ' || _rank || ' {way} {picked.label}: ' || CAST({column} AS VARCHAR) AS message,\n"
+        f"  'No. ' || _rank || {_text(f' {way} {picked.label}: ')} || CAST({column} AS VARCHAR)"
+        " AS message,\n"
         f"  CAST({column} AS DOUBLE) AS amount\n"
         f"FROM (\n  SELECT *, row_number() OVER (ORDER BY {column} {order}, _row_key) AS _rank\n"
         f"  FROM base WHERE {column} IS NOT NULL\n) AS ranked\nWHERE _rank <= $n\nORDER BY _rank"
@@ -545,7 +553,7 @@ def _top_groups(form, available, base, settings):
         total, what = "count(*)", "number of rows"
     sql = (
         f"{base}\nSELECT row_key,\n"
-        f"  'No. ' || _rank || ' by {what}: ' || CAST(_total AS VARCHAR) AS message,\n"
+        f"  'No. ' || _rank || {_text(f' by {what}: ')} || CAST(_total AS VARCHAR) AS message,\n"
         f"  CAST(_total AS DOUBLE) AS amount\n"
         f"FROM (\n  SELECT CAST({group} AS VARCHAR) AS row_key, {total} AS _total,\n"
         f"    row_number() OVER (ORDER BY {total} DESC, CAST({group} AS VARCHAR)) AS _rank\n"
@@ -573,7 +581,11 @@ def build(kind: str, form: dict, dataset: Dataset) -> Built:
     """Make the rule's SQL from a filled-in form. Raises CheckProblem (message for the user)."""
     check = CHECKS.get(kind)
     if check is None:
+        logger.info("Check refused: unknown kind %r", kind)
         raise CheckProblem("Pick one of the checks.")
+    if not isinstance(form, dict):
+        logger.info("Check refused: the form is a %s, not a dict", type(form).__name__)
+        raise CheckProblem("The form was lost. Fill it in again.")
     available = pickers(dataset)
     filters = read_filters(form, available)
     settings: dict = {}
@@ -587,7 +599,7 @@ def build(kind: str, form: dict, dataset: Dataset) -> Built:
     if len(name) > 100:
         name = name[:97] + "…"
     # a number the SQL does not use must not be sent as a setting
-    used = set(re.findall(r"\$([A-Za-z_]\w*)", sql))
+    used = set(parameters(sql))
     settings = {key: value for key, value in settings.items() if key in used}
     logger.info("Check %s built for dataset %s", kind, dataset.pk)
     return Built(sql, settings, explanation, name, check.suggests)

@@ -22,7 +22,7 @@ from .. import conf
 from ..models import Dataset, Finding, Rule, RuleRun, Upload
 from . import frames, sources
 from .sources import ROW_KEY, RuleError
-from .sqlguard import SqlRefused
+from .sqlguard import SqlRefused, tables_read
 from .sqlguard import run as run_guarded
 
 logger = logging.getLogger(__name__)
@@ -63,13 +63,23 @@ def _amount(value) -> float | None:
     return float(value)
 
 
-def find(dataset: Dataset, sql: str, settings: dict | None = None) -> Found:
+def load(dataset: Dataset, sql: str = "") -> sources.RuleData:
+    """The rows a rule reads. Transform's in-memory tables: the checked table and only the
+    other tables the SQL names (one big table the rule never reads must not stop it)."""
+    if isinstance(dataset, frames.FrameTarget):
+        return frames.load(dataset, tables_read(sql))
+    return sources.load(dataset)
+
+
+def find(
+    dataset: Dataset, sql: str, settings: dict | None = None, data: sources.RuleData | None = None
+) -> Found:
     """Run the SQL on the dataset's saved rows. Raises SqlRefused or RuleError (messages for
-    the user). Used by saved rules and by the preview while a rule is being written."""
-    if isinstance(dataset, frames.FrameTarget):  # Transform Data's in-memory tables
-        data = frames.load(dataset)
-    else:
-        data = sources.load(dataset)
+    the user). Used by saved rules and by the preview while a rule is being written.
+    `data`: rows already loaded (see run_rules); left open for the next rule."""
+    own_data = data is None
+    if own_data:
+        data = load(dataset, sql)
     try:
         result = run_guarded(
             data.connection, sql, data.sources, settings or {}, conf.get("RULE_RUN_SECONDS")
@@ -104,7 +114,8 @@ def find(dataset: Dataset, sql: str, settings: dict | None = None) -> Found:
         _add_row_copies(data, found)
         return found
     finally:
-        data.connection.close()
+        if own_data:
+            data.connection.close()
 
 
 def row_order(key: str) -> tuple:
@@ -178,12 +189,20 @@ def _note(found: Found) -> str:
     return " ".join(notes)
 
 
-def run_rule(rule: Rule, trigger: str = RuleRun.MANUAL, upload: Upload | None = None) -> RuleRun:
+def run_rule(
+    rule: Rule,
+    trigger: str = RuleRun.MANUAL,
+    upload: Upload | None = None,
+    data: sources.RuleData | RuleError | None = None,
+) -> RuleRun:
     """Run a saved rule (no AI) and update its findings. A rule that can't run is recorded as
-    failed with the reason; nothing is raised for a bad rule."""
+    failed with the reason; nothing is raised for a bad rule. `data`: the dataset's rows
+    already loaded (or why they could not be), shared by the rules of one dataset."""
     run = RuleRun(rule=rule, trigger=trigger, upload=upload)
     try:
-        found = find(rule.dataset, rule.sql, rule.settings)
+        if isinstance(data, RuleError):
+            raise data
+        found = find(rule.dataset, rule.sql, rule.settings, data)
     except (SqlRefused, RuleError) as error:
         logger.warning("Rule %s (%s) could not run: %s", rule.pk, rule.name, error)
         run.ok, run.message = False, str(error)
@@ -208,15 +227,39 @@ def rules_to_run_after_change(dataset: Dataset) -> list[Rule]:
     return list(rules.distinct())
 
 
+def run_rules(rules, trigger: str = RuleRun.MANUAL, upload: Upload | None = None) -> list[RuleRun]:
+    """Run rules, reading each dataset's rows once for all its rules (not once per rule).
+    A rule that breaks is logged and the others still run."""
+    by_dataset: dict[int, list[Rule]] = {}
+    for rule in rules:
+        by_dataset.setdefault(rule.dataset_id, []).append(rule)
+    runs = []
+    for group in by_dataset.values():
+        try:
+            data = sources.load(group[0].dataset)
+        except RuleError as error:  # every rule of the dataset records why
+            logger.info("Rules of %s can't run: %s", group[0].dataset.name, error)
+            data = error
+        try:
+            for rule in group:
+                try:
+                    runs.append(run_rule(rule, trigger, upload, data))
+                except Exception:  # one broken rule must not stop the others
+                    logger.exception("Rule %s (%s) failed", rule.pk, rule.name)
+        finally:
+            if isinstance(data, sources.RuleData):
+                data.connection.close()
+    return runs
+
+
 def run_after_change(dataset: Dataset, upload: Upload) -> list[RuleRun]:
     """After an upload, screen edit, undo or date removal is saved: re-run the rules that
     read this dataset. The data is already saved, so a rule that breaks is only logged."""
-    runs = []
-    for rule in rules_to_run_after_change(dataset):
-        try:
-            runs.append(run_rule(rule, RuleRun.AFTER_LOAD, upload))
-        except Exception:  # the saved upload must not fail because of a rule
-            logger.exception("Rule %s (%s) failed after upload %s", rule.pk, rule.name, upload.pk)
+    try:
+        runs = run_rules(rules_to_run_after_change(dataset), RuleRun.AFTER_LOAD, upload)
+    except Exception:  # the saved upload must not fail because of the rules
+        logger.exception("Rules failed after upload %s", upload.pk)
+        return []
     if runs:
         logger.info("Upload %s of %s re-ran %s rule(s)", upload.pk, dataset.name, len(runs))
     return runs

@@ -41,8 +41,13 @@ def _target(request):
     """(store, the table the rule checks) or raises RuleError with a message for the user."""
     store = _store(request)
     if store is None or not store.result:
+        logger.info("Transform rule screen: the tables are gone")
         raise RuleError("Your tables are gone (not used for a while). Upload them again.")
-    return store, transform_rules.target(store, request.GET.get("table", ""))
+    try:
+        return store, transform_rules.target(store, request.GET.get("table", ""))
+    except RuleError as error:
+        logger.info("Transform rule screen: %s", error)
+        raise
 
 
 @require_GET
@@ -97,6 +102,7 @@ def rule_check_form(request):
         return shared.problem(str(error))
     kind = request.GET.get("kind", "")
     if kind not in checks.CHECKS:
+        logger.info("Transform check form asked for an unknown check %r", kind[:50])
         return shared.problem("Pick one of the checks.")
     context = shared.check_context(target, kind)
     return render(request, "findata/partials/rule_check_form.html", context)

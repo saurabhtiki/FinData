@@ -5,6 +5,7 @@ A rule reads the dataset by its name, e.g. "Sales". Every dataset also has:
   - for each link column, the linked dataset's columns, named like "customer_id.credit_limit"
     (link column, a dot, the column in the linked dataset). The rule can use them without a join.
 The linked datasets can also be read by their own names ("Customers").
+A linked dataset with nothing saved yet reads as empty: rules that don't use it still run.
 """
 
 import logging
@@ -67,15 +68,24 @@ def own_columns(dataset: Dataset) -> list[tuple[str, str]]:
 
 
 def links(dataset: Dataset) -> list[tuple[DatasetColumn, Dataset, DatasetColumn]]:
-    """[(link column, linked dataset, its key column)] for every usable link."""
+    """[(link column, linked dataset, its key column)] for every usable link. Links are only
+    made to a one-column key; if the linked dataset's key has grown since, the link is left
+    out: a part of the key would match many rows (each sale counted again for every match)."""
     result = []
     for column in dataset.columns.select_related("references"):
         target = column.references
         if target is None or target.pk == dataset.pk:
             continue
         keys = target.own_key_columns()
-        if keys:
+        if len(keys) == 1:
             result.append((column, target, keys[0]))
+        elif keys:
+            logger.info(
+                "Rule data: link %s → %s left out (key has %s columns)",
+                column.name,
+                target.name,
+                len(keys),
+            )
     return result
 
 
@@ -106,8 +116,13 @@ def key_expression(dataset: Dataset, alias: str = "") -> str:
     return f"concat_ws('{KEY_SEPARATOR}', {parts})"
 
 
-def _read_rows(dataset: Dataset, names: list[str]) -> list[tuple]:
+def _read_rows(dataset: Dataset, names: list[str], required: bool = True) -> list[tuple]:
+    """The saved rows. A linked dataset (required=False) with nothing saved yet has no rows."""
     if not table_exists(dataset.schema, dataset.table_name):
+        if not required:
+            logger.info("Rule data: linked %s has no rows yet, read as empty", dataset.name)
+            return []
+        logger.info("Rule data: %s has no saved rows yet", dataset.name)
         raise RuleError(f"“{dataset.name}” has no saved rows yet. Load some data first.")
     limit = conf.get("RULE_MAX_ROWS")
     query = sql.SQL("SELECT {} FROM {}").format(
@@ -126,9 +141,9 @@ def _read_rows(dataset: Dataset, names: list[str]) -> list[tuple]:
     return rows
 
 
-def _load_table(duck: duckdb.DuckDBPyConnection, dataset: Dataset) -> int:
+def _load_table(duck: duckdb.DuckDBPyConnection, dataset: Dataset, required: bool = True) -> int:
     columns = own_columns(dataset)
-    rows = _read_rows(dataset, [name for name, _ in columns])
+    rows = _read_rows(dataset, [name for name, _ in columns], required)
     table = f"t{dataset.pk}"
     ddl = ", ".join(f"{quote(name)} {kind}" for name, kind in columns)
     duck.execute(f"CREATE TABLE {table} ({ddl})")
@@ -154,7 +169,7 @@ def load(dataset: Dataset) -> RuleData:
         loaded = set()
         for number, (link, target, key) in enumerate(links(dataset)):
             if target.pk not in loaded:
-                _load_table(duck, target)
+                _load_table(duck, target, required=False)
                 loaded.add(target.pk)
                 data.sources[target.name] = (
                     f"SELECT *, {key_expression(target)} AS {ROW_KEY} FROM t{target.pk}"

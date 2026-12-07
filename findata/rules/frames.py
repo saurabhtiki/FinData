@@ -74,14 +74,19 @@ def _ready(frame: pd.DataFrame) -> pd.DataFrame:
     return ready
 
 
-def load(target: FrameTarget) -> RuleData:
-    """Every table in a fresh DuckDB. The caller closes `data.connection`. Raises RuleError."""
+def load(target: FrameTarget, wanted: set[str] | None = None) -> RuleData:
+    """The checked table and the other tables named in `wanted` (lower case; None = all) in a
+    fresh DuckDB. The caller closes `data.connection`. Raises RuleError."""
     main = target.frame  # raises when the table is gone
     limit = conf.get("RULE_MAX_ROWS")
     duck = duckdb.connect(":memory:")
     try:
         data = RuleData(connection=duck, row_count=len(main))
-        ordered = [target.name] + [name for name in target.tables if name != target.name]
+        ordered = [target.name] + [
+            name
+            for name in target.tables
+            if name != target.name and (wanted is None or name.casefold() in wanted)
+        ]
         for number, name in enumerate(ordered):
             frame = target.tables[name]
             if len(frame) > limit:

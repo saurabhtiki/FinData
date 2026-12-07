@@ -2,7 +2,8 @@
 
 Before anything runs, DuckDB's own parser (json_serialize_sql) reads the SQL, and it must be:
   - ONE SELECT (no INSERT, DROP, SET, ATTACH, COPY … and no second statement);
-  - reading only the datasets it was given, by name (no files, no other tables);
+  - reading only the datasets it was given, by name (no files, no other tables). Behind that
+    check, the connection itself is locked (lock()): even a trick past it can't open a file;
   - free of table functions (read_csv, glob …) and a few risky functions.
 Datasets are reached by name through a WITH block put around the SQL. Named settings are
 bound as parameters ($limit → 0), never pasted into the SQL. A timer stops a slow query.
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 MAX_SQL = 20_000
 PARAMETER = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+QUOTED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
 DENIED_FUNCTIONS = {
     "getenv",
     "read_text",
@@ -65,8 +67,38 @@ def _walk(node, found: dict) -> None:
 
 
 def parameters(sql: str) -> list[str]:
-    """The $settings the SQL uses, in order of first use: ["months", "pct"]."""
-    return list(dict.fromkeys(PARAMETER.findall(sql)))
+    """The $settings the SQL uses, in order of first use: ["months", "pct"]. A "$" inside
+    quotes ('Price $USD', "Rate $USD") is text or a column name, not a setting."""
+    return list(dict.fromkeys(PARAMETER.findall(QUOTED.sub(" ", sql))))
+
+
+def lock(connection) -> None:
+    """No files, no network, no extensions, and no SET to undo it. Call once the data is in;
+    a second call does nothing."""
+    if connection.execute("SELECT current_setting('lock_configuration')").fetchone()[0]:
+        return
+    for setting in (
+        "enable_external_access = false",
+        "autoinstall_known_extensions = false",
+        "autoload_known_extensions = false",
+        "lock_configuration = true",
+    ):
+        connection.execute(f"SET {setting}")
+
+
+def tables_read(sql: str) -> set[str]:
+    """The table names the SQL reads (lower case), or an empty set when it can't be read."""
+    with duckdb.connect(":memory:") as connection:
+        lock(connection)
+        try:
+            parsed = json.loads(
+                connection.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0]
+            )
+        except duckdb.Error:
+            return set()
+    found = {"tables": [], "table_functions": [], "functions": [], "ctes": set()}
+    _walk(parsed.get("statements") or [], found)
+    return {table.casefold() for _, _, table in found["tables"]}
 
 
 def check(connection, sql: str, names) -> None:
@@ -121,6 +153,7 @@ def wrap(sql: str, sources: dict[str, str]) -> str:
 
 def run(connection, sql: str, sources: dict[str, str], settings: dict, timeout: float):
     """Check, then run the SQL on these datasets. Returns SqlResult. Raises SqlRefused."""
+    lock(connection)
     check(connection, sql, sources)
     used = parameters(sql)
     missing = [name for name in used if name not in settings]
