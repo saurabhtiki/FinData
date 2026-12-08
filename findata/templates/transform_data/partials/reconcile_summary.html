@@ -1,0 +1,42 @@
+{% comment %}
+The Reconcile step's summary: one card per reconciled pair (title left, method top right),
+and one "Download reconciliation" button for the whole step. `reconcile` comes from
+downloads.reconcile_cards: {"step": 3, "summaries": [PairSummary, …], "error": ""}.
+{% endcomment %}
+<div class="space-y-3" id="reconcile-summary">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h3 class="text-sm font-semibold" title="Totals from step {{ reconcile.step }}. They tie back to the two tables you reconciled.">Reconciliation summary</h3>
+    {% if reconcile.summaries %}
+    <a class="btn btn-primary btn-sm" href="{% url 'transform_data:reconcile_download' %}?step={{ reconcile.step }}"
+       title="Excel file: for each pair a Summary sheet, then Rec-L, Rec-R (matched rows) and Unrec-L, Unrec-R (not matched), with each table's own column names">⬇ Download reconciliation</a>
+    {% endif %}
+  </div>
+  {% if reconcile.error %}
+  <div role="alert" class="alert alert-warning alert-soft text-sm">{{ reconcile.error }}</div>
+  {% endif %}
+  <div class="grid gap-3 xl:grid-cols-2">
+    {% for pair in reconcile.summaries %}
+    <article class="rounded-box border border-base-300 bg-base-200/40 p-3" aria-label="{{ pair.label }} reconciliation summary">
+      <header class="mb-2 flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <h4 class="font-semibold">{{ pair.label }} Reconciliation Summary</h4>
+          <p class="text-xs text-base-content/60">Left {{ pair.left_column }} ↔ Right {{ pair.right_column }}</p>
+        </div>
+        <span class="badge badge-outline badge-sm shrink-0 whitespace-nowrap"
+              title="{% if pair.method == 'Sum Value' %}Total per key: the rows for each key are added up on each side, then the totals are compared{% else %}Row by row: single rows are paired one-to-one within a key, top to bottom{% endif %}">Reconciliation method: {{ pair.method }}</span>
+      </header>
+      <dl class="divide-y divide-base-300 text-sm tabular-nums">
+        {% for line in pair.card_lines %}
+        <div class="flex justify-between gap-3 py-1{% if line.strong %} font-semibold{% endif %}" title="{{ line.tip }}">
+          <dt>{{ line.text }}</dt>
+          <dd class="text-right {% if line.strong %}{% if line.amount %}text-warning{% else %}text-success{% endif %}{% endif %}">{% if line.plain %}{{ line.amount|floatformat:"-2" }}{% else %}{{ line.amount|floatformat:"2g" }}{% endif %}</dd>
+        </div>
+        {% endfor %}
+      </dl>
+      <p class="mt-2 text-xs text-base-content/60">
+        Matched rows: {{ pair.matched_left_rows }} of {{ pair.left_rows }} Left · {{ pair.matched_right_rows }} of {{ pair.right_rows }} Right
+      </p>
+    </article>
+    {% endfor %}
+  </div>
+</div>

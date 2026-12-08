@@ -34,6 +34,7 @@ urlpatterns = [
     path("ai/step/save/", views.ai_step_save, name="ai_step_save"),
     path("ai/accept/", views.ai_accept, name="ai_accept"),
     path("download/", views.download, name="download"),
+    path("reconcile/download/", views.reconcile_download, name="reconcile_download"),
     path("recipe/save/", views.recipe_save, name="recipe_save"),
     path("recipe/load/", views.recipe_load, name="recipe_load"),
     path("recipe/open/", views.recipe_open, name="recipe_open"),

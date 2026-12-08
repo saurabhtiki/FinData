@@ -1,6 +1,6 @@
 # Phase 19 plan: Reconcile two tables (Transform data)
 
-**Status: planned, waiting for go-ahead.** Phase 18 plan: `docs/plan-phase-18.md`.
+**Status: done (steps 1–2).** Phase 18 plan: `docs/plan-phase-18.md`.
 
 ## Context
 A separate Streamlit app (`TikitarAi/utils/recon_core_reco.py`) matches two files on key columns

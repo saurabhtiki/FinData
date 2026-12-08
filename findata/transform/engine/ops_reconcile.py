@@ -215,8 +215,12 @@ class _SideResult:
 
 
 def _match_by_total(
-    left_keys: pd.Series, left_blank: pd.Series, left_values: pd.Series,
-    right_keys: pd.Series, right_blank: pd.Series, right_values: pd.Series,
+    left_keys: pd.Series,
+    left_blank: pd.Series,
+    left_values: pd.Series,
+    right_keys: pd.Series,
+    right_blank: pd.Series,
+    right_values: pd.Series,
     tolerance: float,
 ) -> tuple[_SideResult, _SideResult]:
     """Total per key: add up each side per key; a key matches when the totals agree."""
@@ -249,8 +253,12 @@ def _positions_by_key(keys: pd.Series, blank: pd.Series) -> dict[str, list[int]]
 
 
 def _match_row_by_row(
-    left_keys: pd.Series, left_blank: pd.Series, left_values: pd.Series,
-    right_keys: pd.Series, right_blank: pd.Series, right_values: pd.Series,
+    left_keys: pd.Series,
+    left_blank: pd.Series,
+    left_values: pd.Series,
+    right_keys: pd.Series,
+    right_blank: pd.Series,
+    right_values: pd.Series,
     tolerance: float,
 ) -> tuple[_SideResult, _SideResult]:
     """Row by row: within a key, each Left row (top to bottom) takes the first unused Right
@@ -279,7 +287,9 @@ def _match_row_by_row(
 
     def side(partner, own, other, sign) -> _SideResult:
         matched = partner >= 0
-        partner_amount = np.where(matched, other[np.clip(partner, 0, None)] if len(other) else 0.0, 0.0)
+        partner_amount = np.where(
+            matched, other[np.clip(partner, 0, None)] if len(other) else 0.0, 0.0
+        )
         # Left − Right: a matched row against its partner, an unmatched one against 0.
         difference = np.where(matched, sign * (own - partner_amount), sign * own)
         return _SideResult(matched, difference, np.where(matched, partner + 1, 0))
@@ -295,7 +305,9 @@ def _match_row_by_row(
 # --------------------------------------------------------------------------------------
 
 
-def _side_frame(frame: pd.DataFrame, side: str, prefix: str, keys: pd.Series, blank: pd.Series) -> pd.DataFrame:
+def _side_frame(
+    frame: pd.DataFrame, side: str, prefix: str, keys: pd.Series, blank: pd.Series
+) -> pd.DataFrame:
     shown_keys = keys.where(~blank, BLANK_KEY)
     head = pd.DataFrame(
         {
@@ -329,7 +341,9 @@ def _blank_key_warning(left_blank: pd.Series, right_blank: pd.Series) -> list[st
         parts.append(f"{int(right_blank.sum()):,} Right row(s)")
     if not parts:
         return []
-    return [f"{' and '.join(parts)} have no key, so they are kept as Unmatched with key '{BLANK_KEY}'."]
+    return [
+        f"{' and '.join(parts)} have no key, so they are kept as Unmatched with key '{BLANK_KEY}'."
+    ]
 
 
 def apply_reconcile(frames_by_role: dict, params: dict) -> tuple[pd.DataFrame, list[str]]:
@@ -361,12 +375,18 @@ def apply_reconcile(frames_by_role: dict, params: dict) -> tuple[pd.DataFrame, l
     pair_columns: list[str] = []
     warnings_out = _blank_key_warning(left_blank, right_blank)
 
-    for label, (left_column, right_column) in zip(pair_labels(amount_pairs), amount_pairs, strict=True):
+    for label, (left_column, right_column) in zip(
+        pair_labels(amount_pairs), amount_pairs, strict=True
+    ):
         warnings_out += _text_values_warning(left[left_column], left_column, LEFT)
         warnings_out += _text_values_warning(right[right_column], right_column, RIGHT)
         left_result, right_result = match(
-            left_keys, left_blank, amounts(left[left_column]),
-            right_keys, right_blank, amounts(right[right_column]),
+            left_keys,
+            left_blank,
+            amounts(left[left_column]),
+            right_keys,
+            right_blank,
+            amounts(right[right_column]),
             tolerance,
         )
         status, difference = f"{label} Status", f"{label} Difference"
@@ -469,7 +489,57 @@ class PairSummary:
 
     @property
     def difference(self) -> float:
-        return self.total_left - self.total_right
+        return round(self.total_left - self.total_right, _DECIMALS)
+
+    @property
+    def card_lines(self) -> list[dict]:
+        """The summary card's lines: text, amount, tooltip; `strong` = the Difference line,
+        `plain` = no thousands commas or fixed decimals (the tolerance)."""
+        return [
+            {
+                "text": f"Total as per Left ({self.left_column})",
+                "amount": self.total_left,
+                "tip": f"All of {self.left_column} in the Left table ({self.left_rows} rows)",
+            },
+            {
+                "text": f"Total as per Right ({self.right_column})",
+                "amount": self.total_right,
+                "tip": f"All of {self.right_column} in the Right table ({self.right_rows} rows)",
+            },
+            {
+                "text": "Difference (Left − Right)",
+                "amount": self.difference,
+                "strong": True,
+                "tip": "Total Left minus Total Right. 0 means the two tables agree in total.",
+            },
+            {
+                "text": "Reconciled − Left",
+                "amount": self.reconciled_left,
+                "tip": f"Left rows that found a match: {self.matched_left_rows} of {self.left_rows}",
+            },
+            {
+                "text": "Reconciled − Right",
+                "amount": self.reconciled_right,
+                "tip": f"Right rows that found a match: {self.matched_right_rows} of {self.right_rows}",
+            },
+            {
+                "text": "Unreconciled − Left",
+                "amount": self.unreconciled_left,
+                "tip": f"Left rows with no match: {self.left_rows - self.matched_left_rows}",
+            },
+            {
+                "text": "Unreconciled − Right (shown negative)",
+                "amount": self.unreconciled_right,
+                "tip": f"Right rows with no match: {self.right_rows - self.matched_right_rows}. "
+                "Shown negative, e.g. 50 not matched shows as -50.",
+            },
+            {
+                "text": "Matching tolerance",
+                "amount": self.tolerance,
+                "plain": True,
+                "tip": "Amounts this close count as matched, e.g. tolerance 1 lets 100 match 99.50",
+            },
+        ]
 
 
 def summarise(result: pd.DataFrame, params: dict) -> list[PairSummary]:
@@ -484,7 +554,9 @@ def summarise(result: pd.DataFrame, params: dict) -> list[PairSummary]:
     tolerance = tolerance_of(params)
     is_left = result[SIDE_COLUMN].eq(LEFT) if SIDE_COLUMN in result else None
     summaries = []
-    for label, (left_column, right_column) in zip(pair_labels(amount_pairs), amount_pairs, strict=True):
+    for label, (left_column, right_column) in zip(
+        pair_labels(amount_pairs), amount_pairs, strict=True
+    ):
         left_name, right_name = f"{LEFT_PREFIX}{left_column}", f"{RIGHT_PREFIX}{right_column}"
         status = f"{label} Status"
         needed = [SIDE_COLUMN, left_name, right_name, status]

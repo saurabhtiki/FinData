@@ -59,6 +59,7 @@
     <li><a href="#rows">Add, change or delete rows on screen</a></li>
     <li><a href="#undo">Undo a mistake</a></li>
     <li><a href="#edit">Edit or delete a dataset</a></li>
+    <li><a href="#reconcile">Reconcile two tables</a></li>
     <li><a href="#help">Common messages</a></li>
   </ol>
 </nav>
@@ -293,6 +294,23 @@
     <li>Risky changes (change a type, change the key, make a column required) are allowed <strong>only if the existing data passes</strong>. If not, FinData lists the rows that fail so you can fix them first.</li>
     <li><strong>Delete</strong> – removes the dataset <strong>and all its saved rows</strong> for good. A dataset that another dataset links to cannot be deleted until the link is removed.</li>
   </ul>
+</section>
+
+<section id="reconcile">
+  <h2>Reconcile two tables (Transform data)</h2>
+  <p>Check two tables against each other, e.g. your purchase book against the GST portal. On Transform data load both files, then <b class="btn">+ Add a step</b> → <b>Combine tables</b> → <b>Reconcile two tables</b>.</p>
+  <p class="ex">Books: Inv-12 · IGST 100 &nbsp;↔&nbsp; Portal: INV12 · IGST 100 → Matched</p>
+  <ol class="steps">
+    <li><strong>Left and Right table</strong>, e.g. Left = books, Right = portal.</li>
+    <li><strong>Key columns</strong>: the columns that say which rows belong together, e.g. Invoice No ↔ Inv Number. Add more pairs with <b class="btn">+ Add pair</b> (e.g. GSTIN ↔ GSTIN as well).</li>
+    <li><strong>Columns to reconcile</strong>: the amounts to compare, e.g. IGST ↔ IGST. Pick the Left one and a Right column with the same name fills in by itself.</li>
+    <li><strong>Method</strong>: <b>Total per key</b> adds up each invoice's rows on each side and compares the totals. <b>Row by row</b> pairs single rows one-to-one, top to bottom.</li>
+    <li><strong>Tolerance</strong>: how close counts as matched. 0 = exact; 1 lets 100 match 99.50.</li>
+    <li><strong>Clean the keys</strong>: special characters and upper/lower case are ignored, so <code>Inv-12</code>, <code>INV 12</code> and <code>inv/12</code> all match. Keep a character with “But keep these characters”, e.g. <code>/</code>. Replace rows change text first (not case sensitive); a blank “Replace with” removes it, e.g. <code>PVT LTD</code> → blank makes “ABC Pvt Ltd” match “ABC”.</li>
+  </ol>
+  <p>The result is one table: Left rows, then Right rows, with columns <code>L: IGST</code> and <code>R: IGST</code>, and a <b>Status</b> (Matched / Unmatched) and <b>Difference</b> for each pair. Rows with no key are kept as Unmatched with key <code>(blank)</code>.</p>
+  <p>Above the rows, a <b>summary</b> per pair shows the totals, the difference, what matched and what didn't (Right's unmatched total is shown negative). <b class="btn">⬇ Download reconciliation</b> gives an Excel file with, per pair, a Summary sheet and Rec-L, Rec-R, Unrec-L, Unrec-R sheets.</p>
+  <div class="tip">The summary and its download show only while the table is exactly what the Reconcile step made. If a later step changes the same table, add that step as a new table instead.</div>
 </section>
 
 <section id="help">

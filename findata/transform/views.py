@@ -102,6 +102,7 @@ def home(request):
         "recipe_needs": downloads.recipe_needs(store) if store else [],
         "ai_on": bool(conf.get("AI_PROVIDERS")),
         "host": store.host if store else None,
+        "reconcile": downloads.reconcile_cards(store, current.name) if current else None,
     }
     if current is not None:
         table = _preview_table(request, current)
@@ -1303,6 +1304,35 @@ def download(request):
     response = HttpResponse(payload, content_type=content_type)
     response["Content-Disposition"] = content_disposition_header(True, f"{file_name}.{suffix}")
     logger.info("Download: %s table(s) as %s", len(names), suffix)
+    return response
+
+
+@require_GET
+def reconcile_download(request):
+    """The "Download reconciliation" workbook for one Reconcile step (?step=<number>)."""
+    store = _store(request)
+    if store is None:
+        logger.info("Reconciliation download refused: no data")
+        messages.error(request, "Your data was cleared. Upload it again.")
+        return _home()
+    step = request.GET.get("step", "")
+    if not step.isdigit():
+        logger.info("Reconciliation download refused: bad step %r", step)
+        messages.error(
+            request, "That isn't a step number. Show the reconciled table and try again."
+        )
+        return _home()
+    try:
+        file_name, payload = downloads.reconcile_excel(store, int(step))
+    except TransformExportError as error:
+        logger.info("Reconciliation download refused: %s", error)
+        messages.error(request, str(error))
+        return _home()
+    response = HttpResponse(
+        payload, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    response["Content-Disposition"] = content_disposition_header(True, file_name.replace('"', ""))
+    logger.info("Reconciliation download: %s", file_name)
     return response
 
 

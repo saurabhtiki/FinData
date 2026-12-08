@@ -237,6 +237,7 @@
         {% if current.frame|length > preview_rows %}
         <p class="text-xs text-base-content/60">Showing the first {{ preview_rows|intcomma }} rows. The download has all {{ current.frame|length|intcomma }}.</p>
         {% endif %}
+        {% if reconcile %}{% include "transform_data/partials/reconcile_summary.html" %}{% endif %}
         {% include "transform_data/partials/preview_table.html" %}
       </div>
     </section>

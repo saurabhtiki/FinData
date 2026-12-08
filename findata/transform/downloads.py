@@ -8,8 +8,14 @@ import logging
 import pandas as pd
 
 from . import conf, rules
-from .engine.exceptions import PipelineStorageError, TransformExportError
+from .engine.exceptions import (
+    InvalidStepParamsError,
+    PipelineStorageError,
+    TransformExportError,
+)
 from .engine.export import build_transform_workbook
+from .engine.export_reconcile import build_reconcile_workbook
+from .engine.ops_reconcile import summarise
 from .engine.template import SavedPipeline, capture, from_json, to_json
 from .engine.workspace import NamedFrame, name_key
 from .inputs import blank_secrets
@@ -70,6 +76,62 @@ def default_download_names(store: TransformStore) -> list[str]:
     touched = {name_key(outcome.output_name) for outcome in store.outcomes if outcome.ok}
     names = [held for held in store.result if name_key(held) in touched]
     return names or list(store.result)
+
+
+# ---------- reconciliation ----------
+
+
+def reconcile_step(store: TransformStore, table_name: str) -> tuple[int, dict] | None:
+    """The Reconcile step that made this table, as (index, step), when it is still exactly
+    what that step made: the last step to write the table, and it ran. Else None."""
+    key = name_key(table_name)
+    for index in range(len(store.steps) - 1, -1, -1):
+        step = store.steps[index]
+        if name_key(step["output"]["name"]) != key:
+            continue
+        ran = index < len(store.outcomes) and store.outcomes[index].ok
+        return (index, step) if step["operation"] == "reconcile" and ran else None
+    return None
+
+
+def reconcile_cards(store: TransformStore, table_name: str) -> dict | None:
+    """What the summary card shows for this table: {"step": number, "summaries": [...],
+    "error": ""}, or None when the table isn't a Reconcile result."""
+    found = reconcile_step(store, table_name)
+    held = store.table(table_name)
+    if found is None or held is None:
+        return None
+    index, step = found
+    try:
+        summaries = summarise(held.frame, step["params"])
+    except InvalidStepParamsError as error:
+        logger.info("Reconcile summary not shown: %s", error)
+        return {"step": index + 1, "summaries": [], "error": str(error)}
+    return {"step": index + 1, "summaries": summaries, "error": ""}
+
+
+def reconcile_excel(store: TransformStore, step_number: int) -> tuple[str, bytes]:
+    """(file name, .xlsx bytes) for step `step_number` (1-based).
+
+    Raises:
+        TransformExportError: not a Reconcile step, or its table has changed since.
+    """
+    index = step_number - 1
+    step = store.steps[index] if 0 <= index < len(store.steps) else None
+    name = step["output"]["name"] if step else ""
+    found = reconcile_step(store, name) if step else None
+    if found is None or found[0] != index or store.table(name) is None:
+        logger.info("Reconciliation download refused: step %s", step_number)
+        raise TransformExportError(
+            "This reconciliation is gone or was changed by a later step. Show the reconciled "
+            "table again and download."
+        )
+    try:
+        payload = build_reconcile_workbook(store.table(name).frame, step["params"])
+    except InvalidStepParamsError as error:
+        logger.info("Reconciliation download refused: %s", error)
+        raise TransformExportError(str(error)) from error
+    return f"{name} reconciliation.xlsx", payload
 
 
 # ---------- recipes ----------
