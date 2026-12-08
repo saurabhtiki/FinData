@@ -6,7 +6,7 @@
     <a role="tab" href="{{ tabs.datasets_url }}" class="tab{% if tabs.active == 'datasets' %} tab-active{% endif %}"{% if tabs.active == 'datasets' %} aria-selected="true"{% endif %}
        title="The tables of {{ tabs.company.name }}'s financial database: masters, transactions and periodic reports, and their uploads">Datasets</a>
     <a role="tab" href="{{ tabs.transform_url }}" class="tab{% if tabs.active == 'transform' %} tab-active{% endif %}"{% if tabs.active == 'transform' %} aria-selected="true"{% endif %}
-       title="Load files and data, clean them with steps, and check them with errors &amp; flags. Each company has its own tables here (kept in memory, not saved).">Transform Data</a>
+       title="Load files and data, clean them with steps, and check them with errors &amp; flags. {% if tabs.saved %}Each job is a saved workspace, e.g. Bank recon.{% else %}Each company has its own tables here (kept in memory, not saved).{% endif %}">Transform Data</a>
   </div>
   {% endif %}
 </div>

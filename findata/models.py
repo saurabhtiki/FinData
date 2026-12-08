@@ -520,3 +520,60 @@ class Finding(models.Model):
             models.UniqueConstraint(fields=["rule", "row_key"], name="findata_finding_unique")
         ]
         indexes = [models.Index(fields=["rule", "status"], name="findata_finding_status")]
+
+
+class Workspace(models.Model):
+    """Saved Transform work of a company (Phase 21), e.g. "Bank recon". Its versions hold the
+    data; one person edits at a time (the lock), everyone else reads."""
+
+    company_key = models.CharField(max_length=40, db_index=True)
+    name = models.CharField(max_length=100)
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    changed_by = models.CharField(max_length=150, blank=True)
+    changed_at = models.DateTimeField(null=True, blank=True)  # the last save
+    # The edit lock: who holds it, from which browser (a hash of its session), last click.
+    lock_by = models.CharField(max_length=150, blank=True)
+    lock_session = models.CharField(max_length=64, blank=True)
+    lock_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                models.functions.Lower("name"), "company_key", name="findata_unique_workspace"
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def current(self) -> "WorkspaceVersion | None":
+        return self.versions.filter(is_current=True).first()
+
+
+class WorkspaceVersion(models.Model):
+    """One period of a workspace, e.g. "March". Its input tables are in a DuckDB file
+    (WORKSPACE_DIR/co_acme/ws12/v1.duckdb); the steps, rules and notes are in `state`."""
+
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="versions")
+    number = models.PositiveIntegerField(default=1)  # v1, v2 … in the file name
+    name = models.CharField(max_length=100, default="Version 1")
+    is_current = models.BooleanField(default=True)
+    # {"tables": [{"name", "table", "source_label", "input_source"}], "steps": [...],
+    #  "rules": [...], "rule_notes": {...}} — never a password or an API key.
+    state = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    saved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["workspace", "number"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "number"], name="findata_unique_workspace_version"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.workspace.name} · {self.name}"

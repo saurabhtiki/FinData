@@ -1,0 +1,71 @@
+{% extends base_template %}
+{% block title %}Transform Data · {{ company.name }}{% endblock %}
+{% block content %}
+{% include "findata/partials/company_tabs.html" %}
+<div class="mb-5 flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight">Workspaces</h1>
+    <p class="mt-1 max-w-2xl text-sm text-base-content/70">A workspace keeps one job of Transform work, e.g. “Bank recon”: its tables, steps and errors &amp; flags. Every change is saved by itself, and it stays until someone deletes it. One person edits at a time; others can look.</p>
+  </div>
+  {% if can_upload and set_up %}
+  <button type="button" class="btn btn-primary" onclick="workspace_new_dialog.showModal()" title="Start a new piece of work with its own name, e.g. “Bank recon” or “GST check”">+ New workspace</button>
+  {% endif %}
+</div>
+{% if not set_up %}
+<div role="alert" class="alert alert-warning alert-soft mb-4 text-sm">{{ not_set_up }}</div>
+{% endif %}
+<div x-data>{% include "findata/partials/workspaces_table.html" %}</div>
+
+<dialog id="workspace_new_dialog" class="modal">
+  <div class="modal-box">
+    <h3 class="text-lg font-semibold">New workspace</h3>
+    <form method="post" action="{% url 'findata:workspace_new' %}" class="mt-3 space-y-3">
+      {% csrf_token %}
+      <label class="floating-label">
+        <span>Name</span>
+        <input name="name" required maxlength="{{ max_name }}" class="input w-full" placeholder="Name, e.g. Bank recon" autofocus
+               title="A name for this job, different from the other workspaces of {{ company.name }}">
+      </label>
+      <p class="text-xs text-base-content/60">You can rename it later.</p>
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" onclick="workspace_new_dialog.close()">Cancel</button>
+        <button class="btn btn-primary">Create and open</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<dialog id="workspace_rename_dialog" class="modal" x-data="{ name: '', url: '' }" @workspace-rename.window="name = $event.detail.name; url = $event.detail.url; $el.showModal()">
+  <div class="modal-box">
+    <h3 class="text-lg font-semibold">Rename “<span x-text="name"></span>”</h3>
+    <form method="post" :action="url" class="mt-3 space-y-3">
+      {% csrf_token %}
+      <input name="name" required maxlength="{{ max_name }}" class="input w-full" :value="name" title="The new name">
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" onclick="workspace_rename_dialog.close()">Cancel</button>
+        <button class="btn btn-primary">Rename</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<dialog id="workspace_delete_dialog" class="modal" x-data="{ name: '', url: '', typed: '' }" @workspace-delete.window="name = $event.detail.name; url = $event.detail.url; typed = ''; $el.showModal()">
+  <div class="modal-box">
+    <h3 class="text-lg font-semibold">Delete “<span x-text="name"></span>”?</h3>
+    <p class="py-3 text-sm">Its tables, steps and errors &amp; flags are deleted for good, with every version. The company's datasets are not touched.</p>
+    <form method="post" :action="url" class="space-y-3">
+      {% csrf_token %}
+      <label class="text-sm">Type <b x-text="name"></b> to confirm
+        <input name="confirm" x-model="typed" class="input mt-1 w-full" autocomplete="off" title="Type the workspace's name exactly">
+      </label>
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" onclick="workspace_delete_dialog.close()">Cancel</button>
+        <button class="btn btn-error" :disabled="typed.trim().toLowerCase() !== name.toLowerCase()">Delete</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endblock %}

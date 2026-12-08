@@ -83,16 +83,17 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Reading files (findata.core). Only the headers and a few thousand rows matter here.
 DATA_CORE = {"MAX_FILE_MB": 20, "MAX_ROWS": 500_000, "SESSION_MEMORY_MB": 150}
 
-# Transform Data cleans uploads with a recipe (FinData Phase 10). Only files: inputs from a
-# database or API are set up on FinData's Recipe inputs page. The server must run as one
-# process (threads are fine) while its page is open: it keeps the tables in memory.
+# Transform Data cleans uploads with a recipe (FinData Phase 10) and keeps the company tab's
+# saved workspaces (Phase 21). All four sources: company data, files, databases and web APIs.
+# The server must run as one process (threads are fine): open work is kept in memory.
 TRANSFORM_DATA = {
     "BASE_TEMPLATE": "base.html",
-    "SOURCES": ("company", "file"),
+    "SOURCES": ("company", "file", "sql", "api"),
     "RETURN_HOOK": "findata.recipe_views.take_output",
     "SCOPE": "findata.transform_company.scope",  # one set of Transform tables per company
     "HEADER_TEMPLATE": "findata/partials/company_tabs.html",  # [ Datasets ] [ Transform Data ]
     "COMPANY_DATA": "findata.transform_company",  # "🏢 Company data": tick datasets, no login
+    "WORKSPACES": "findata.transform_workspaces",  # saved workspaces with versions
 }
 
 FINDATA = {
@@ -100,6 +101,7 @@ FINDATA = {
     "GET_COMPANY": "demo.hooks.current_company",
     "LIST_COMPANIES": "demo.hooks.list_companies",
     "CAN_EDIT_DEFINITIONS": "demo.hooks.can_edit_definitions",
+    "WORKSPACE_DIR": BASE_DIR / "data" / "workspaces",  # saved Transform work (data/ is ignored)
 }
 
 LOGGING = {

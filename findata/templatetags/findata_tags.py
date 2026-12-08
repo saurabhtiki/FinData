@@ -29,6 +29,7 @@ def company_tabs(context) -> dict:
     from django.urls import NoReverseMatch, reverse
 
     from .. import company as companies
+    from ..transform import workspaces
     from ..transform.state import in_run_space
 
     request = context.get("request")
@@ -37,9 +38,14 @@ def company_tabs(context) -> dict:
         transform_url = reverse("transform_data:home") + "?space=own"
     except NoReverseMatch:
         transform_url = ""
-    namespace = getattr(getattr(request, "resolver_match", None), "namespace", "")
+    if transform_url and workspaces.provider() is not None:
+        transform_url = reverse("findata:workspaces")  # saved workspaces: the list comes first
+    match = getattr(request, "resolver_match", None)
+    namespace, url_name = getattr(match, "namespace", ""), getattr(match, "url_name", "")
     if namespace == "transform_data":
         active = "" if in_run_space(request) else "transform"
+    elif url_name and url_name.startswith("workspace"):
+        active = "transform"
     else:
         active = "datasets"
     return {
@@ -47,4 +53,5 @@ def company_tabs(context) -> dict:
         "datasets_url": reverse("findata:datasets"),
         "transform_url": transform_url,
         "active": active,
+        "saved": workspaces.provider() is not None,
     }

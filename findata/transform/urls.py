@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import rule_views, views
+from .workspaces import gate
 
 app_name = "transform_data"
 urlpatterns = [
@@ -52,3 +53,6 @@ urlpatterns = [
     path("host/return/", views.host_return, name="host_return"),
     path("host/cancel/", views.host_cancel, name="host_cancel"),
 ]
+# Saved workspaces: each view opens the page's workspace first, and saves after a change.
+for pattern in urlpatterns:
+    pattern.callback = gate(pattern.callback, pattern.name)

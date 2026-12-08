@@ -42,7 +42,7 @@ from django.urls import reverse
 
 from .downloads import recipe_rules
 from .recipes import read
-from .state import RUN_SPACE, SPACE_KEY, HostLink, registry
+from .state import SPACE_FIELD, SPACE_KEY, HostLink, new_run_space, registry
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +72,11 @@ def open_for_host(
     """
     pipeline = read(recipe) if recipe else None
     registry.check_capacity()
-    request.session[SPACE_KEY] = RUN_SPACE  # its own space: the user's own work is kept
-    registry.clear(request)  # an earlier, unfinished run is replaced
+    if request.session.get(SPACE_KEY):
+        registry.clear(request)  # an earlier, unfinished run is replaced
+    # Its own space, carried by the page (one per browser tab): the user's own work is kept.
+    space = new_run_space()
+    request.session[SPACE_KEY] = space
     store, _ = registry.for_request(request, create=True)
     link = HostLink(
         name=host_name,
@@ -98,5 +101,5 @@ def open_for_host(
         messages.warning(request, notice)
     logger.info("Opened for %s with %s table(s)", host_name, len(tables))
     output = link.output if link.output and store.table(link.output) else ""
-    url = reverse("transform_data:home")
-    return f"{url}?{urlencode({'table': output})}" if output else url
+    query = {SPACE_FIELD: space, **({"table": output} if output else {})}
+    return f"{reverse('transform_data:home')}?{urlencode(query)}"

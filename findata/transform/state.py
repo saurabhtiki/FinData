@@ -13,12 +13,15 @@ import ipaddress
 import json
 import logging
 import os
+import re
+import secrets
 import socket
 import tempfile
 import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from urllib.parse import urlencode
 
 import pandas as pd
 from django.utils.module_loading import import_string
@@ -1068,8 +1071,49 @@ def _sqlite_reader(data: bytes, limits: Limits):
             logger.warning("Could not delete the temporary SQLite file: %s", error)
 
 
-SPACE_KEY = "transform_data_space"  # "run" while a host's recipe run is open (host.py)
+SPACE_KEY = "transform_data_space"  # the newest recipe run's space (host.py), for old links
 RUN_SPACE = "run"
+OWN_SPACE = "own"
+SPACE_FIELD = "space"  # ?space=… in the address, or the X-Transform-Space header
+SPACE_HEADER = "X-Transform-Space"
+_SPACE_FORM = re.compile(r"^(own|run-[A-Za-z0-9_-]{6,40}|w\d{1,12})$")
+
+
+def new_run_space() -> str:
+    return f"{RUN_SPACE}-{secrets.token_urlsafe(9)}"
+
+
+def space_of(request) -> str:
+    """Which space this click works on. Each page sends its own (one per browser tab):
+    "own" (the tab's own tables), "run-…" (a host's recipe run) or "w12" (a saved workspace).
+    A request that sends none (an old link) gets the newest run, else "own"."""
+    # Never the form body: reading it here would come before an upload view's own handler.
+    headers = getattr(request, "headers", None) or {}  # a test client has no headers
+    query = getattr(request, "GET", None) or {}
+    sent = headers.get(SPACE_HEADER, "") or query.get(SPACE_FIELD, "")
+    if sent and _SPACE_FORM.match(sent):
+        return sent
+    return request.session.get(SPACE_KEY) or OWN_SPACE
+
+
+def home_url(request, table: str = "", anchor: str = "", space: str = "") -> str:
+    """The page's address in this request's space, e.g. /transform/?space=w12&table=Sales."""
+    from django.urls import reverse
+
+    space = space or space_of(request)
+    # "own" needs no mark unless a recipe run would catch a plain address (as before)
+    marked = space != OWN_SPACE or bool(request.session.get(SPACE_KEY))
+    query = {**({SPACE_FIELD: space} if marked else {}), **({"table": table} if table else {})}
+    url = reverse("transform_data:home")
+    return f"{url}?{urlencode(query)}{anchor}" if query else f"{url}{anchor}"
+
+
+def is_run_space(space: str) -> bool:
+    return space.startswith(f"{RUN_SPACE}-")
+
+
+def workspace_id_of(space: str) -> int | None:
+    return int(space[1:]) if space.startswith("w") else None
 
 
 def scope_of(request) -> str | None:
@@ -1083,7 +1127,7 @@ def scope_of(request) -> str | None:
 
 
 def in_run_space(request) -> bool:
-    return request.session.get(SPACE_KEY) == RUN_SPACE
+    return is_run_space(space_of(request))
 
 
 def needs_scope(request) -> bool:
@@ -1103,8 +1147,9 @@ class TransformRegistry(StoreRegistry):
     never wipes the tables of the user's own work. The AI setup is one per browser."""
 
     def session_key_for(self, request) -> str:
-        if in_run_space(request):
-            return f"{self.session_key}:{RUN_SPACE}"
+        space = space_of(request)
+        if space != OWN_SPACE:  # a run or a workspace: its own store, whatever the company
+            return f"{self.session_key}:{space}"
         scope = scope_of(request)
         return f"{self.session_key}:{scope}" if scope else self.session_key
 

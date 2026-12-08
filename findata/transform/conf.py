@@ -41,6 +41,9 @@ DEFAULTS = {
     # datasets(request) and read(request, name, max_rows), see company_data.py. Shown when
     # set and "company" is in SOURCES.
     "COMPANY_DATA": None,
+    # Saved workspaces (Phase 21): a module with list_url / open / save, see workspaces.py.
+    # None = the tables live in memory only, as before.
+    "WORKSPACES": None,
     # Where data can come from: tabs on the "Add data" box. Drop one to hide it,
     # e.g. ("file",) for files only. Add "company" with COMPANY_DATA.
     "SOURCES": ("file", "sql", "api"),

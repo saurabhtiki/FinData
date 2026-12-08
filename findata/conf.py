@@ -27,6 +27,8 @@ DEFAULTS = {
     "CAN_UPLOAD": None,
     # Folder for uploaded files between "upload" and "confirm". None = the system temp folder.
     "UPLOAD_DIR": None,
+    # Folder for saved Transform workspaces (one DuckDB file per version). None = workspaces off.
+    "WORKSPACE_DIR": None,
     # Live database servers (PostgreSQL / MySQL) as a source. Off until the admin turns it on;
     # SQLite files can always be uploaded. MySQL needs: uv add "findata[mysql]".
     "ALLOW_DB_CONNECT": False,

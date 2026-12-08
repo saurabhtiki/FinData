@@ -6,12 +6,10 @@ The forms post to …?table=<name>, the table the rule checks.
 """
 
 import logging
-from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
-from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from .. import rules_views as shared
@@ -19,7 +17,7 @@ from ..models import Rule
 from ..rules.sources import RuleError
 from . import conf
 from . import rules as transform_rules
-from .state import TransformStore, registry
+from .state import TransformStore, home_url, registry, space_of
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +29,8 @@ def _store(request) -> TransformStore | None:
     return store
 
 
-def _home(table: str = "") -> HttpResponse:
-    url = reverse("transform_data:home")
-    return redirect(f"{url}?{urlencode({'table': table})}" if table else url)
+def _home(request, table: str = "") -> HttpResponse:
+    return redirect(home_url(request, table))
 
 
 def _target(request):
@@ -77,12 +74,13 @@ def rule_new(request):
     except RuleError as error:
         logger.info("Transform rule page refused: %s", error)
         messages.error(request, str(error))
-        return _home()
+        return _home(request, request)
     context = {
         "base_template": conf.get("BASE_TEMPLATE"),
         "dataset": target,
         **shared.editor_context(request, target),
-        "back_url": f"{reverse('transform_data:home')}?{urlencode({'table': target.name})}",
+        "back_url": home_url(request, target.name),
+        "space": space_of(request),
     }
     return render(request, "transform_data/rule_new.html", context)
 
@@ -145,7 +143,7 @@ def rule_save(request):
         f"Added the {kept['kind']} rule “{kept['name']}”. It runs on every change, and is kept "
         "in the recipe when you save one.",
     )
-    url = f"{reverse('transform_data:home')}?{urlencode({'table': target.name})}#transform-rules"
+    url = home_url(request, target.name, "#transform-rules")
     return shared.hx_redirect(url)
 
 
@@ -156,7 +154,7 @@ def rule_remove(request):
     if gone is None:
         logger.info("Transform rule remove refused: no such rule")
         messages.error(request, "That rule is already gone.")
-        return _home()
+        return _home(request, request)
     logger.info("Transform rule %r removed", gone["name"])
     messages.success(request, f"Removed the rule “{gone['name']}”.")
-    return _home(gone["table"])
+    return _home(request, gone["table"])

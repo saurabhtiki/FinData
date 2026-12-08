@@ -10,5 +10,8 @@ MIDDLEWARE = [m for m in MIDDLEWARE if m != "whitenoise.middleware.WhiteNoiseMid
 TRANSFORM_DATA = {
     key: value
     for key, value in TRANSFORM_DATA.items()
-    if key not in ("SCOPE", "HEADER_TEMPLATE", "COMPANY_DATA")
+    if key not in ("SCOPE", "HEADER_TEMPLATE", "COMPANY_DATA", "WORKSPACES")
 }
+
+# Saved workspaces: tests that need them give a temporary folder (tmp_path).
+FINDATA = {**FINDATA, "WORKSPACE_DIR": None}

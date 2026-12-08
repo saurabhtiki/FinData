@@ -1,0 +1,43 @@
+{% comment %} Keeps every click of this page in its own space (one per browser tab), see
+state.space_of: htmx sends it as a header; forms and links to Transform get ?space=… added. {% endcomment %}
+<script>
+(() => {
+  const space = "{{ space|escapejs }}";
+  const prefix = "{% url 'transform_data:home' %}";
+  if (!space || window.transformSpace) return;
+  window.transformSpace = space;
+  const withSpace = (address) => {
+    const url = new URL(address, location.href);
+    if (url.origin === location.origin && url.pathname.startsWith(prefix) && !url.searchParams.has("space")) {
+      url.searchParams.set("space", space);
+    }
+    return url.href;
+  };
+  document.body.addEventListener("htmx:configRequest", (event) => {
+    event.detail.headers["X-Transform-Space"] = space;
+  });
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (form.method === "dialog") return;
+    if (form.method === "get") {
+      if (!form.querySelector('input[name="space"]')) {
+        const field = Object.assign(document.createElement("input"), { type: "hidden", name: "space", value: space });
+        form.appendChild(field);
+      }
+      return;
+    }
+    const button = event.submitter;
+    if (button && button.hasAttribute("formaction")) {
+      button.formAction = withSpace(button.getAttribute("formaction"));
+    } else {
+      form.action = withSpace(form.getAttribute("action") || location.href);
+    }
+  }, true);
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest && event.target.closest("a[href]");
+    const href = link && link.getAttribute("href");
+    if (!href || href.startsWith("#") || href.startsWith("javascript:")) return;
+    link.href = withSpace(href);
+  }, true);
+})();
+</script>

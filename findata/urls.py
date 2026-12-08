@@ -9,6 +9,7 @@ from . import (
     rules_views,
     upload_views,
     views,
+    workspace_views,
 )
 
 app_name = "findata"
@@ -29,6 +30,11 @@ urlpatterns = [
     path("<int:pk>/changes/", browse_views.changes, name="changes"),
     path("<int:pk>/row-history/", browse_views.row_history, name="row_history"),
     path("uploads/", browse_views.recent_uploads, name="recent_uploads"),
+    path("workspaces/", workspace_views.workspaces, name="workspaces"),
+    path("workspaces/new/", workspace_views.workspace_new, name="workspace_new"),
+    path("workspaces/<int:pk>/rename/", workspace_views.workspace_rename, name="workspace_rename"),
+    path("workspaces/<int:pk>/delete/", workspace_views.workspace_delete, name="workspace_delete"),
+    path("workspaces/<int:pk>/done/", workspace_views.workspace_done, name="workspace_done"),
     path("<int:pk>/edits/row/", edit_views.row_form, name="edit_row"),
     path("<int:pk>/edits/delete/", edit_views.delete_rows, name="edit_delete"),
     path("<int:pk>/edits/set/", edit_views.set_column, name="edit_set"),

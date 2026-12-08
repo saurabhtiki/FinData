@@ -7,9 +7,10 @@
     <h1 class="card-title">Open this recipe?</h1>
     <p class="text-base-content/70">Its steps will run on the tables you have uploaded.{% if has_steps %} <b>Your current steps will be replaced.</b>{% endif %}</p>
     <div class="card-actions justify-end">
-      <a href="{% url 'transform_data:home' %}" class="btn btn-ghost">Cancel</a>
+      <a href="{% url 'transform_data:home' %}?space={{ space|urlencode }}" class="btn btn-ghost">Cancel</a>
       <button class="btn btn-primary" title="Run the recipe's steps on your tables">Open recipe</button>
     </div>
   </form>
 </div>
+{% include "transform_data/partials/space_script.html" %}
 {% endblock %}
