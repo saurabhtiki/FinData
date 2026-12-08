@@ -1,6 +1,9 @@
 {% extends base_template %}
 {% load humanize %}
 {% block title %}Transform data{% endblock %}
+{% comment %}This page shows its own messages (below the title, with ✕): a host frame that has a
+"messages" block must not show them a second time.{% endcomment %}
+{% block messages %}{% endblock %}
 {% block content %}
 {% if header_template %}{% include header_template %}{% endif %}
 {% if workspace %}{% include "transform_data/partials/workspace_bar.html" %}{% endif %}

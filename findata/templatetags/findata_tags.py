@@ -44,7 +44,7 @@ def company_tabs(context) -> dict:
     namespace, url_name = getattr(match, "namespace", ""), getattr(match, "url_name", "")
     if namespace == "transform_data":
         active = "" if in_run_space(request) else "transform"
-    elif url_name and url_name.startswith("workspace"):
+    elif namespace == "findata" and url_name.startswith("workspace"):
         active = "transform"
     else:
         active = "datasets"

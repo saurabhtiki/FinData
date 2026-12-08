@@ -26,6 +26,7 @@
     </form>
   </header>
   <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+    {% block messages %}{# a page that shows its own messages (Transform Data) empties this block #}
     {% if messages %}
       <div class="mb-4 space-y-2">
         {% for message in messages %}
@@ -33,6 +34,7 @@
         {% endfor %}
       </div>
     {% endif %}
+    {% endblock %}
     {% block content %}{% endblock %}
   </main>
 </body>

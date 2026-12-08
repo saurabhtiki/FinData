@@ -669,9 +669,23 @@ class TransformStore(DataStore):
 
     def add_company(self, frames: list[tuple[str, dict, pd.DataFrame]]) -> list[str]:
         """Add tables read from the host's own datasets (company_data.py): a list of
-        (table name wanted, its recipe source, its rows). A taken name gets _2, like the others."""
+        (table name wanted, its recipe source, its rows). A taken name gets _2, like the others.
+        Raises UploadRejected (nothing kept) when they don't fit in this user's memory."""
         names = []
         with self.lock:
+            adding = sum(int(frame.memory_usage(deep=True).sum()) for _, _, frame in frames)
+            needed = adding + self._frames_bytes(self.result)
+            if needed > self.memory_limit_bytes:
+                logger.warning(
+                    "Company data refused: needs %s MB, limit %s MB",
+                    needed // MB,
+                    self.memory_limit_bytes // MB,
+                )
+                raise UploadRejected(
+                    f"These tables need about {needed // MB:,} MB with the ones you have, more "
+                    f"than the {self.memory_limit_bytes // MB:,} MB allowed per user. Tick fewer "
+                    "datasets, or write a SELECT that keeps only the rows you need."
+                )
             for wanted, source, frame in frames:
                 name = suggest_frame_name(wanted, [*self.uploads, *self.result])
                 self.uploads[name] = NamedFrame(
@@ -1003,6 +1017,7 @@ class TransformStore(DataStore):
             self.uploads, self.result, self.steps, self.outcomes = {}, {}, [], []
             self._pending = self._pending_files = self._staged = None
             self.recipe_tables, self.host, self.rules = [], None, []
+            self.rule_notes, self.workspace_waiting = {}, []  # "Start over" clears them too
             self._ai_candidate = self.ai_proposal = None
             self.ai_shared = SharedAi()  # let go of the shared setup; the other stores keep it
             self.ai_chat, self.ai_ask_options = [], {}

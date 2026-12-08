@@ -20,6 +20,7 @@ It also turns a store into what is saved and back: the input tables go into a Du
 
 import logging
 import threading
+import weakref
 from dataclasses import dataclass, field
 from functools import wraps
 from importlib import import_module
@@ -226,10 +227,10 @@ def lock_for(path: Path) -> threading.Lock:
         return _file_locks.setdefault(str(path), threading.Lock())
 
 
-def save_tables(path: Path, store: TransformStore, saved: dict[str, int]) -> list[dict]:
+def save_tables(path: Path, store: TransformStore, saved: dict) -> list[dict]:
     """Write the store's input tables into the DuckDB file at `path`; only tables changed since
-    the last save (`saved`: table → id of the frame written, updated here). Returns the table
-    list for `state_of`."""
+    the last save (`saved`: table → a weak reference to the frame written, updated here; not
+    id(), which Python reuses once a frame is freed). Returns the table list for `state_of`."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with store.lock:
         uploads = list(store.uploads.values())
@@ -241,9 +242,10 @@ def save_tables(path: Path, store: TransformStore, saved: dict[str, int]) -> lis
         for number, table in enumerate(uploads, start=1):
             stored = f"t{number}"
             keep.add(stored)
-            if saved.get(stored) != id(table.frame) or stored not in names:
+            written = saved.get(stored)
+            if written is None or written() is not table.frame or stored not in names:
                 _write_table(duck, stored, table)
-                saved[stored] = id(table.frame)
+                saved[stored] = weakref.ref(table.frame)
             entries.append(
                 {
                     "name": table.name,

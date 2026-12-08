@@ -89,14 +89,19 @@ def open_for_host(
         return_hook=return_hook,
         add_data=not tables,
     )
-    store.start_for_host(
-        tables,
-        pipeline.steps if pipeline else [],
-        link,
-        recipe_tables=pipeline.tables if pipeline and not tables else None,
-        sources=sources,
-    )
-    store.rules = recipe_rules(recipe)  # the recipe's errors & flags
+    try:
+        store.start_for_host(
+            tables,
+            pipeline.steps if pipeline else [],
+            link,
+            recipe_tables=pipeline.tables if pipeline and not tables else None,
+            sources=sources,
+        )
+        store.rules = recipe_rules(recipe)  # the recipe's errors & flags
+    except Exception:  # leave no empty run behind: plain /transform/ opens own work again
+        registry.clear(request)
+        request.session.pop(SPACE_KEY, None)
+        raise
     if notice:
         messages.warning(request, notice)
     logger.info("Opened for %s with %s table(s)", host_name, len(tables))

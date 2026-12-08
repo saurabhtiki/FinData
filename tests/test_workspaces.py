@@ -185,10 +185,10 @@ def test_only_changed_tables_are_written_again(tmp_path):
     save_tables(tmp_path / "v1.duckdb", work, written)
     first = dict(written)
     save_tables(tmp_path / "v1.duckdb", work, written)
-    assert written == first
+    assert written["t1"] is first["t1"]  # not written again
     work.uploads["b"] = NamedFrame(name="b", frame=pd.DataFrame({"y": ["p"]}))
     tables = save_tables(tmp_path / "v1.duckdb", work, written)
-    assert [t["name"] for t in tables] == ["a", "b"] and written["t1"] == first["t1"]
+    assert [t["name"] for t in tables] == ["a", "b"] and written["t1"] is first["t1"]
     work.close()
 
 

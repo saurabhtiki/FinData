@@ -4,7 +4,7 @@
 A reusable Django add-on that **builds and keeps a financial database per company**, for financial
 controlling and analysis. Later, queries and dashboards (My Insights) read from it.
 
-Unlike Transform and My Insights (data only in memory), **FinData keeps data at rest** in PostgreSQL.
+Unlike My Insights and plain Transform (data in memory; under a company, Transform work can be kept as a saved workspace), **FinData keeps data at rest** in PostgreSQL.
 
 ```
 define datasets → upload files (CSV/Excel get a "Check rows" step: click the row that has the headers, how many bottom rows to skip; Transform Data's row picker, starting on last upload's pick) (or a SQL database, or another app's JSON API) → map columns (odd cells like N/A or - in a number or date column: pick blank, 0 or refuse) → check → preview changes → confirm → saved
@@ -62,6 +62,11 @@ FINDATA = {
     "GET_COMPANY": "myapp.hooks.current_company",  # request -> ("acme", "ACME Ltd") or None
     "LIST_COMPANIES": "myapp.hooks.my_companies",  # optional: request -> [("acme", "ACME Ltd"), ...]
     "CAN_EDIT_DEFINITIONS": None,  # optional: request -> bool (default: staff users)
+    "WORKSPACE_DIR": BASE_DIR / "data" / "workspaces",  # saved Transform workspaces (one folder per company)
+}
+TRANSFORM_DATA = {
+    # ...
+    "WORKSPACES": "findata.transform_workspaces",  # optional: saved workspaces with versions
 }
 ```
 
@@ -87,9 +92,7 @@ FINDATA = {
 18. Rules, the full set: all 23 My Insights checks in 5 groups, the My Insights picker and form look, AI set up right on Ask AI (shared with Transform), Notes for AI and a "Send sample rows" tick. Checks can read other data (another dataset, or another table on Transform) and re-run when it changes (done, `plan-phase-18.md`).
 19. Transform: "Reconcile two tables" step (key pairs, columns to reconcile, Total per key or Row by row, tolerance, Replace rows, special characters ignored), a summary card per pair and a "Download reconciliation" Excel file (done, `plan-phase-19.md`).
 20. Company tabs: [ Datasets ] [ Transform Data ] under each company, one set of Transform tables per company, and a "🏢 Company data" source that reads the company's datasets with no login (tick them, or write one SELECT checked by the rules' SQL guard); recipes read them again by name in the company open then (done, `plan-phase-20.md`).
-21. Saved Transform workspaces with versions (planning, `plan.md`). Also in this phase:
-    - **One space per browser tab**: a dataset's "Run recipe" opened in tab B must not catch edits made in tab A (today the run space is per session).
-    - **All four sources in the demo**: `demo/settings/base.py` `SOURCES = ("company", "file", "sql", "api")`, so 🏢 Company data, 📄 File, 🗄️ Database and 🌐 Web API all show (today only Company data and File).
+21. Saved Transform workspaces with versions (done, `plan.md`): a company's Transform Data tab lists named workspaces, saved by themselves after every change (one DuckDB file per version under `WORKSPACE_DIR`, details in PostgreSQL, passwords never saved). One editor at a time (frees itself after 30 minutes, or **Done editing**); others read-only. **+ New version** ("April") keeps steps, rules and notes, company data refills itself, files / passwords / keys are asked for; older versions are frozen, **Make current** picks the editable one. **⟳ Update data** reads inputs again with a before → after summary; **↶ Undo last update** keeps one copy. One space per browser tab (also a dataset's "Run recipe"). The demo shows all four sources.
 On hold: one recipe → several datasets.
 
 Every phase: plan → questions (grill-me) → user confirms → build → test.

@@ -61,6 +61,7 @@
     <li><a href="#edit">Edit or delete a dataset</a></li>
     <li><a href="#reconcile">Reconcile two tables</a></li>
     <li><a href="#company-data">Transform Data tab &amp; Company data</a></li>
+    <li><a href="#workspaces">Saved workspaces &amp; versions</a></li>
     <li><a href="#help">Common messages</a></li>
   </ol>
 </nav>
@@ -316,7 +317,7 @@
 
 <section id="company-data">
   <h2>Transform Data tab &amp; Company data</h2>
-  <p>Under each company there are two tabs: <b>Datasets</b> (your financial database) and <b>Transform Data</b> (load, clean and check data). Each company has its own Transform tables: work done under ACME does not show under Globex, and comes back when you switch to ACME again (until you log out).</p>
+  <p>Under each company there are two tabs: <b>Datasets</b> (your financial database) and <b>Transform Data</b> (load, clean and check data). The tab opens on the company's <a href="#workspaces">workspaces</a>: saved pieces of work, e.g. “Bank recon”. Work done under ACME never shows under Globex.</p>
   <p>On Transform Data, <b>🏢 Company data</b> reads this company's own datasets, with no login. Nothing in them is changed.</p>
   <ol class="steps">
     <li>Tick the datasets, e.g. <code>☑ Payments · Transaction · 120 rows</code>, then <b class="btn">Load</b>. Each loads as a table with the same name and the column names you know (“Invoice No”, “Amount”).</li>
@@ -327,6 +328,32 @@
   <p class="ex">Tick Payments, upload the bank statement, then Reconcile two tables: Payments ↔ bank.</p>
   <p>A recipe remembers “Payments from company data”. Run it again and it reads fresh rows from the company open <em>then</em>: an ACME recipe run under Globex reads Globex's Payments. If that dataset is gone or renamed you see “Payments is no longer a dataset in Globex — pick another table for it”; press <b class="btn">🏢 Pick a dataset</b> in “This recipe needs” and choose one to use in its place.</p>
   <div class="tip">At most 500,000 rows per dataset or SELECT. Anyone who can open the company can read its data here, including view-only users.</div>
+</section>
+
+<section id="workspaces">
+  <h2>Saved workspaces &amp; versions</h2>
+  <p>A <b>workspace</b> keeps one job of Transform work, e.g. “Bank recon”: its tables, steps, errors &amp; flags and notes for AI. Every change is saved by itself (the bar shows <b>Saved ✓ 10:42</b>). There is no Save button: close the tab any time, and the work is there tomorrow, until someone deletes it.</p>
+  <ol class="steps">
+    <li>Transform Data tab → <b class="btn">+ New workspace</b> → type a name, e.g. <code>Bank recon</code> → <b class="btn">Create and open</b>.</li>
+    <li>Add data and steps as usual, e.g. tick 🏢 Payments, upload the bank file, add <b>Reconcile two tables</b>.</li>
+    <li>Next time, click <b>Bank recon</b> in the list: the tables and steps are back as you left them.</li>
+  </ol>
+  <h3>One person edits at a time</h3>
+  <p>The first person to open a workspace can change it. Others see <b>🔒 Read-only: Priya is editing since 10:40</b>: they can look and download, not change. Press <b class="btn">Done editing</b> to free it at once; otherwise it frees itself after 30 minutes without a click. People who may only view the company always open it read-only.</p>
+  <p>Each browser tab keeps its own workspace: “Bank recon” in one tab and “GST check” in another never mix.</p>
+  <h3>A new version each month</h3>
+  <p>Open the version menu by the name (<b class="btn">Version 1 ▾</b>) → <b>+ New version…</b> → type e.g. <code>April</code>. The new version has the same steps, errors &amp; flags and notes, and each table waits for April's data:</p>
+  <ul>
+    <li>🏢 <b>Company data</b> fills itself at once (fresh rows).</li>
+    <li>🌐 <b>Web API</b> with no key fills itself too.</li>
+    <li>📄 <b>File</b>, 🗄️ <b>Database</b> (password) and an API that needs a key: you are taken to <b>⟳ Update data</b> to add them. A table shows <b>waiting for data</b> until then.</li>
+  </ul>
+  <p>The older versions are <b>🧊 Frozen</b>: kept exactly as they were, read-only. To work on one again, open it from the menu and press <b class="btn">Make current</b> (the current one is frozen; nothing is deleted).</p>
+  <h3>⟳ Update data and ↶ Undo</h3>
+  <p><b class="btn">⟳ Update data</b> reads fresh data into the current version. Upload a new file for each 📄 file (leave it empty to keep the data you have), and tick <b>Refresh</b> for company data, a database or an API. Each table is read the same way as last time (same sheet, header row and fixes). The steps and errors &amp; flags run again, and you see before → after:</p>
+  <p class="ex">Data updated. bank: 1,200 → 1,260 rows · Errors: 0 → 0 · Flags: 14 → 9</p>
+  <p><b class="btn">↶ Undo last update</b> puts back the data from before the last update (one step back). Steps and rules you changed since stay as they are.</p>
+  <div class="tip">Passwords and API keys are never saved: type them each time you update. Deleting a workspace asks you to type its name, and deletes every version. The company's datasets are never touched.</div>
 </section>
 
 <section id="help">
@@ -340,6 +367,9 @@
     <tr><td>No company shown</td><td>You are not linked to a company. Ask your administrator.</td></tr>
     <tr><td>No Upload button / no New dataset</td><td>You do not have the permission. Ask your administrator.</td></tr>
     <tr><td>Database tab says no server is saved</td><td>Ask your administrator to add a Connection.</td></tr>
+    <tr><td>"🔒 Read-only: … is editing"</td><td>Someone else has the workspace open. Wait for them to press Done editing (or 30 minutes), or look and download meanwhile.</td></tr>
+    <tr><td>"🧊 Frozen"</td><td>An older version. Go to the current version, or press Make current to change this one.</td></tr>
+    <tr><td>"Workspaces are not set up"</td><td>Ask your administrator to set FINDATA["WORKSPACE_DIR"].</td></tr>
   </table>
 </section>
 

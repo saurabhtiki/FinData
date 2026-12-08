@@ -282,12 +282,12 @@ def upload(request):
     if "file" not in conf.get("SOURCES"):
         logger.info("Upload refused: the file source is switched off")
         messages.error(request, "Uploading files is switched off on this site.")
-        return _home(request, request)
+        return _home(request)
     try:
         registry.check_capacity()
     except ServerBusy as error:
         messages.error(request, str(error))
-        return _home(request, request)
+        return _home(request)
     handler = MemoryOnlyUploadHandler(
         request,
         max_file_bytes=core_conf.get("MAX_FILE_MB") * MB,
@@ -675,6 +675,7 @@ def company_list(request):
         return switched_off
     host = company_data.provider()
     if host is None:
+        logger.info("Company data list refused: not set up")
         return _source_error(request, "Company data is not set up on this site.")
     try:
         found = host.datasets(request)
@@ -731,7 +732,10 @@ def company_load(request):
             request, "These datasets could not be read (an unexpected value). Try fewer."
         )
     store = _store(request, create=True)
-    names = store.add_company(frames)
+    try:
+        names = store.add_company(frames)
+    except UploadRejected as error:  # logged where it is raised
+        return _source_error(request, str(error))
     messages.success(request, _loaded_message(store, "Company data", names))
     return _hx_home(request, names[-1])
 
@@ -755,7 +759,10 @@ def _load_company_tables(request, store: TransformStore, pipeline) -> list[str]:
             logger.exception("Company data: reading %s for a recipe failed", table.name)
             warnings.append(f"“{table.name}” could not be read from company data. Try again.")
     if frames:
-        store.add_company(frames)
+        try:
+            store.add_company(frames)
+        except UploadRejected as error:  # logged where it is raised
+            warnings.append(str(error))
     return warnings
 
 
@@ -769,14 +776,14 @@ def remove_table(request):
             messages.success(request, f"Removed “{name}”.")
         except StepRefused as error:  # logged where it is raised
             messages.error(request, str(error))
-    return _home(request, request)
+    return _home(request)
 
 
 @require_POST
 def start_over(request):
     registry.clear(request)
     messages.success(request, "Everything was cleared. Upload a file to start again.")
-    return _home(request, request)
+    return _home(request)
 
 
 # ---------- steps ----------
@@ -898,7 +905,7 @@ def step_save(request):
     """Add the step (or replace the last one). On a problem, redraw the form with it."""
     store = _store(request)
     if store is None:
-        return _hx_home(request, request)
+        return _hx_home(request)
     operation = request.POST.get("operation", "")
     try:
         get_operation(operation)
@@ -929,7 +936,7 @@ def step_undo(request):
     if store is not None and store.steps:
         store.undo_last()
         messages.success(request, "The last step was removed.")
-    return _home(request, request)
+    return _home(request)
 
 
 @require_POST
@@ -938,7 +945,7 @@ def steps_clear(request):
     if store is not None:
         store.clear_steps()
         messages.success(request, "All steps were removed. Your uploaded tables are unchanged.")
-    return _home(request, request)
+    return _home(request)
 
 
 @require_POST
@@ -1034,7 +1041,7 @@ def _ai_view(view):
 def ai_dialog(request):
     """Dialog body: the saved AI settings, or the form to set them (?change=1)."""
     if not request.headers.get("HX-Request"):
-        return _home(request, request)
+        return _home(request)
     off = _ai_off(request)
     if off:
         return off
@@ -1381,7 +1388,7 @@ def ai_accept(request):
     if store is None:
         logger.info("AI steps not added: the data was cleared")
         messages.error(request, "Your data was cleared. Upload it again.")
-        return _hx_home(request, request)
+        return _hx_home(request)
     try:
         outcomes = store.accept_ai(request.POST.get("proposal_id", ""))
     except (AiFailed, StepRefused) as error:
@@ -1403,7 +1410,7 @@ def download(request):
     if store is None or not store.result:
         logger.info("Download refused: no tables")
         messages.error(request, "There is nothing to download yet. Upload a file first.")
-        return _home(request, request)
+        return _home(request)
     names = request.GET.getlist("tables")
     file_format = request.GET.get("format", "xlsx")
     try:
@@ -1417,7 +1424,7 @@ def download(request):
     except TransformExportError as error:
         logger.info("Download refused: %s", error)
         messages.error(request, str(error))
-        return _home(request, request)
+        return _home(request)
     file_name = (names[0] if len(names) == 1 else "transformed data").replace('"', "")
     response = HttpResponse(payload, content_type=content_type)
     response["Content-Disposition"] = content_disposition_header(True, f"{file_name}.{suffix}")
@@ -1432,20 +1439,20 @@ def reconcile_download(request):
     if store is None:
         logger.info("Reconciliation download refused: no data")
         messages.error(request, "Your data was cleared. Upload it again.")
-        return _home(request, request)
+        return _home(request)
     step = request.GET.get("step", "")
     if not step.isdecimal():
         logger.info("Reconciliation download refused: bad step %r", step)
         messages.error(
             request, "That isn't a step number. Show the reconciled table and try again."
         )
-        return _home(request, request)
+        return _home(request)
     try:
         file_name, payload = downloads.reconcile_excel(store, int(step))
     except TransformExportError as error:
         logger.info("Reconciliation download refused: %s", error)
         messages.error(request, str(error))
-        return _home(request, request)
+        return _home(request)
     response = HttpResponse(
         payload, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
@@ -1464,7 +1471,7 @@ def recipe_save(request):
     if store is None or not store.steps:
         logger.info("Recipe save refused: no steps")
         messages.error(request, "Add at least one step before saving a recipe.")
-        return _home(request, request)
+        return _home(request)
     name = request.POST.get("name", "").strip() or "recipe"
     recipe = downloads.recipe_dict(store, name)
     hook = conf.get("RECIPE_SAVE")
@@ -1476,7 +1483,7 @@ def recipe_save(request):
             messages.error(request, f"The recipe could not be saved ({error}).")
         else:
             messages.success(request, message or f"Saved recipe “{name}”.")
-        return _home(request, request)
+        return _home(request)
     response = HttpResponse(
         json.dumps(recipe, ensure_ascii=False, indent=2), content_type="application/json"
     )
@@ -1492,21 +1499,21 @@ def recipe_load(request):
     if store is None or not store.uploads and company_data.provider() is None:
         logger.info("Recipe load refused: no tables")
         messages.error(request, "Upload your data files first, then load the recipe.")
-        return _home(request, request)
+        return _home(request)
     if uploaded is None:
         logger.info("Recipe load refused: no file")
         messages.error(request, "Choose a recipe file (.json).")
-        return _home(request, request)
+        return _home(request)
     if uploaded.size > conf.get("RECIPE_MAX_KB") * 1024:
         logger.info("Recipe load refused: %s bytes", uploaded.size)
         messages.error(request, f"A recipe file must be under {conf.get('RECIPE_MAX_KB')} KB.")
-        return _home(request, request)
+        return _home(request)
     try:
         text = uploaded.read().decode("utf-8-sig")
     except UnicodeDecodeError:
         logger.info("Recipe load refused: not UTF-8")
         messages.error(request, "This recipe file is not UTF-8 text.")
-        return _home(request, request)
+        return _home(request)
     return _apply_recipe(request, store, text)
 
 
@@ -1533,13 +1540,13 @@ def recipe_open(request):
     if store is None or not store.uploads and company_data.provider() is None:
         logger.info("Recipe open refused: no tables")
         messages.error(request, "Upload your data files first, then open the recipe.")
-        return _home(request, request)
+        return _home(request)
     try:
         recipe = import_string(hook)(request, request.POST.get("id", ""))
     except Exception as error:  # the host's own code
         logger.exception("RECIPE_LOAD hook failed")
         messages.error(request, f"The recipe could not be opened ({error}).")
-        return _home(request, request)
+        return _home(request)
     return _apply_recipe(request, store, json.dumps(recipe))
 
 
@@ -1566,14 +1573,14 @@ def _apply_recipe(request, store: TransformStore, text: str):
     except PipelineStorageError as error:
         logger.info("Recipe refused: %s", error)
         messages.error(request, str(error))
-        return _home(request, request)
+        return _home(request)
     gone = _load_company_tables(request, store, pipeline)
     for warning in gone:
         messages.warning(request, warning)
     if not store.uploads and not gone:  # a gone dataset: the page offers to pick another
         logger.info("Recipe refused: no tables")
         messages.error(request, "Upload your data files first, then load the recipe.")
-        return _home(request, request)
+        return _home(request)
     missing = downloads.missing_tables(store, pipeline)
     try:
         store.load_steps(pipeline.steps)
@@ -1581,7 +1588,7 @@ def _apply_recipe(request, store: TransformStore, text: str):
         logger.info("Recipe could not run: %s", error)
         messages.error(request, f"This recipe can't be used: {error}")
         store.clear_steps()
-        return _home(request, request)
+        return _home(request)
     store.recipe_tables = list(pipeline.tables)  # after load_steps: shown until all are here
     store.rules = downloads.recipe_rules(text)  # the recipe's errors & flags replace these
     if missing:
@@ -1620,7 +1627,7 @@ def host_return(request):
     if host is None or not hook:
         logger.info("Host return refused: no host link (or no RETURN_HOOK)")
         messages.error(request, "This page was not opened from another app (or it timed out).")
-        return _home(request, request)
+        return _home(request)
     names = [name for name in dict.fromkeys(request.POST.getlist("output")) if name]
     if not host.several:
         names = names[:1]
@@ -1631,7 +1638,7 @@ def host_return(request):
             request,
             "Tick at least one table to send." if host.several else "Pick the table to use.",
         )
-        return _home(request, request)
+        return _home(request)
     first = picked[0].name
     failed = store.failed
     if failed is not None:

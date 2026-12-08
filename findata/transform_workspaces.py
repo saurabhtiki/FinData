@@ -18,10 +18,13 @@ the way they were read; the data before it stays in v1.undo.duckdb for "Undo las
 import hashlib
 import logging
 import os
+import re
 import shutil
+import weakref
 from datetime import timedelta
 from pathlib import Path
 
+import duckdb
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
@@ -30,6 +33,7 @@ from django.utils.formats import date_format
 from . import company as companies
 from . import conf
 from .core.loading import UploadRejected
+from .core.store import ServerBusy
 from .models import Workspace, WorkspaceVersion
 from .transform.engine.workspace import NamedFrame, name_key
 from .transform.inputs import FILE_TYPES, InputFailed, read_inputs, secret_slots
@@ -49,6 +53,10 @@ from .transform.workspaces import (
 
 logger = logging.getLogger(__name__)
 
+BUSY = (
+    "The saved copy is busy just now (it may be being saved by someone else). Try again in a "
+    "moment."
+)
 LOCK_MINUTES = 30
 FROZEN = "this is an older version, kept as it was (make it current to change it)"
 TOUCH_SECONDS = 30  # the lock's time is written at most this often
@@ -106,6 +114,20 @@ def lock_fresh(workspace: Workspace, now=None) -> bool:
     )
 
 
+def holds(request, workspace: Workspace) -> bool:
+    """This browser holds the lock, or the same signed-in user does from an older session
+    (a new login changes the session key: the user must not be locked out by themselves)."""
+    if workspace.lock_session and workspace.lock_session == browser_of(request):
+        return True
+    user = getattr(request, "user", None)
+    return bool(
+        user is not None
+        and user.is_authenticated
+        and workspace.lock_by
+        and workspace.lock_by == user.get_username()
+    )
+
+
 def editing_text(workspace: Workspace) -> str:
     """ "Priya is editing it (last click 10:40)"."""
     when = date_format(timezone.localtime(workspace.lock_at), "H:i")
@@ -147,9 +169,18 @@ def open_workspace(request, workspace_id: int, store) -> Opened:
     read_only = FROZEN if frozen else _lock(request, workspace)
     stamp = (version.pk, version.saved_at)
     if getattr(store, "workspace_stamp", None) != stamp:
-        frames = load_tables(version_file(version), version.state)
+        from .transform.state import registry
+
+        try:
+            registry.check_capacity()  # the tables are about to come into memory
+            frames = load_tables(version_file(version), version.state)
+        except ServerBusy as error:
+            raise WorkspaceGone(str(error)) from error
+        except (duckdb.Error, OSError) as error:
+            logger.exception("Workspace %s: saved copy not read", workspace.pk)
+            raise WorkspaceGone(BUSY) from error
         restore(store, frames, version.state)
-        store.workspace_saved = {name: id(frame) for name, frame in frames.items()}
+        store.workspace_saved = {name: weakref.ref(frame) for name, frame in frames.items()}
         store.workspace_stamp = stamp
         logger.info("Workspace %s (%s) opened from its saved copy", workspace.pk, version.name)
     edits = not read_only
@@ -205,7 +236,7 @@ def _lock(request, workspace: Workspace) -> str:
     mine, now = browser_of(request), timezone.now()
     with transaction.atomic():
         held = Workspace.objects.select_for_update().get(pk=workspace.pk)
-        if held.lock_session != mine and lock_fresh(held, now):
+        if not holds(request, held) and lock_fresh(held, now):
             workspace.lock_by, workspace.lock_at = held.lock_by, held.lock_at
             return editing_text(held)
         stale = held.lock_at is None or now - held.lock_at > timedelta(seconds=TOUCH_SECONDS)
@@ -253,13 +284,16 @@ def create(request, company_key: str, name: str) -> Workspace:
 
 def delete(request, workspace: Workspace) -> None:
     """The workspace, its versions and its files."""
-    place = workspace_folder(workspace)
+    place = workspace_folder(workspace) if folder() is not None else None
     pk, name = workspace.pk, workspace.name
     workspace.delete()
-    shutil.rmtree(place, ignore_errors=True)
+    if place is not None:
+        shutil.rmtree(place, ignore_errors=True)
     from .transform.state import SESSION_KEY, registry
 
-    registry.discard(request.session.pop(f"{SESSION_KEY}:w{pk}", None))
+    spaces = re.compile(rf"^{SESSION_KEY}:w{pk}(v\d+)?$")
+    for key in [key for key in list(request.session.keys()) if spaces.match(key)]:
+        registry.discard(request.session.pop(key, None))
     logger.info("Workspace %s %r deleted by %s", pk, name, user_name(request))
 
 
@@ -442,7 +476,8 @@ def undo_update(request, workspace: Workspace, version: WorkspaceVersion) -> Non
 
 def release(request, workspace: Workspace) -> bool:
     """Done editing: free the lock when this browser holds it."""
-    freed = Workspace.objects.filter(pk=workspace.pk, lock_session=browser_of(request)).update(
-        lock_session="", lock_by="", lock_at=None
-    )
-    return bool(freed)
+    held = Workspace.objects.filter(pk=workspace.pk).first()
+    if held is None or not held.lock_session or not holds(request, held):
+        return False
+    Workspace.objects.filter(pk=workspace.pk).update(lock_session="", lock_by="", lock_at=None)
+    return True

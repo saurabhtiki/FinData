@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 20 done: [ Datasets ] [ Transform Data ] tabs per company, "🏢 Company data" source (tick datasets or own SELECT, no login), recipes replay by name. Review fixes done. 2,093 normal + 22 e2e tests pass. Next: Phase 21 plan (saved workspaces).
+Phase 21 done: saved Transform workspaces per company (auto-save, one per browser tab, edit lock), versions (+ New version, frozen, Make current), ⟳ Update data with before → after, ↶ Undo. Review fixes done. 2,146 normal + 23 e2e tests pass. Next: Phase 22 plan.

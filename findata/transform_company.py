@@ -86,6 +86,9 @@ def _labels(dataset: Dataset) -> dict[str, str]:
         label = wanted.get(stored) or stored
         if label.casefold() in taken:
             label = stored
+        base, number = label, 2
+        while label.casefold() in taken:  # the stored name is taken too: "total_2", "total_3" …
+            label, number = f"{base}_{number}", number + 1
         labels[stored] = label
         taken.add(label.casefold())
     return labels
@@ -144,9 +147,10 @@ def query(request, select: str, max_rows: int) -> pd.DataFrame:
         named = {}
         for dataset in datasets:
             sources._load_table(duck, dataset, required=False)
+            labels = _labels(dataset)
             columns = ", ".join(
-                f"{sqlguard.quote(stored)} AS {sqlguard.quote(_labels(dataset)[stored])}"
-                for stored, _ in sources.own_columns(dataset)
+                f"{sqlguard.quote(stored)} AS {sqlguard.quote(label)}"
+                for stored, label in labels.items()
             )
             named[dataset.name] = f"SELECT {columns} FROM t{dataset.pk}"
         sqlguard.lock(duck)

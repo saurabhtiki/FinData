@@ -8,6 +8,7 @@ carries it on every click.
 import logging
 from urllib.parse import urlencode
 
+import duckdb
 from django.contrib import messages
 from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect, render
@@ -125,6 +126,7 @@ def workspaces(request):
 @company_required(upload=True)
 def workspace_new(request):
     if saved.folder() is None:
+        logger.info("New workspace refused: WORKSPACE_DIR is not set")
         messages.error(request, saved.NOT_SET_UP)
         return redirect("findata:workspaces")
     name, problem = _clean_name(request)
@@ -161,7 +163,7 @@ def workspace_delete(request, pk: int):
         logger.info("Workspace %s delete refused: name typed wrong", pk)
         messages.error(request, f"Type “{workspace.name}” to delete it. Nothing was deleted.")
         return redirect("findata:workspaces")
-    if saved.lock_fresh(workspace) and workspace.lock_session != saved.browser_of(request):
+    if saved.lock_fresh(workspace) and not saved.holds(request, workspace):
         logger.info("Workspace %s delete refused: being edited", pk)
         messages.error(request, f"Can't delete it now: {saved.editing_text(workspace)}.")
         return redirect("findata:workspaces")
@@ -221,6 +223,10 @@ def workspace_version_new(request, pk: int):
     except WorkspaceGone as error:
         logger.info("Workspace %s new version refused: %s", pk, error)
         messages.error(request, str(error))
+        return redirect(open_url(workspace))
+    except (duckdb.Error, OSError):  # another server process holds the file
+        logger.exception("Workspace %s new version: saved copy busy", pk)
+        messages.error(request, saved.BUSY)
         return redirect(open_url(workspace))
     messages.success(
         request,
@@ -313,6 +319,7 @@ def workspace_update(request, pk: int):
         chosen, files, problems = _chosen(request, inputs)
         if problems:
             for problem in problems:
+                logger.info("Workspace %s update refused: %s", pk, problem)
                 messages.error(request, problem)
         elif not chosen:
             messages.info(request, "Nothing to update: tick Refresh or add a new file.")
@@ -322,6 +329,9 @@ def workspace_update(request, pk: int):
             except (saved.UpdateFailed, WorkspaceGone) as error:
                 logger.info("Workspace %s update failed: %s", pk, error)
                 messages.error(request, f"Nothing was changed: {error}")
+            except (duckdb.Error, OSError):  # another server process holds the file
+                logger.exception("Workspace %s update: saved copy busy", pk)
+                messages.error(request, f"Nothing was changed: {saved.BUSY}")
             else:
                 messages.success(request, f"Data updated. {summary}")
                 for warning in warnings:
@@ -392,6 +402,9 @@ def workspace_undo(request, pk: int):
     except (saved.UpdateFailed, WorkspaceGone) as error:
         logger.info("Workspace %s undo refused: %s", pk, error)
         messages.error(request, str(error))
+    except (duckdb.Error, OSError):  # another server process holds the file
+        logger.exception("Workspace %s undo: saved copy busy", pk)
+        messages.error(request, saved.BUSY)
     else:
         messages.success(request, "The data from before the last update is back.")
     return redirect(open_url(workspace))

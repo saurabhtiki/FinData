@@ -74,7 +74,7 @@ def rule_new(request):
     except RuleError as error:
         logger.info("Transform rule page refused: %s", error)
         messages.error(request, str(error))
-        return _home(request, request)
+        return _home(request)
     context = {
         "base_template": conf.get("BASE_TEMPLATE"),
         "dataset": target,
@@ -154,7 +154,7 @@ def rule_remove(request):
     if gone is None:
         logger.info("Transform rule remove refused: no such rule")
         messages.error(request, "That rule is already gone.")
-        return _home(request, request)
+        return _home(request)
     logger.info("Transform rule %r removed", gone["name"])
     messages.success(request, f"Removed the rule “{gone['name']}”.")
     return _home(request, gone["table"])
