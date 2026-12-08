@@ -77,7 +77,9 @@ def test_only_checked_filter_lines_are_saved(acme, loaded):
                         {"column": "voucher_no", "op": "eq", "value": "V1"}]}  # fmt: skip
     assert save_check(acme, loaded, form).status_code == 204
     saved = Rule.objects.get().check_form["filters"]
-    assert saved == [{"column": "voucher_no", "op": "eq", "value": "V1"}]
+    assert saved == [
+        {"column": "voucher_no", "op": "eq", "value": "V1", "value2": "", "any": False}
+    ]
 
 
 def test_an_odd_test_already_saved_is_not_put_in_the_page(acme, loaded):

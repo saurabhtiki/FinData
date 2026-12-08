@@ -1,7 +1,7 @@
 {% comment %}One ready-made check's form. Preview builds the SQL and shows what it finds. Picking "Other data"
 loads the form again (with what is typed so far) so its columns can be offered.{% endcomment %}
-<form class="flex flex-col gap-4" hx-post="{{ rule_urls.preview }}" hx-target="#rule-preview" hx-include="#rule-carry"
-  x-data="{ state: {{ choice_state }}, kinds: {{ column_kinds }}, busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+<form class="flex flex-col gap-4" hx-post="{{ rule_urls.preview }}" hx-target="#rule-preview" hx-include="#rule-carry, #rule-name"
+  x-data="{ state: {{ choice_state }}, kinds: {{ column_kinds }}, busy: false }" @htmx:before-request="if ($event.target === $el) busy = true" @htmx:after-request="if ($event.target === $el) busy = false">
   <input type="hidden" name="source" value="check">
   <input type="hidden" name="check_kind" value="{{ check.kind }}">
   {% if fields %}
@@ -32,16 +32,19 @@ loads the form again (with what is typed so far) so its columns can be offered.{
     {% elif item.kind == "text" %}
       <input name="{{ item.name }}" value="{{ row.value }}" maxlength="300" class="input input-sm w-full" placeholder="{{ item.placeholder }}" title="{{ item.help|default:item.label }}">
     {% elif item.kind == "formula" %}
-      <div class="flex flex-col gap-1" x-data>
-        <input name="{{ item.name }}" x-ref="formula" value="{{ row.value }}" maxlength="2000" class="input input-sm w-full font-mono" placeholder="{{ item.placeholder }}" title="{{ item.help }}">
-        <div class="flex flex-wrap items-center gap-1 text-xs">
-          {% if row.starters %}<span class="text-base-content/60">Start with:</span>{% endif %}
-          {% for text in row.starters %}<button type="button" class="badge badge-outline badge-sm cursor-pointer" data-text="{{ text }}" @click="$refs.formula.value = $el.dataset.text; $refs.formula.focus()" title="Put this in the box, then change it">{{ text }}</button>{% endfor %}
+      {# My Insights' Should equal box: starters, chips (columns, signs, functions), live check, IF / SWITCH builders #}
+      <div class="space-y-3 rounded-box border border-base-300 p-3" x-data="formulaBox()" data-formula-box>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs text-base-content/70">Start from:</span>
+          {% for label, text, tip in row.starters %}<button type="button" class="btn btn-xs" data-text="{{ text }}" @click="fill($el.dataset.text)" title="{{ tip }}">{{ label }}</button>{% endfor %}
         </div>
-        <div class="flex max-h-16 flex-wrap items-center gap-1 overflow-y-auto text-xs" aria-label="Columns for the formula">
-          <span class="text-base-content/60">Add a column:</span>
-          {% for name in row.names %}<button type="button" class="badge badge-ghost badge-sm cursor-pointer" data-text="[{{ name }}]" @click="$refs.formula.value = ($refs.formula.value + ' ' + $el.dataset.text).trim(); $refs.formula.focus()" title="Add [{{ name }}] to the formula">{{ name }}</button>{% endfor %}
-        </div>
+        <textarea name="{{ item.name }}" x-ref="box" rows="2" maxlength="2000" spellcheck="false" class="textarea w-full font-mono"
+          placeholder="e.g. [Amount] + [Tax]   or   [Bill date] + 30" @keydown.tab="tabToBlank($event)"
+          hx-post="{{ rule_urls.formula_check }}" hx-trigger="load, input changed delay:400ms, change from:closest form" hx-include="closest form"
+          hx-target="next .formula-verdict" hx-swap="innerHTML" hx-sync="this:replace"
+          title="{{ item.help }} Tab jumps to the next [blank].">{{ row.value }}</textarea>
+        <div class="formula-verdict min-h-5" aria-live="polite"></div>
+        {% include "transform_data/partials/formula_helpers.html" with formula_chips=row.chips signs=row.signs functions=row.functions kinds=row.kinds columns=row.columns %}
       </div>
     {% elif item.kind == "other_dataset" %}
       <select name="{{ item.name }}" class="select select-sm w-full" title="{{ item.help|default:item.label }}"
@@ -78,42 +81,55 @@ loads the form again (with what is typed so far) so its columns can be offered.{
   {% endif %}
 
   {{ filter_config|json_script:"check-filter-config" }}
-  <fieldset class="rounded-box bg-base-200 p-3" aria-label="{{ filter_label }}"
-    x-data="{ config: JSON.parse(document.getElementById('check-filter-config').textContent), rows: [], next: 0,
-              init() { this.rows = this.config.rows.map((row) => ({ ...row, id: this.next++ })) },
-              add() { if (this.rows.length < this.config.max) this.rows.push({ id: this.next++, column: '', op: 'eq', value: '' }) },
-              remove(row) { this.rows.splice(this.rows.indexOf(row), 1) },
-              needsValue(row) { return row.op !== 'blank' && row.op !== 'not_blank' } }"
-    {% if filter_label != "Only rows where" %}x-init="if (!rows.length) add()"{% endif %}>
+  {# Two boxes, as in My Insights: every line of "All of these must match", and one line of "Any one of these" #}
+  <fieldset class="rounded-box bg-base-200 p-3" aria-label="{{ filter_label }}" x-data="checkFilters('check-filter-config')"
+    {% if filter_label != "Only rows where" %}x-init="$nextTick(() => { if (!rows.length) add(false) })"{% endif %}>
     <div class="mb-1 flex flex-wrap items-center gap-2 text-sm">
       {% if filter_label == "Only rows where" %}
-      <span class="font-medium" title="Check only the rows that pass every test, e.g. Status is Open and Amount is more than 10000">Only rows where…</span>
-      <span class="text-base-content/50">(optional, every test must match)</span>
+      <span class="font-medium" title="Check only the rows that pass these tests, e.g. Status is Open and Amount is more than 10000">Only rows where…</span>
+      <span class="text-base-content/50">(optional)</span>
       {% else %}
-      <span class="font-medium" title="Each row that passes every test is found, e.g. Amount is more than 20000 and Mode is Cash">{{ filter_label }}…</span>
-      <span class="text-base-content/50">(at least one test; every test must match)</span>
+      <span class="font-medium" title="Each row that passes these tests is found, e.g. Amount is more than 20000 and Mode is Cash">{{ filter_label }}…</span>
+      <span class="text-base-content/50">(at least one test)</span>
       {% endif %}
+      <span class="ml-auto text-xs text-base-content/50" x-show="rows.length" x-text="rows.length + ' of ' + max + ' tests'"></span>
     </div>
-    <ul class="flex flex-col gap-1">
-      <template x-for="row in rows" :key="row.id">
-        <li class="flex flex-wrap items-center gap-2 rounded-field bg-base-100 px-2 py-1 text-sm">
-          <select name="filter_column" x-model="row.column" class="select select-xs w-auto max-w-56" aria-label="Column" title="The column to test">
-            <option value="">— column —</option>
-            <template x-for="column in config.columns" :key="column.name"><option :value="column.name" x-text="column.label" :selected="column.name === row.column"></option></template>
-          </select>
-          <select name="filter_op" x-model="row.op" class="select select-xs w-auto" aria-label="Test" title="How to test it">
-            <template x-for="op in config.ops" :key="op[0]"><option :value="op[0]" x-text="op[1]" :selected="op[0] === row.op"></option></template>
-          </select>
-          <input name="filter_value" x-model="row.value" x-show="needsValue(row)" class="input input-xs w-44" aria-label="Value" placeholder="value"
-            title="Dates like 2026-04-01; numbers with or without commas">
-          <button type="button" class="btn btn-ghost btn-xs btn-square ml-auto" @click="remove(row)" title="Remove this test" aria-label="Remove">✕</button>
-        </li>
-      </template>
-    </ul>
-    <p class="text-xs text-base-content/60" x-show="!rows.length">No tests: every row is checked. Press “+ Add a test”, e.g. Status is Open.</p>
-    <button type="button" class="btn btn-xs mt-2" @click="add()" :disabled="rows.length >= config.max"
-      :title="rows.length >= config.max ? 'At most ' + config.max + ' tests' : 'Add a test every checked row must pass'">+ Add a test</button>
-    <span class="ml-2 text-xs text-base-content/50" x-show="rows.length" x-text="rows.length + ' of ' + config.max"></span>
+    <template x-for="any in [false, true]" :key="String(any)">
+      <div class="mt-2 first:mt-0" x-show="!any || rows.length">
+        <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-base-content/60"
+          :title="any ? 'At least one test here must pass (OR), e.g. Phone is blank or Email is blank' : 'Every test here must pass (AND), e.g. Status is Open and City is Pune'"
+          x-text="any ? 'Any one of these' : 'All of these must match'"></p>
+        <ul class="flex flex-col gap-1">
+          <template x-for="row in inGroup(any)" :key="row.id">
+            <li class="flex flex-wrap items-center gap-2 rounded-field bg-base-100 px-2 py-1 text-sm">
+              <input type="hidden" name="filter_group" :value="row.any ? 'any' : 'all'">
+              <select name="filter_column" x-model="row.column" @change="changed(row)" class="select select-xs w-auto max-w-56" aria-label="Column" title="The column to test; the tests change with it (text, number, date)">
+                <option value="">— column —</option>
+                <template x-for="column in columns" :key="column.name"><option :value="column.name" x-text="column.label" :selected="column.name === row.column"></option></template>
+              </select>
+              <select name="filter_op" x-model="row.op" class="select select-xs w-auto" aria-label="Test" title="How to test it">
+                <template x-for="op in opsFor(row)" :key="op[0]"><option :value="op[0]" x-text="op[1]" :selected="op[0] === row.op"></option></template>
+              </select>
+              <input name="filter_value" x-model="row.value" x-show="needsValue(row)" :type="inputType(row)" class="input input-xs w-44" aria-label="Value" :placeholder="placeholder(row)"
+                title="For “is one of”, separate the values with commas. Put a value that has a comma in double quotes, e.g. Pune, &quot;Mumbai, West&quot;. Text tests ignore capitals.">
+              <input name="filter_value2" x-model="row.value2" x-show="needsTo(row)" :type="inputType(row)" class="input input-xs w-44" aria-label="To" placeholder="to"
+                title="The last value allowed. Leave “from” or “to” empty for no limit on that side.">
+              <span class="ml-auto flex gap-1">
+                <button type="button" class="btn btn-ghost btn-xs btn-square" @click="row.any = !row.any"
+                  :title="row.any ? 'Move to “All of these must match”' : 'Move to “Any one of these”'" aria-label="Move to the other box">⇄</button>
+                <button type="button" class="btn btn-ghost btn-xs btn-square" @click="remove(row)" title="Remove this test" aria-label="Remove">✕</button>
+              </span>
+            </li>
+          </template>
+        </ul>
+        <p class="text-xs text-base-content/60" x-show="!inGroup(any).length"
+          x-text="any ? 'None: the tests above are enough. Add one here for “this or that”, e.g. Phone is blank or Email is blank.' : (rows.length ? 'None: passing one test below is enough.' : 'No tests: every row is checked. Press “+ Add a test”, e.g. Status is Open.')"></p>
+        <p class="text-xs text-warning" x-show="any && inGroup(true).length === 1" x-cloak>
+          With only one test here it must pass, like the tests above. Add a second one for “this or that”.</p>
+        <button type="button" class="btn btn-xs mt-1" @click="add(any)" :disabled="rows.length >= max"
+          :title="rows.length >= max ? 'At most ' + max + ' tests' : (any ? 'Add a test where passing any one is enough (OR)' : 'Add a test every row must pass (AND)')">+ Add a test</button>
+      </div>
+    </template>
   </fieldset>
 
   <div class="flex flex-wrap items-center gap-3">

@@ -11,6 +11,8 @@ Every uploaded table keeps an `input_source` (a plain dict, saved in the recipe'
                "select": "SELECT …", "table": "public.orders", "odd_values": {}}
     api:      {"type": "api", "url": "https://…", "method": "GET", "headers": "Name: value",
                "body": "", "rows_at": "", "part": "", "odd_values": {}}
+    company:  {"type": "company", "dataset": "Payments", "odd_values": {}}  (company_data.py)
+              or {"type": "company", "select": "SELECT … FROM Payments", "odd_values": {}}
 
 `part` is the Excel sheet or the JSON list ("" for a CSV or a single list). `odd_values` holds
 the choice made for each column that had values not fitting its type ("blank", "zero" or
@@ -18,7 +20,7 @@ the choice made for each column that had values not fitting its type ("blank", "
 
 A host (My Insights) replays a recipe without the page:
 
-    result = read_inputs(store, recipe, {"sales.xlsx": ("sales_dec.xlsx", data)})
+    result = read_inputs(store, recipe, {"sales.xlsx": ("sales_dec.xlsx", data)}, request)
     tables = run_recipe_tables(recipe, result.tables)       # unless result.problems
 
 Secrets (the password, key-like headers / address / body parts) are kept unless the recipe
@@ -169,6 +171,10 @@ def describe(source: dict) -> str:
     if kind == "api":
         part = f" - {source['part']}" if source.get("part") else ""
         return f"{safe_url(source['url'])}{part}"
+    if kind == "company":
+        if source.get("select"):
+            return "a SELECT over company data"
+        return f"{source['dataset']} (company data)"
     return "unknown source"
 
 
@@ -235,13 +241,16 @@ def blank_secrets(recipe: dict) -> dict:
 # ---------- reading next month's data ----------
 
 
-def read_inputs(store, recipe: dict, files: dict[str, tuple[str, bytes]]) -> ReadInputs:
+def read_inputs(
+    store, recipe: dict, files: dict[str, tuple[str, bytes]], request=None
+) -> ReadInputs:
     """Read every input of `recipe` the way it was read last time.
 
     store: a findata.core store to load into (its datasets are removed again).
     files: for file / SQLite inputs, saved file name → (the new file's name, its bytes), e.g.
         {"sales.xlsx": ("sales_dec.xlsx", b"…")}. Databases and APIs are fetched again,
         with the secrets the recipe holds (fill them in first when they were saved empty).
+    request: for company-data inputs, read again by dataset name in the company open now.
     Raises InputFailed (nothing kept) when an input can't be read at all."""
     from .recipes import read
 
@@ -259,7 +268,7 @@ def read_inputs(store, recipe: dict, files: dict[str, tuple[str, bytes]]) -> Rea
         elif source["type"] == "api":
             same = {k: v for k, v in source.items() if k not in ("part", "odd_values")}
             by_api.setdefault(json.dumps(same, sort_keys=True), []).append(table)
-        elif source["type"] == "database":
+        elif source["type"] in ("database", "company"):
             others.append(table)
         else:
             raise InputFailed(f"“{table.name}”: this kind of source can't be read again.")
@@ -276,7 +285,10 @@ def read_inputs(store, recipe: dict, files: dict[str, tuple[str, bytes]]) -> Rea
         for tables in by_api.values():
             _read_api(store, tables, result)
         for table in others:
-            _read_database(store, table, result)
+            if table.source["type"] == "company":
+                _read_company(table, request, result)
+            else:
+                _read_database(store, table, result)
     except UploadRejected as error:  # findata.core logged it
         logger.info("Recipe input refused: %s", error)
         raise InputFailed(str(error)) from error
@@ -436,6 +448,17 @@ def _read_database(store, table, result: ReadInputs) -> None:
         _take(store, table, dataset, source, result)
     finally:
         _drop(store, [dataset])
+
+
+def _read_company(table, request, result: ReadInputs) -> None:
+    from . import company_data
+
+    _switched_on("company", "company data")
+    if request is None or company_data.provider() is None:
+        logger.info("Recipe input refused: no company data here")
+        raise InputFailed(f"“{table.name}” comes from company data, which this site can't read.")
+    result.tables[table.name] = company_data.read_source(request, table.source)
+    result.sources[table.name] = copy.deepcopy(table.source)
 
 
 def _read_sqlite(store, table, file_name: str, data: bytes, result: ReadInputs) -> None:

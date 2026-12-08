@@ -11,6 +11,8 @@ by home.html, so the step form can be swapped in and out by htmx.{% endcomment %
   // A blank in a function sample, e.g. [Field?] (BLANK_WORDS in findata/core/formula.py).
   // The ? keeps a real column (e.g. one called Rate) from ever being taken for a blank.
   var FORMULA_BLANK = /\[(Field|Date|Start|End|A|B|Rate|Type)\?\]/g;
+  // Also loaded by the rule maker (rule_editor.html), maybe on a page that has it already:
+  // declaring the same functions twice is harmless.
   function formulaBox() {
     return {
       // Put a column, sign or sample at the caret, with a space where one is needed, then
@@ -27,6 +29,15 @@ by home.html, so the step form can be swapped in and out by htmx.{% endcomment %
         box.focus();
         box.setSelectionRange(caret, caret);
         this.selectBlank(start, false);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      // Replace the whole box with a starter, e.g. [A?] + [B?], and select its first blank.
+      fill(text) {
+        const box = this.$refs.box;
+        box.value = text;
+        box.focus();
+        box.setSelectionRange(text.length, text.length);
+        this.selectBlank(0, false);
         box.dispatchEvent(new Event("input", { bubbles: true }));
       },
       // Select the first blank at or after `from`; with `wrap`, start again from the top.

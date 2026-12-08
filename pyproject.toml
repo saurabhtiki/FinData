@@ -13,9 +13,10 @@ dependencies = [
     "python-calamine>=0.3",
     "psutil>=6.0",
     "pandas>=3.0",
-    "fsspec>=2024.1",  # DuckDB needs it to read in-memory files
+    "fsspec>=2024.1", # DuckDB needs it to read in-memory files
     "numpy>=2.0",
     "xlsxwriter>=3.2",
+    "pytz>=2026.6",
 ]
 
 [project.optional-dependencies]

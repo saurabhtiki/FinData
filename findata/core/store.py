@@ -186,26 +186,42 @@ class StoreRegistry:
 
     # ---------- session glue ----------
 
-    def for_request(self, request, create: bool = False) -> tuple[DataStore | None, bool]:
-        """This browser's store, and whether an older one was wiped for being idle."""
+    def for_request(
+        self, request, create: bool = False, keep_notice: bool = False
+    ) -> tuple[DataStore | None, bool]:
+        """This browser's store, and whether an older one was wiped for being idle.
+        `keep_notice`: a page that can't show "your data was cleared" leaves the old id in the
+        session, so the next page that can still says it."""
         self.sweep_idle()
-        store_id = request.session.get(self.session_key)
+        key = self.session_key_for(request)
+        store_id = request.session.get(key)
         store = self.get(store_id)
         expired = store_id is not None and store is None
-        if expired:
-            del request.session[self.session_key]
+        if expired and not (keep_notice and not create):
+            del request.session[key]
         if store is None and create:
             store_id, store = self.create()
-            request.session[self.session_key] = store_id
+            request.session[key] = store_id
         return store, expired
 
+    def session_key_for(self, request) -> str:
+        """The session key holding this request's store id. An app with several stores per
+        browser (e.g. one per company) overrides it and returns session_key + ":<name>"."""
+        return self.session_key
+
     def clear(self, request) -> bool:
-        return self.discard(request.session.pop(self.session_key, None))
+        return self.discard(request.session.pop(self.session_key_for(request), None))
+
+    def clear_all(self, request) -> None:
+        """Every store of this browser (all its session keys)."""
+        keys = list(request.session.keys())  # a session has no __iter__
+        for key in [key for key in keys if key.split(":")[0] == self.session_key]:
+            self.discard(request.session.pop(key, None))
 
     def forget_on_logout(self, sender, request, user, **kwargs):
         """Signal receiver for user_logged_out: wipe that user's data."""
         if request is not None and hasattr(request, "session"):
-            self.clear(request)
+            self.clear_all(request)
 
     def __len__(self) -> int:
         return len(self._stores)

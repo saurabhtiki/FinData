@@ -5,3 +5,10 @@ from .development import *
 
 DEBUG = False
 MIDDLEWARE = [m for m in MIDDLEWARE if m != "whitenoise.middleware.WhiteNoiseMiddleware"]
+
+# Transform's own tests run it standalone (no company); company tests switch it on themselves.
+TRANSFORM_DATA = {
+    key: value
+    for key, value in TRANSFORM_DATA.items()
+    if key not in ("SCOPE", "HEADER_TEMPLATE", "COMPANY_DATA")
+}

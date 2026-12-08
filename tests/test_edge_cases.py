@@ -230,7 +230,9 @@ def test_11b_headers_only_sheet_is_skipped_with_a_note(acme, chart):
     )
     upload, page = send_xlsx(acme, chart, content)
     assert [sheet.label for sheet in page.context["sheets"]] == ["data.xlsx › Data"]
-    assert "Sheet “CaptionData”: The file has a header row but no data rows" in page.content.decode()
+    assert (
+        "Sheet “CaptionData”: The file has a header row but no data rows" in page.content.decode()
+    )
     assert upload.problems == [], texts(upload)
     confirm(acme, upload)
     assert [row[0] for row in chart_rows()] == ["A1"]

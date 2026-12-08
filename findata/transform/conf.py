@@ -30,8 +30,19 @@ DEFAULTS = {
     # A host app that opens this page with its own tables (findata.transform.host) gets the
     # chosen table back here: "myapp.recipes.take_output" → see host.py.
     "RETURN_HOOK": None,
+    # Split the work by the host's scope, e.g. one set of tables per company:
+    #   SCOPE = "myapp.hooks.scope"  → scope(request) -> str (e.g. "acme"; "" = none picked,
+    #   then the page asks to pick one: override transform_data/no_scope.html for the words).
+    # A host's recipe run (host.py) always gets its own space, so it never wipes this work.
+    "SCOPE": None,
+    # A template shown at the top of the page, e.g. the host's tabs. It gets `request`.
+    "HEADER_TEMPLATE": None,
+    # The host's own tables as a source ("🏢 Company data", no login): a module with
+    # datasets(request) and read(request, name, max_rows), see company_data.py. Shown when
+    # set and "company" is in SOURCES.
+    "COMPANY_DATA": None,
     # Where data can come from: tabs on the "Add data" box. Drop one to hide it,
-    # e.g. ("file",) for files only.
+    # e.g. ("file",) for files only. Add "company" with COMPANY_DATA.
     "SOURCES": ("file", "sql", "api"),
     # Databases (read-only). A SQLite file always works when "sql" is on; live
     # MySQL servers need the driver: uv add "findata[mysql]" (PostgreSQL works as is).

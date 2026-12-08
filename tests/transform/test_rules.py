@@ -104,6 +104,30 @@ def test_preview_then_keep_a_check_rule(loaded):
     assert "tampered" not in rule["sql"]
 
 
+def test_missing_match_picks_another_table_on_the_page_then_previews_and_keeps(loaded):
+    form = loaded.get("/transform/rules/new/check/?table=sales&kind=missing_match")
+    page = form.content.decode()
+    assert '<option value="customers"' in page and '<option value="sales"' not in page
+    again = loaded.get(
+        "/transform/rules/new/check/",
+        {"table": "sales", "check_kind": "missing_match", "reload": "1", "other": "customers"},
+    ).content.decode()
+    assert 'name="match_other"' in again and '<option value="Customer ID"' in again
+    post = {"source": "check", "check_kind": "missing_match", "other": "customers",
+            "match_main": ["Customer ID", ""], "match_other": ["Customer ID", ""]}  # fmt: skip
+    preview = loaded.post("/transform/rules/new/preview/?table=sales", post).content.decode()
+    assert "1</strong> row found" in preview  # INV-5's customer C4 is not in customers
+    saved = {"other": "customers", "match": [["Customer ID", "Customer ID"]], "filters": []}
+    response = loaded.post(
+        "/transform/rules/new/save/?table=sales",
+        {"source": "check", "check_kind": "missing_match", "check_form": json.dumps(saved),
+         "name": "Unknown customer", "kind": "error"},
+    )  # fmt: skip
+    assert response.status_code == 204
+    [rule] = store_of(loaded).rules
+    assert '"customers"' in rule["sql"]
+
+
 def test_the_same_name_twice_on_a_table_is_refused(loaded):
     keep_rule(loaded)
     assert "already has a rule called" in keep_rule(loaded).content.decode()

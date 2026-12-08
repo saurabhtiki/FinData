@@ -20,6 +20,9 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+import pandas as pd
+from django.utils.module_loading import import_string
+
 from findata.core.api_fetch import ApiLimits, ApiRequest, fetch_json, safe_url
 from findata.core.databases import (
     Limits,
@@ -44,6 +47,7 @@ from findata.core.loading import (
 )
 from findata.core.store import MB, Dataset, DataStore, StoreRegistry
 
+from . import company_data, conf
 from .ai import prompt
 from .ai.proposal import (
     UNREADABLE,
@@ -233,14 +237,23 @@ class TransformStore(DataStore):
         self.rule_questions: dict[str, list[str]] = {}
         self.rule_notes: dict[str, str] = {}
         # Transform with AI: provider, key and model. In memory only (never the session
-        # database, never logged); gone when this store is discarded.
-        self.ai_settings: AiSettings | None = None
+        # database, never logged). One setup for the browser: its stores (one per company)
+        # share the holder (TransformRegistry.for_request).
+        self.ai_shared = SharedAi()
         self._ai_candidate: AiCandidate | None = None
         self.ai_proposal: Proposal | None = None  # suggested steps waiting for Accept
         self.ai_chat: list[ChatTurn] = []  # the last messages with the AI, oldest first
         self.ai_ask_options: dict = {}  # pins and samples of the last request (the form)
 
     # ---------- Transform with AI: settings ----------
+
+    @property
+    def ai_settings(self) -> AiSettings | None:
+        return self.ai_shared.settings
+
+    @ai_settings.setter
+    def ai_settings(self, settings: AiSettings | None) -> None:
+        self.ai_shared.settings = settings
 
     def test_ai(self, provider: str, base_url: str, api_key: str, timeout: float) -> AiCandidate:
         """Check the provider and key by listing its models; keep them until a model is
@@ -651,6 +664,24 @@ class TransformStore(DataStore):
                 source_of=lambda dataset: api_source(request, rows_at, dataset),
             )
 
+    def add_company(self, frames: list[tuple[str, dict, pd.DataFrame]]) -> list[str]:
+        """Add tables read from the host's own datasets (company_data.py): a list of
+        (table name wanted, its recipe source, its rows). A taken name gets _2, like the others."""
+        names = []
+        with self.lock:
+            for wanted, source, frame in frames:
+                name = suggest_frame_name(wanted, [*self.uploads, *self.result])
+                self.uploads[name] = NamedFrame(
+                    name=name,
+                    frame=frame,
+                    origin="upload",
+                    source_label=company_data.label_of(source),
+                    input_source=source,
+                )
+                names.append(name)
+            self._run()
+        return names
+
     # ---------- databases: connect, pick tables, load ----------
 
     def connect_server(
@@ -969,7 +1000,8 @@ class TransformStore(DataStore):
             self.uploads, self.result, self.steps, self.outcomes = {}, {}, [], []
             self._pending = self._pending_files = self._staged = None
             self.recipe_tables, self.host, self.rules = [], None, []
-            self.ai_settings = self._ai_candidate = self.ai_proposal = None
+            self._ai_candidate = self.ai_proposal = None
+            self.ai_shared = SharedAi()  # let go of the shared setup; the other stores keep it
             self.ai_chat, self.ai_ask_options = [], {}
         super().close()  # closes DuckDB, staged tables and all
 
@@ -1036,4 +1068,70 @@ def _sqlite_reader(data: bytes, limits: Limits):
             logger.warning("Could not delete the temporary SQLite file: %s", error)
 
 
-registry = StoreRegistry(TransformStore, SESSION_KEY)
+SPACE_KEY = "transform_data_space"  # "run" while a host's recipe run is open (host.py)
+RUN_SPACE = "run"
+
+
+def scope_of(request) -> str | None:
+    """The host's scope for this request (TRANSFORM_DATA["SCOPE"], e.g. the company key).
+    None: no hook, one store per browser as before. "": the hook is set but gives nothing."""
+    path = conf.get("SCOPE")
+    if not path:
+        return None
+    hook = import_string(path) if isinstance(path, str) else path
+    return str(hook(request) or "")
+
+
+def in_run_space(request) -> bool:
+    return request.session.get(SPACE_KEY) == RUN_SPACE
+
+
+def needs_scope(request) -> bool:
+    """The host splits work by scope, but none is picked (e.g. no company yet)."""
+    return not in_run_space(request) and scope_of(request) == ""
+
+
+@dataclass
+class SharedAi:
+    """The AI setup, shared by one browser's stores (one per company and the run)."""
+
+    settings: AiSettings | None = None
+
+
+class TransformRegistry(StoreRegistry):
+    """One store per scope (e.g. per company), plus one for a host's recipe run, so a run
+    never wipes the tables of the user's own work. The AI setup is one per browser."""
+
+    def session_key_for(self, request) -> str:
+        if in_run_space(request):
+            return f"{self.session_key}:{RUN_SPACE}"
+        scope = scope_of(request)
+        return f"{self.session_key}:{scope}" if scope else self.session_key
+
+    def for_request(self, request, create: bool = False, keep_notice: bool = False):
+        store, expired = super().for_request(request, create, keep_notice)
+        if store is not None:
+            shared = self.shared_ai(request)
+            if shared is not None and store.ai_settings is None:
+                store.ai_shared = shared
+        return store, expired
+
+    def shared_ai(self, request) -> SharedAi | None:
+        """The AI setup made in any of this browser's stores (e.g. under another company)."""
+        keys = list(request.session.keys())  # a session has no __iter__
+        with self._lock:
+            for key in keys:
+                if key.split(":")[0] != self.session_key:
+                    continue
+                store = self._stores.get(request.session.get(key))
+                if store is not None and store.ai_settings is not None:
+                    return store.ai_shared
+        return None
+
+    def ai_settings_for(self, request) -> AiSettings | None:
+        """The browser's AI setup, even when this company has no tables yet."""
+        shared = self.shared_ai(request)
+        return shared.settings if shared is not None else None
+
+
+registry = TransformRegistry(TransformStore, SESSION_KEY)

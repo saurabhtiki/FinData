@@ -88,8 +88,11 @@ DATA_CORE = {"MAX_FILE_MB": 20, "MAX_ROWS": 500_000, "SESSION_MEMORY_MB": 150}
 # process (threads are fine) while its page is open: it keeps the tables in memory.
 TRANSFORM_DATA = {
     "BASE_TEMPLATE": "base.html",
-    "SOURCES": ("file",),
+    "SOURCES": ("company", "file"),
     "RETURN_HOOK": "findata.recipe_views.take_output",
+    "SCOPE": "findata.transform_company.scope",  # one set of Transform tables per company
+    "HEADER_TEMPLATE": "findata/partials/company_tabs.html",  # [ Datasets ] [ Transform Data ]
+    "COMPANY_DATA": "findata.transform_company",  # "🏢 Company data": tick datasets, no login
 }
 
 FINDATA = {

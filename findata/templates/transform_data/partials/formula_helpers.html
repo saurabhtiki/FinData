@@ -1,0 +1,91 @@
+{% comment %}A formula box's helpers: chips to click (columns, signs, functions) and the IF / SWITCH
+click-to-build boxes. Used inside an element with x-data="formulaBox()" and data-formula-box, whose
+textarea has x-ref="box" (formula_script.html). Context: formula_chips, signs, functions,
+kinds ({column: number | text | date | yes/no}) and columns (the names to pick).{% endcomment %}
+  <div class="space-y-2">
+    <p class="text-xs font-medium text-base-content/70">Click (or drag into the box) to add:</p>
+    <div class="flex max-h-28 flex-wrap gap-1 overflow-y-auto" aria-label="Columns">
+      {% for column, icon, kind_label in formula_chips %}
+      <button type="button" draggable="true" class="badge badge-outline cursor-pointer hover:badge-primary" data-name="{{ column }}"
+        title="{% if kind_label %}{{ kind_label }} · {% endif %}Click to add [{{ column }}]"
+        @click="insert(fieldRef($el.dataset.name))"
+        @dragstart="$event.dataTransfer.setData('text/plain', fieldRef($el.dataset.name))">{% if icon %}<span class="opacity-60">{{ icon }}</span> {% endif %}{{ column }}</button>
+      {% endfor %}
+    </div>
+    <div class="flex flex-wrap gap-1" aria-label="Signs">
+      {% for sign, help_text in signs %}
+      <button type="button" draggable="true" class="kbd kbd-sm cursor-pointer" title="{{ help_text }}" data-sign="{{ sign }}"
+        @click="insert($el.dataset.sign)"
+        @dragstart="$event.dataTransfer.setData('text/plain', ' ' + $el.dataset.sign + ' ')">{{ sign }}</button>
+      {% endfor %}
+    </div>
+    <div class="flex flex-wrap gap-1" aria-label="Functions">
+      {% for name, help_text, sample in functions %}
+      <button type="button" draggable="true" class="badge badge-ghost cursor-pointer font-mono text-xs" data-sample="{{ sample }}"
+        title="{{ help_text }}&#10;Click to add: {{ sample }}{% if '?]' in sample %}&#10;Then click a column to fill the [blank]; Tab jumps to the next one.{% endif %}"
+        @click="insert($el.dataset.sample)"
+        @dragstart="$event.dataTransfer.setData('text/plain', $el.dataset.sample)">{{ name }}</button>
+      {% endfor %}
+    </div>
+  </div>
+
+  {{ kinds|json_script }}
+  <details class="collapse collapse-arrow border border-base-300" x-data="conditionBuilder()">
+    <summary class="collapse-title text-sm font-medium" title="Pick a column, a test and a result; adds an IF or IFS to the formula">IF / Else if — build by clicking</summary>
+    <div class="collapse-content space-y-2 text-sm">
+      <template x-for="(row, index) in rows" :key="index">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="w-14 font-medium" x-text="index ? 'Else if' : 'When'"></span>
+          <select x-model="row.field" @change="fitTest(row)" class="select select-sm w-44" aria-label="Column" title="The column to test">
+            <option value="">Column</option>
+            {% for column in columns %}<option value="{{ column }}">{{ column }}</option>{% endfor %}
+          </select>
+          <select x-model="row.op" class="select select-sm w-40" aria-label="Test"
+            title="The tests change with the column: text has contains / starts with, dates have before / after">
+            <template x-for="test in testsFor(row.field)" :key="test[0]">
+              <option :value="test[0]" x-text="test[1]" :selected="test[0] === row.op"></option>
+            </template>
+          </select>
+          <input x-model="row.value" x-show="needsValue(row)" :placeholder="placeholderFor(row)" class="input input-sm w-32" aria-label="Value" title="What to compare with. Type [Column] to compare with another column">
+          <span>then</span>
+          <input x-model="row.result" placeholder="result, e.g. Bulk" class="input input-sm w-32" aria-label="Result" title="The answer when this test is true. A number, text or [Column]">
+          <button type="button" class="btn btn-ghost btn-xs btn-square" x-show="rows.length > 1" @click="rows.splice(index, 1)" title="Remove this line" aria-label="Remove">✕</button>
+        </div>
+      </template>
+      <button type="button" class="btn btn-ghost btn-xs" @click="rows.push({ field: '', op: '=', value: '', result: '' })" title="Test one more thing when the ones above are not true">+ Else if</button>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="w-14 font-medium">Else</span>
+        <input x-model="otherwise" placeholder="e.g. Small (empty = blank)" class="input input-sm w-48" aria-label="Else" title="The answer when no test is true. Leave empty for a blank">
+        <button type="button" class="btn btn-primary btn-sm" :disabled="!build()" @click="insert(build())" :title="build() ? 'Put this into the formula box' : 'Pick a column first'">Insert</button>
+      </div>
+      <p class="text-xs text-base-content/60">Text tests ignore capitals (“pune” finds “Pune”). Write dates as 31-03-2026. Type [Column] to use a column as the value or result.</p>
+    </div>
+  </details>
+
+  <details class="collapse collapse-arrow border border-base-300" x-data="switchBuilder()">
+    <summary class="collapse-title text-sm font-medium" title="Turn fixed values into other values, e.g. MUM → West">SWITCH — match a column's values</summary>
+    <div class="collapse-content space-y-2 text-sm">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="w-14 font-medium">Column</span>
+        <select x-model="field" class="select select-sm w-44" aria-label="Column" title="The column whose values are matched">
+          <option value="">Column</option>
+          {% for column in columns %}<option value="{{ column }}">{{ column }}</option>{% endfor %}
+        </select>
+      </div>
+      <template x-for="(row, index) in rows" :key="index">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="w-14 font-medium">is</span>
+          <input x-model="row.match" placeholder="e.g. MUM" class="input input-sm w-32" aria-label="Value" title="A value the column may hold">
+          <span>→</span>
+          <input x-model="row.result" placeholder="e.g. West" class="input input-sm w-32" aria-label="Result" title="What it becomes">
+          <button type="button" class="btn btn-ghost btn-xs btn-square" x-show="rows.length > 1" @click="rows.splice(index, 1)" title="Remove this line" aria-label="Remove">✕</button>
+        </div>
+      </template>
+      <button type="button" class="btn btn-ghost btn-xs" @click="rows.push({ match: '', result: '' })" title="Match one more value">+ Add a value</button>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="w-14 font-medium">Other</span>
+        <input x-model="otherwise" placeholder="e.g. Other (empty = blank)" class="input input-sm w-48" aria-label="Anything else" title="The answer for any other value. Leave empty for a blank">
+        <button type="button" class="btn btn-primary btn-sm" :disabled="!build()" @click="insert(build())" :title="build() ? 'Put this into the formula box' : 'Pick a column first'">Insert</button>
+      </div>
+    </div>
+  </details>

@@ -1,9 +1,9 @@
 {% extends base_template %}
 {% block title %}Datasets · {{ company.name }}{% endblock %}
 {% block content %}
+{% include "findata/partials/company_tabs.html" %}
 <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
   <div>
-    <p class="text-sm text-base-content/60">{{ company.name }} · schema <code class="text-xs">{{ company.schema }}</code></p>
     <h1 class="text-2xl font-semibold tracking-tight">Datasets</h1>
     <p class="mt-1 max-w-2xl text-sm text-base-content/70">The tables of your financial database: what columns each one has, its key, and which other dataset it links to.</p>
   </div>

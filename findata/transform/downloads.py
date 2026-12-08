@@ -197,6 +197,8 @@ def _source_hint(file_name: str) -> str:
         return " (from a database)"
     if file_name.startswith("api:"):
         return " (from a web API)"
+    if file_name.startswith("company:"):
+        return " (from company data)"
     return ""
 
 
@@ -217,7 +219,7 @@ def recipe_needs(store: TransformStore) -> list[dict]:
         complete &= held is not None and not any(column["missing"] for column in columns)
         label = table.source_label()
         icon, source = "📄", label
-        for prefix, prefix_icon in (("sql:", "🗄️"), ("api:", "🌐")):
+        for prefix, prefix_icon in (("sql:", "🗄️"), ("api:", "🌐"), ("company:", "🏢")):
             if label.startswith(prefix):
                 icon, source = prefix_icon, label.removeprefix(prefix).strip()
         needs.append(
@@ -226,6 +228,7 @@ def recipe_needs(store: TransformStore) -> list[dict]:
                 "icon": icon,
                 "source": source,
                 "loaded": held is not None,
+                "company": icon == "🏢",  # a dataset that is gone: pick another for it
                 "columns": columns,
                 "missing_columns": [c["name"] for c in columns if c["missing"]],
             }

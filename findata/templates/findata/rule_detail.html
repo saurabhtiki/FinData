@@ -20,7 +20,7 @@
       <div class="flex flex-wrap gap-2">
         {% if can_run %}<form method="post" action="{% url 'findata:rule_run' dataset.id rule.id %}">{% csrf_token %}<button class="btn btn-primary btn-sm" title="Run the rule now on the saved rows">Run now</button></form>{% endif %}
         {% if can_edit %}
-        <a class="btn btn-soft btn-sm" href="{% url 'findata:rule_new' dataset.id %}?rule={{ rule.id }}" title="Change the check or the AI's rule; waived rows stay waived">Change</a>
+        <a class="btn btn-soft btn-sm" href="{% url 'findata:rule_new' dataset.id %}?rule={{ rule.id }}" title="Change the check or the AI's rule, or its name">Change</a>
         <form method="post" action="{% url 'findata:rule_delete' dataset.id rule.id %}" onsubmit="return confirm('Delete the rule “{{ rule.name|escapejs }}” and everything it found?')">{% csrf_token %}
           <button class="btn btn-ghost btn-sm text-error" title="Delete this rule and its found rows">Delete</button>
         </form>
@@ -60,8 +60,9 @@
 <div role="tablist" class="tabs tabs-box mb-3 w-fit">
   {% for key, label, count in status_tabs %}
   <a role="tab" class="tab gap-1{% if key == status %} tab-active{% endif %}" href="?status={{ key }}" {% if key == status %}aria-selected="true"{% endif %}
-    title="{% if key == 'open' %}Rows still broken{% elif key == 'cleared' %}Rows that were fixed{% else %}Rows someone said are fine; they stay waived{% endif %}">{{ label }} <span class="badge badge-xs {% if key == 'open' and count %}{% if rule.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}{% else %}badge-ghost{% endif %}">{{ count|intcomma }}</span></a>
+    title="{% if key == 'open' %}Rows still broken{% else %}Rows that were fixed{% endif %}">{{ label }} <span class="badge badge-xs {% if key == 'open' and count %}{% if rule.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}{% else %}badge-ghost{% endif %}">{{ count|intcomma }}</span></a>
   {% endfor %}
 </div>
+{% if data_columns %}<p class="mb-2 text-xs text-base-content/60" title="Each found row is copied every time the rule runs; a cleared row keeps its values from the last run that found it">After <strong>Rule</strong>, the row and <strong>At stake</strong> (the money the rule says is at risk) come the row's own columns ({{ data_columns|length }}), as they were when last found. Scroll right to see them all.</p>{% endif %}
 <div x-data>{% include "findata/partials/findings_table.html" %}</div>
 {% endblock %}

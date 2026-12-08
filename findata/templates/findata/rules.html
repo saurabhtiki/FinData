@@ -42,7 +42,6 @@
               {% if rule.last_status == 'failed' %}<span class="text-error" title="{{ rule.last_message }}">Could not run</span>
               {% elif rule.last_status == 'never' %}<span>Not run yet</span>
               {% else %}<span title="Last run {{ rule.last_run_at|date:'d-m-Y H:i' }}">Last run {{ rule.last_run_at|naturaltime }}</span>{% endif %}
-              {% if rule.waived_count %}<span title="Rows someone said are fine">· {{ rule.waived_count }} waived</span>{% endif %}
             </div>
           </div>
           <a href="{% url 'findata:rule' dataset.id rule.id %}" class="badge {% if rule.open_count %}{% if list.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}{% else %}badge-ghost{% endif %}" title="Open rows found by this rule">{{ rule.open_count|intcomma }}</a>

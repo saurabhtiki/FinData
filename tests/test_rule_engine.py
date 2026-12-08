@@ -74,14 +74,9 @@ def test_a_fixed_row_is_cleared_and_a_row_that_breaks_again_opens_again(loaded):
     assert Finding.objects.get(row_key="V2 | 1").status == Finding.OPEN
 
 
-def test_a_waived_finding_stays_waived(loaded):
-    rule = make_rule(loaded, NEGATIVE)
-    engine.run_rule(rule)
-    Finding.objects.filter(row_key="V1 | 2").update(status=Finding.WAIVED, waive_reason="Refund")
-    sql("UPDATE co_acme.sales SET amount = 5 WHERE voucher_no = 'V1' AND line_no = 2")
-    engine.run_rule(rule)
-    assert Finding.objects.get(row_key="V1 | 2").status == Finding.WAIVED
-    assert Finding.objects.get(row_key="V1 | 2").waive_reason == "Refund"
+def test_a_finding_has_only_open_and_cleared(loaded):
+    assert dict(Finding.STATUS_CHOICES) == {Finding.OPEN: "Open", Finding.CLEARED: "Cleared"}
+    assert not hasattr(Finding, "WAIVED")  # Waive was taken out
 
 
 def test_a_rule_can_use_a_linked_datasets_columns_without_a_join(loaded):

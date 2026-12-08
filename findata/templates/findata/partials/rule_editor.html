@@ -3,10 +3,10 @@ each form goes; rule_urls.transform = in memory). Three views:
   Pick a check, no check yet → the picker (search, group tabs, cards);
   Pick a check with ?check=… (or a rule being changed) → "1 · <check>" form, "2 · What it finds";
   Ask AI → the AI setup, "1 · What to look for" (notes, sample rows, recent questions), "2 · What it finds".{% endcomment %}
-{# Sent with every form of this page: which rule is being changed, and its name and type so far #}
+{# Sent with every form of this page (with the Rule name box): which rule is being changed, and its type so far #}
 <div id="rule-carry" hidden>
   <input type="hidden" name="rule_id" value="{{ rule.id|default:'' }}">
-  {% if rule %}<input type="hidden" name="name" value="{{ rule.name }}"><input type="hidden" name="kind" value="{{ rule.kind }}"><input type="hidden" name="auto_run" value="{% if rule.auto_run %}on{% else %}off{% endif %}">{% endif %}
+  {% if rule %}<input type="hidden" name="kind" value="{{ rule.kind }}"><input type="hidden" name="auto_run" value="{% if rule.auto_run %}on{% else %}off{% endif %}">{% endif %}
 </div>
 
 <div role="tablist" class="tabs tabs-border mb-5" aria-label="How to make the rule">
@@ -16,11 +16,26 @@ each form goes; rule_urls.transform = in memory). Three views:
      title="Describe anything else in plain words; the AI writes the rule" {% if tab == 'ai' %}aria-selected="true"{% endif %}>✨ Ask AI</a>
 </div>
 
-<div class="flex flex-col gap-6" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+{# A server error or a lost connection must not look like "nothing happened": say so where the rows show #}
+<div class="flex flex-col gap-6" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+  x-data="{ failed(text) { const box = document.getElementById('rule-preview'); if (!box) return; box.replaceChildren(); const alert = document.createElement('div'); alert.setAttribute('role', 'alert'); alert.className = 'alert alert-soft alert-error'; alert.textContent = text; box.append(alert); } }"
+  @htmx:response-error="failed('Something went wrong on the server, so nothing could be shown. Try again; if it keeps happening, tell your administrator (the details are in the server log).')"
+  @htmx:send-error="failed('The server could not be reached. Check your connection and try again.')">
 {% if tab == 'check' and not check %}
   {% include "findata/partials/rule_check_pick.html" %}
 {% else %}
+  {# One name box for both ways of making the rule; Preview fills it with a suggestion when it is empty #}
+  <fieldset class="fieldset rounded-box border border-base-300 bg-base-100 px-4 pb-3">
+    <legend class="fieldset-legend px-1">Rule name</legend>
+    <input id="rule-name" name="name" value="{{ rule.name|default:'' }}" maxlength="200" class="input w-full max-w-xl"
+      oninput="delete this.dataset.auto"
+      placeholder="e.g. Cash balance below zero"
+      title="A short name, shown in the Errors or Flags list and on each row it finds. Leave it empty and Preview suggests one.">
+    <p class="label whitespace-normal">Shown in the Errors or Flags list. Empty? Preview suggests one, e.g. “Amount below 0”, and you can change it before saving.</p>
+  </fieldset>
   {% if tab == 'check' %}
+  {% include "transform_data/partials/formula_script.html" %}{# the Should equal box (Wrong calculation) #}
+  {% include "findata/partials/rule_filter_script.html" %}
   <section class="card card-border bg-base-100" aria-labelledby="check-form-heading">
     <div class="card-body gap-3 p-4">
       <div class="flex flex-wrap items-start justify-between gap-2">
@@ -46,30 +61,39 @@ each form goes; rule_urls.transform = in memory). Three views:
   <div role="alert" class="alert alert-soft alert-info"><span>Ask AI is switched off on this server. Use <strong>Pick a check</strong> instead.</span></div>
   {% endif %}
   {% if ai_ready %}
+  {% include "findata/partials/mention_script.html" %}
   <section class="card card-border bg-base-100" aria-labelledby="ask-heading">
-    <form class="card-body gap-3 p-4" hx-post="{{ rule_urls.ask }}" hx-target="#rule-preview" hx-include="#rule-carry"
+    <form class="card-body gap-3 p-4" hx-post="{{ rule_urls.ask }}" hx-target="#rule-preview" hx-include="#rule-carry, #rule-name"
       x-data="{ busy: false, samples: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
       <h3 id="ask-heading" class="card-title text-base">1 · What to look for</h3>
       <input type="hidden" id="ai-history" name="history" value="{{ history|default:'[]' }}">
       <input type="hidden" id="ai-prompt" name="prompt" value="{{ rule.prompt|default:'' }}">
       <fieldset class="fieldset py-0">
-        <legend class="fieldset-legend">Notes for AI <span class="font-normal text-base-content/50">(optional, {% if rule_urls.transform %}kept until you log out{% else %}saved with {{ dataset.name }}{% endif %})</span></legend>
-        <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
-          placeholder="e.g. Party = the customer. Leave out returns (Type = R)."
-          title="Your words for columns, and anything the AI should know. Sent with every question{% if not rule_urls.transform %} and kept for next time{% endif %}. Names only: don't paste data here.">{{ ai_notes }}</textarea>
+        <legend class="fieldset-legend">Notes for AI <span class="font-normal text-base-content/50">(optional, {% if rule_urls.transform %}kept until you log out{% else %}saved with {{ dataset.name }}{% endif %}; type @ for a column)</span></legend>
+        <div class="relative" x-data="mentionBox()">
+          <textarea name="notes" rows="2" maxlength="{{ max_notes }}" class="textarea textarea-sm w-full"
+            placeholder="e.g. @{{ dataset.name }}.party = the customer. Leave out returns (Type = R)."
+            title="Your words for columns, and anything the AI should know. Type @ to pick a column. Sent with every question{% if not rule_urls.transform %} and kept for next time{% endif %}. Names only: don't paste data here."
+            {% include "findata/partials/mention_keys.html" %}>{{ ai_notes }}</textarea>
+          {% include "findata/partials/mention_list.html" %}
+        </div>
       </fieldset>
       <fieldset class="fieldset py-0">
-        <legend class="fieldset-legend">What should the rule find?</legend>
-        <textarea name="request" x-ref="request" rows="3" maxlength="2000" required class="textarea w-full"
-          placeholder="e.g. sales where the amount is above the customer's credit limit"
-          @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"
-          title="Plain words. Name columns as you see them. {% if not rule_urls.transform %}Linked datasets' columns can be used too. {% endif %}After an answer, type a change here, e.g. “only for this year”. Ctrl+Enter sends it."></textarea>
+        <legend class="fieldset-legend">What should the rule find? <span class="font-normal text-base-content/50" title="Type @ to pick a column of {{ dataset.name }}{% if rule_urls.transform %} or of another table on the page{% else %} or of a linked dataset{% endif %}, e.g. @{{ dataset.name }}.amount. The exact name helps the AI pick the right column.">(type @ for a column)</span></legend>
+        <div class="relative" x-data="mentionBox()">
+          <textarea name="request" rows="3" maxlength="2000" required class="textarea w-full"
+            placeholder="e.g. sales where the amount is above the customer's credit limit"
+            @keydown.ctrl.enter.prevent="$el.form.requestSubmit()"
+            title="Plain words. Type @ to pick a column. {% if not rule_urls.transform %}Linked datasets' columns can be used too. {% endif %}After an answer, type a change here, e.g. “only for this year”. Ctrl+Enter sends it."
+            {% include "findata/partials/mention_keys.html" %}></textarea>
+          {% include "findata/partials/mention_list.html" %}
+        </div>
         {% if recent_questions %}
         <div class="mt-1 flex flex-wrap items-center gap-1" aria-label="Recent questions">
           <span class="text-xs text-base-content/60" title="Your last questions here, until you log out. Click one to put it in the box.">Recent:</span>
           {% for text in recent_questions %}
           <button type="button" class="badge badge-ghost badge-sm max-w-xs cursor-pointer truncate" data-text="{{ text }}"
-            @click="$refs.request.value = $el.dataset.text; $refs.request.focus()" title="Ask again: {{ text }}">{{ text|truncatechars:60 }}</button>
+            @click="$el.form.elements.request.value = $el.dataset.text; $el.form.elements.request.focus()" title="Ask again: {{ text }}">{{ text|truncatechars:60 }}</button>
           {% endfor %}
         </div>
         {% endif %}
@@ -97,7 +121,7 @@ each form goes; rule_urls.transform = in memory). Three views:
       <h3 id="rule-preview-heading" class="card-title text-base">2 · What it finds</h3>
       <div id="rule-preview" aria-live="polite">
         {% if rule and not rule.check_kind %}
-        <form hx-post="{{ rule_urls.preview }}" hx-trigger="load" hx-target="#rule-preview" hx-include="#rule-carry">
+        <form hx-post="{{ rule_urls.preview }}" hx-trigger="load" hx-target="#rule-preview" hx-include="#rule-carry, #rule-name">
           <input type="hidden" name="source" value="sql">
           <input type="hidden" name="sql" value="{{ rule.sql }}">
           <input type="hidden" name="explanation" value="{{ rule.explanation }}">

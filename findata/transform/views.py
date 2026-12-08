@@ -26,7 +26,7 @@ from findata.core.loading import UploadRejected, display_value
 from findata.core.store import MB, ServerBusy
 from findata.core.uploads import MemoryOnlyUploadHandler
 
-from . import conf, downloads
+from . import company_data, conf, downloads
 from .ai.proposal import headline
 from .ai.providers import PROVIDERS, AiFailed
 from .engine.exceptions import PipelineStorageError, TransformError, TransformExportError
@@ -38,7 +38,7 @@ from .engine.workspace import columns_of, name_key
 from .host import HostRefused
 from .profile import table_profile as profile_of
 from .screens import TRANSFORM_CHOICES, odd_block, sheet_blocks
-from .state import StepRefused, TransformStore, registry
+from .state import SPACE_KEY, StepRefused, TransformStore, needs_scope, registry
 from .step_form import build_form, picker_groups, read_step
 
 logger = logging.getLogger(__name__)
@@ -48,8 +48,10 @@ PROFILE_TABLE_ID = "transform-profile"
 
 
 def _store(request, create: bool = False) -> TransformStore | None:
-    store, expired = registry.for_request(request, create=create)
-    if expired:
+    # a New rule page has no Transform data to upload: the notice waits for Transform itself
+    for_rules = _for_rules(request)
+    store, expired = registry.for_request(request, create=create, keep_notice=for_rules)
+    if expired and not for_rules:
         messages.info(
             request,
             "Your earlier data was cleared because it was not used for a while. "
@@ -76,6 +78,14 @@ def _hx_home(table: str = "") -> HttpResponse:
 
 @require_GET
 def home(request):
+    if request.GET.get("space") == "own":  # the host's tab: back to the user's own work
+        request.session.pop(SPACE_KEY, None)
+    if needs_scope(request):
+        context = {
+            "base_template": conf.get("BASE_TEMPLATE"),
+            "header_template": conf.get("HEADER_TEMPLATE"),
+        }
+        return render(request, "transform_data/no_scope.html", context)
     store = _store(request)
     tables = store.result if store else {}
     selected = request.GET.get("table", "")
@@ -95,13 +105,14 @@ def home(request):
         "recipe_hooks": bool(conf.get("RECIPE_SAVE")),
         "max_file_mb": core_conf.get("MAX_FILE_MB"),
         "max_files": core_conf.get("MAX_FILES_PER_UPLOAD"),
-        "sources": conf.get("SOURCES"),
+        "sources": company_data.sources(),
         "db_servers": conf.get("DB_ALLOW_SERVERS"),
         "db_kinds": KINDS,
         "db_ports": DEFAULT_PORTS,
         "recipe_needs": downloads.recipe_needs(store) if store else [],
         "ai_on": bool(conf.get("AI_PROVIDERS")),
         "host": store.host if store else None,
+        "header_template": conf.get("HEADER_TEMPLATE"),
     }
     if current is not None:
         table = _preview_table(request, current)
@@ -639,6 +650,101 @@ def api_fetch(request):
         return _source_error(request, str(error))
     messages.success(request, _loaded_message(store, safe_url(api_request.url), names))
     return _hx_home(names[-1])
+
+
+# ---------- company data (company_data.py): the host's own datasets, no login ----------
+
+
+@require_GET
+def company_list(request):
+    """The company's datasets to tick (loaded when the tab is first shown)."""
+    switched_off = _source_switched_off(request, "company")
+    if switched_off:
+        return switched_off
+    host = company_data.provider()
+    if host is None:
+        return _source_error(request, "Company data is not set up on this site.")
+    try:
+        found = host.datasets(request)
+    except Exception:  # the host's own code: say so instead of a blank 500
+        logger.exception("Company data: the list failed")
+        return _source_error(request, "The company's datasets could not be listed. Try again.")
+    context = {
+        "datasets": found,
+        "as_name": request.GET.get("as_name", "").strip(),
+        "can_query": company_data.can_query(),
+    }
+    return render(request, "transform_data/partials/company_tables.html", context)
+
+
+@require_POST
+def company_load(request):
+    """Load the ticked datasets, and the result of the user's own SELECT (`query`, a table
+    called "query"). `as_name` (one dataset): load it under that name, to stand in for a
+    recipe's table that is gone."""
+    switched_off = _source_switched_off(request, "company")
+    if switched_off:
+        return switched_off
+    try:
+        registry.check_capacity()
+    except ServerBusy as error:
+        return _source_error(request, str(error))
+    picked = list(dict.fromkeys(request.POST.getlist("datasets")))
+    as_name = request.POST.get("as_name", "").strip()
+    select = "" if as_name else request.POST.get("query", "").strip()
+    if not picked and not select:
+        logger.info("Company data load refused: nothing ticked")
+        return _source_error(request, "Tick at least one dataset, or write a SELECT.")
+    if as_name and len(picked) > 1:
+        logger.info("Company data load refused: several datasets for %s", as_name)
+        return _source_error(request, f"Pick one dataset to use as “{as_name}”.")
+    try:
+        frames = [
+            (as_name or name, company_data.source_of(name), company_data.read(request, name))
+            for name in picked
+        ]
+        if select:
+            frames.append(
+                (
+                    company_data.QUERY_TABLE,
+                    company_data.query_source(select),
+                    company_data.query(request, select),
+                )
+            )
+    except UploadRejected as error:  # the hook logged it
+        return _source_error(request, str(error))
+    except Exception:  # the host's own code: say so instead of a blank 500
+        logger.exception("Company data: reading %s failed", picked)
+        return _source_error(
+            request, "These datasets could not be read (an unexpected value). Try fewer."
+        )
+    store = _store(request, create=True)
+    names = store.add_company(frames)
+    messages.success(request, _loaded_message(store, "Company data", names))
+    return _hx_home(names[-1])
+
+
+def _load_company_tables(request, store: TransformStore, pipeline) -> list[str]:
+    """Read the recipe's company-data tables again (fresh rows, nothing asked), under the
+    recipe's table names. Returns the warnings, e.g. a dataset that is gone."""
+    if company_data.provider() is None:
+        return []
+    loaded = {name_key(name) for name in store.uploads}
+    frames, warnings = [], []
+    for table in pipeline.tables:
+        source = table.source or {}
+        if source.get("type") != company_data.SOURCE_TYPE or name_key(table.name) in loaded:
+            continue
+        try:
+            frames.append((table.name, dict(source), company_data.read_source(request, source)))
+        except UploadRejected as error:  # the hook logged it
+            warnings.append(str(error))
+        except Exception:  # the host's own code: say so instead of a blank 500
+            logger.exception("Company data: reading %s for a recipe failed", table.name)
+            warnings.append(f"“{table.name}” could not be read from company data. Try again.")
+    if frames:
+        store.add_company(frames)
+    return warnings
 
 
 @require_POST
@@ -1369,9 +1475,9 @@ def recipe_save(request):
 
 @require_POST
 def recipe_load(request):
-    store = _store(request)
+    store = _store(request, create=company_data.provider() is not None)
     uploaded = request.FILES.get("recipe")
-    if store is None or not store.uploads:
+    if store is None or not store.uploads and company_data.provider() is None:
         logger.info("Recipe load refused: no tables")
         messages.error(request, "Upload your data files first, then load the recipe.")
         return _home()
@@ -1409,7 +1515,9 @@ def recipe_open(request):
                 "has_steps": bool(store and store.steps),
             },
         )
-    if store is None or not store.uploads:
+    if store is None and company_data.provider() is not None:
+        store = _store(request, create=True)
+    if store is None or not store.uploads and company_data.provider() is None:
         logger.info("Recipe open refused: no tables")
         messages.error(request, "Upload your data files first, then open the recipe.")
         return _home()
@@ -1445,6 +1553,13 @@ def _apply_recipe(request, store: TransformStore, text: str):
     except PipelineStorageError as error:
         logger.info("Recipe refused: %s", error)
         messages.error(request, str(error))
+        return _home()
+    gone = _load_company_tables(request, store, pipeline)
+    for warning in gone:
+        messages.warning(request, warning)
+    if not store.uploads and not gone:  # a gone dataset: the page offers to pick another
+        logger.info("Recipe refused: no tables")
+        messages.error(request, "Upload your data files first, then load the recipe.")
         return _home()
     missing = downloads.missing_tables(store, pipeline)
     try:
@@ -1528,13 +1643,17 @@ def host_return(request):
         messages.error(request, f"The table could not be sent to {host.name} ({error}).")
         return _home(first)
     registry.clear(request)  # done: the host has the table(s) and the recipe
+    request.session.pop(SPACE_KEY, None)  # the user's own work is shown again next time
     return redirect(url)
 
 
 @require_POST
 def host_cancel(request):
-    """Leave without sending anything back; the tables here are cleared."""
+    """Leave without sending anything back; the run's tables are cleared. A second Cancel (or
+    one from an old tab) finds the user's own work instead, and leaves it alone."""
     store = _store(request)
     url = store.host.cancel_url if store and store.host else reverse("transform_data:home")
-    registry.clear(request)
+    if store is not None and store.host is not None:
+        registry.clear(request)
+    request.session.pop(SPACE_KEY, None)
     return redirect(url)

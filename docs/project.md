@@ -85,7 +85,11 @@ FINDATA = {
 16. Transform: a richer "Add a calculated column" box (sign and function chips, fill-in [blanks], IF / SWITCH builders, date + days) and tabs in the "What would you like to do?" picker (done, `plan-phase-16.md`).
 17. Errors & flags: rules on a dataset (error = must hold, e.g. cash below 0; flag = may be wrong, e.g. 5 biggest discounts), made with "Pick a check" or "Ask AI", run on demand and after every data change, can use linked datasets' columns (Waive was taken out in Phase 18). Also on Transform tables, kept in the recipe, with Errors / Flags sheets in the download (done, `plan-phase-17.md`).
 18. Rules, the full set: all 23 My Insights checks in 5 groups, the My Insights picker and form look, AI set up right on Ask AI (shared with Transform), Notes for AI and a "Send sample rows" tick. Checks can read other data (another dataset, or another table on Transform) and re-run when it changes (done, `plan-phase-18.md`).
-19. Transform: "Reconcile two tables" step (key pairs, columns to reconcile, Total per key or Row by row, tolerance, Replace rows, special characters ignored), a summary card per pair and a "Download reconciliation" Excel file (done, `plan.md`).
+19. Transform: "Reconcile two tables" step (key pairs, columns to reconcile, Total per key or Row by row, tolerance, Replace rows, special characters ignored), a summary card per pair and a "Download reconciliation" Excel file (done, `plan-phase-19.md`).
+20. Company tabs: [ Datasets ] [ Transform Data ] under each company, one set of Transform tables per company, and a "🏢 Company data" source that reads the company's datasets with no login (tick them, or write one SELECT checked by the rules' SQL guard); recipes read them again by name in the company open then (done, `plan.md`).
+21. Saved Transform workspaces with versions (idea only, gets its own plan). Also in this phase:
+    - **One space per browser tab**: a dataset's "Run recipe" opened in tab B must not catch edits made in tab A (today the run space is per session).
+    - **All four sources in the demo**: `demo/settings/base.py` `SOURCES = ("company", "file", "sql", "api")`, so 🏢 Company data, 📄 File, 🗄️ Database and 🌐 Web API all show (today only Company data and File).
 On hold: one recipe → several datasets.
 
 Every phase: plan → questions (grill-me) → user confirms → build → test.

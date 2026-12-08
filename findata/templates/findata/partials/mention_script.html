@@ -1,0 +1,137 @@
+{% comment %}The `@` list for the Ask AI boxes (ported from My Insights). Include once per page, with
+`mention_data` (names and kinds only, never values). A box uses it like this:
+  <div class="relative" x-data="mentionBox()"> <textarea … {% include "findata/partials/mention_keys.html" %}></textarea>
+  {% include "findata/partials/mention_list.html" %} </div>
+"@" lists the checked dataset (or table) and what it links to; "@cust" searches names; "@Sales." lists Sales' columns.{% endcomment %}
+{{ mention_data|json_script:"mention-data" }}
+<script>
+  (() => {
+    const ICONS = { number: "#", integer: "#", text: "Aa", date: "📅", boolean: "✓" };
+    const MAX_ITEMS = 20;
+    const MAX_SEARCHED = 40;  // dataset + column lines in the search list
+    const FIELDS_WHEN_EMPTY = 3;  // a bare @ shows each dataset with its first few columns
+    const quote = (name) => (/^[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)*$/u.test(name) ? name : '"' + name.replaceAll('"', '""') + '"');
+    const unquote = (text) => text.replace(/^"/, "").replace(/"$/, "").replaceAll('""', '"');
+    const starts = (prev) => !prev || !/[\p{L}\p{N}_@."]/u.test(prev);
+
+    // The mention being typed just before the caret: {at, dataset, field} or null.
+    function typedMention(text) {
+      const at = text.lastIndexOf("@");
+      if (at < 0 || !starts(text[at - 1])) return null;
+      const typed = text.slice(at + 1);
+      let inQuote = false, dot = -1;
+      for (let i = 0; i < typed.length; i++) {
+        const char = typed[i];
+        if (char === '"') inQuote = !inQuote;
+        else if (!inQuote && /\s/.test(char)) return null;
+        else if (!inQuote && char === "." && dot < 0) dot = i;
+      }
+      if (dot < 0) return { at, dataset: unquote(typed), field: null };
+      return { at, dataset: unquote(typed.slice(0, dot)), field: unquote(typed.slice(dot + 1)) };
+    }
+
+    function ranked(entries, typed, label) {
+      const wanted = typed.toLocaleLowerCase();
+      const hits = entries.filter((entry) => label(entry).toLocaleLowerCase().includes(wanted));
+      hits.sort((a, b) => label(b).toLocaleLowerCase().startsWith(wanted) - label(a).toLocaleLowerCase().startsWith(wanted));
+      return hits.slice(0, MAX_ITEMS);
+    }
+    const has = (text, part) => text.toLocaleLowerCase().includes(part.toLocaleLowerCase());
+    const fieldItem = (group, f, indent) => ({
+      label: indent ? group.name + "." + f.name : f.name, insert: "@" + quote(group.name) + "." + quote(f.name),
+      icon: ICONS[f.kind] || "·", help: f.help || f.kind, indent,
+    });
+    const datasetItem = (group) => ({
+      label: group.name, insert: "@" + quote(group.name) + ".", icon: "🗂", dataset: true,
+      help: group.fields.length + " columns: pick to list them",
+    });
+
+    // What is typed after @ (no dataset matched exactly): each dataset that matches, or has a
+    // column that matches, with those columns under it as Dataset.column.
+    // "@cust" → Customers + its columns · "@no" → Customers.No, Sales.No · "@cust.no" → Customers.No
+    function searched(groups, dataset, field) {
+      const items = [];
+      const perGroup = dataset === "" && field === null ? FIELDS_WHEN_EMPTY : MAX_ITEMS;
+      const order = [...groups].sort((a, b) => has(b.name, dataset) - has(a.name, dataset));
+      for (const group of order) {
+        const named = has(group.name, dataset);
+        const fields = group.fields.filter((f) => field !== null
+          ? named && has(f.name, field)
+          : named || has(f.name, dataset));
+        if (!fields.length && !(named && field === null)) continue;
+        items.push(datasetItem(group));
+        fields.slice(0, perGroup).forEach((f) => items.push(fieldItem(group, f, true)));
+        if (items.length >= MAX_SEARCHED) break;
+      }
+      return items.slice(0, MAX_SEARCHED);
+    }
+
+    const register = () => {
+      if (window.findataMentionBox) return;
+      window.findataMentionBox = true;
+      Alpine.data("mentionBox", (dataId = "mention-data") => ({
+        open: false,
+        items: [],
+        active: 0,
+        hint: "",
+        groups() {
+          const element = document.getElementById(dataId);
+          return element ? JSON.parse(element.textContent) : [];
+        },
+        look(box) {
+          this.box = box;
+          const mention = typedMention(box.value.slice(0, box.selectionStart));
+          if (!mention) return this.close();
+          this.at = mention.at;
+          const groups = this.groups();
+          const exact = mention.field !== null
+            && groups.find((each) => each.name.toLocaleLowerCase() === mention.dataset.toLocaleLowerCase());
+          if (exact) {
+            this.items = ranked(exact.fields, mention.field, (f) => f.name).map((f) => fieldItem(exact, f, false));
+            this.hint = "🔍 Columns of " + exact.name + (mention.field ? ": " + mention.field : "");
+          } else {
+            this.items = searched(groups, mention.dataset, mention.field);
+            const typed = mention.dataset + (mention.field !== null ? "." + mention.field : "");
+            this.hint = typed ? "🔍 " + typed : "🔍 Type to search datasets and columns";
+          }
+          // Already typed in full (the only item is what is typed): nothing to pick, so the
+          // list does not stay open over the buttons below the box.
+          const typedToken = box.value.slice(this.at, box.selectionStart).toLocaleLowerCase();
+          if (this.items.length === 1 && this.items[0].insert.toLocaleLowerCase() === typedToken) return this.close();
+          this.active = 0;
+          this.open = this.items.length > 0;
+        },
+        close() { this.open = false; },
+        pick(index) {
+          const item = this.items[index], box = this.box;
+          if (!item || !box) return;
+          const caret = box.selectionStart;
+          // A dataset ends in "." with no space: its columns are listed next.
+          const text = item.dataset ? item.insert : item.insert + " ";
+          box.value = box.value.slice(0, this.at) + text + box.value.slice(caret);
+          const end = this.at + text.length;
+          box.setSelectionRange(end, end);
+          box.focus();
+          box.dispatchEvent(new Event("input", { bubbles: true }));
+          if (item.dataset) this.look(box); else this.close();
+        },
+        key(event) {
+          if (!this.open || event.ctrlKey || event.metaKey) return;
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            this.active = (this.active + step + this.items.length) % this.items.length;
+          } else if (event.key === "Enter" || event.key === "Tab") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            this.pick(this.active);
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            this.close();
+          }
+        },
+      }));
+    };
+    if (window.Alpine) register(); else document.addEventListener("alpine:init", register);
+  })();
+</script>

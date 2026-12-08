@@ -500,8 +500,8 @@ class RuleRun(models.Model):
 class Finding(models.Model):
     """One broken row found by a rule (an error, or a flag, as the rule's kind says)."""
 
-    OPEN, CLEARED, WAIVED = "open", "cleared", "waived"
-    STATUS_CHOICES = [(OPEN, "Open"), (CLEARED, "Cleared"), (WAIVED, "Waived")]
+    OPEN, CLEARED = "open", "cleared"
+    STATUS_CHOICES = [(OPEN, "Open"), (CLEARED, "Cleared")]
 
     rule = models.ForeignKey(Rule, on_delete=models.CASCADE, related_name="findings")
     row_key = models.CharField(max_length=500)  # the row's key (or row id) in the dataset
@@ -510,9 +510,6 @@ class Finding(models.Model):
     amount = models.FloatField(null=True, blank=True)
     row_data = models.JSONField(default=dict, blank=True)  # copy of the row, refreshed each run
     status = models.CharField(max_length=8, choices=STATUS_CHOICES, default=OPEN)
-    waive_reason = models.TextField(blank=True)
-    waived_by = models.CharField(max_length=150, blank=True)
-    waived_at = models.DateTimeField(null=True, blank=True)
     first_seen = models.DateTimeField(auto_now_add=True)
     last_seen = models.DateTimeField(null=True, blank=True)
     cleared_at = models.DateTimeField(null=True, blank=True)

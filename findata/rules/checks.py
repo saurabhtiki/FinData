@@ -12,6 +12,7 @@ Every SQL reads the dataset through a `base` block that applies the "Only rows w
 Columns come from the dataset itself plus the linked datasets' columns ("customer_id.credit_limit").
 """
 
+import csv
 import logging
 from dataclasses import dataclass
 from datetime import date
@@ -39,7 +40,44 @@ KIND_OF = {
     DatasetColumn.TEXT: TEXT,
     DatasetColumn.BOOLEAN: OTHER,
 }
-FILTER_OPS = (
+BLANK_TESTS = (("blank", "is blank"), ("not_blank", "is not blank"))
+# The tests a filter line offers, by the kind of its column (as in My Insights).
+FILTER_TESTS = {
+    NUMBER: (
+        ("eq", "is"),
+        ("ne", "is not"),
+        ("gt", "is more than"),
+        ("ge", "is at least"),
+        ("lt", "is less than"),
+        ("le", "is at most"),
+        ("between", "is between"),
+        *BLANK_TESTS,
+    ),
+    TEXT: (
+        ("eq", "is"),
+        ("ne", "is not"),
+        ("in", "is one of"),
+        ("not_in", "is not one of"),
+        ("contains", "contains"),
+        ("not_contains", "does not contain"),
+        ("starts", "starts with"),
+        ("ends", "ends with"),
+        *BLANK_TESTS,
+    ),
+    DATE_KIND: (
+        ("eq", "is on"),
+        ("ne", "is not on"),
+        ("lt", "is before"),
+        ("gt", "is after"),
+        ("le", "is on or before"),
+        ("ge", "is on or after"),
+        ("between", "is between"),
+        *BLANK_TESTS,
+    ),
+    OTHER: (("yes", "is yes"), ("no", "is no"), *BLANK_TESTS),
+}
+# Saved before the tests depended on the column: still read, so such a rule can be changed.
+OLD_FILTER_TESTS = (
     ("eq", "is"),
     ("ne", "is not"),
     ("gt", "is more than"),
@@ -47,9 +85,10 @@ FILTER_OPS = (
     ("lt", "is less than"),
     ("le", "is at most"),
     ("contains", "contains"),
-    ("blank", "is blank"),
-    ("not_blank", "is not blank"),
+    *BLANK_TESTS,
 )
+NO_VALUE_TESTS = ("blank", "not_blank", "yes", "no")
+MAX_ONE_OF = 50  # values in one "is one of" line
 COMPARE_SQL = {"eq": "=", "ne": "<>", "gt": ">", "ge": ">=", "lt": "<", "le": "<="}
 
 
@@ -563,6 +602,14 @@ def _loose(expression: str) -> str:
     return f"lower(regexp_replace(CAST({expression} AS VARCHAR), '\\s+', '', 'g'))"
 
 
+def _match_key(expression: str, this: Picker, that: Picker, loose: bool = True) -> str:
+    """How a "Match rows on" value is compared: two number columns as numbers (100 = 100.00),
+    otherwise as text, with case and spaces ignored when `loose`."""
+    if this.kind == that.kind == NUMBER:
+        return f"CAST({expression} AS DOUBLE)"
+    return _loose(expression) if loose else f"CAST({expression} AS VARCHAR)"
+
+
 def _day_of(picker: Picker) -> str:
     """A date column as a DATE (a date with times is cut to its day)."""
     return f"CAST({quote(picker.name)} AS DATE)"
@@ -622,17 +669,34 @@ def _typed(text: str, picker: Picker, label: str):
     return text
 
 
+def filter_tests(kind: str) -> dict:
+    """{test: words} a line on a column of this kind may use, old saved tests included."""
+    return {**dict(OLD_FILTER_TESTS), **dict(FILTER_TESTS.get(kind, ()))}
+
+
+def one_of_values(text: str) -> list[str]:
+    """The values of an "is one of" line: separated by commas; a value with a comma goes in
+    double quotes, e.g. Pune, "Mumbai, West"."""
+    try:
+        parts = next(csv.reader([text], skipinitialspace=True), [])
+    except csv.Error:
+        parts = text.split(",")
+    return [part.strip() for part in parts if part.strip()][:MAX_ONE_OF]
+
+
 def read_filters(form: dict, available: dict) -> list[dict]:
-    """The filled-in "Only rows where" lines, as [{column, op, value}]. Empty lines are dropped."""
+    """The filled-in "Only rows where" lines, as [{column, op, value, value2, any}]: value2 is
+    the "to" of between; any = the line is in "Any one of these". Empty lines are dropped."""
     raw = form.get("filters") or []
     if not isinstance(raw, list | tuple) or not all(isinstance(line, dict) for line in raw):
         logger.info("Check refused: filters are not a list of lines")
         raise CheckProblem("The “Only rows where” lines were lost. Fill them in again.")
+    every_test = {key for tests in FILTER_TESTS.values() for key, _ in tests}
     lines = []
     for line in raw[:MAX_FILTERS]:
         name = str(line.get("column") or "").strip()
         operator = str(line.get("op") or "").strip()
-        if operator and operator not in dict(FILTER_OPS):  # checked on blank lines too
+        if operator and operator not in every_test:  # checked on blank lines too
             logger.info("Check refused: unknown filter test %r", operator[:50])
             raise CheckProblem("Pick what the “Only rows where” test should do.")
         if not name:
@@ -640,41 +704,104 @@ def read_filters(form: dict, available: dict) -> list[dict]:
         if name not in available:
             logger.info("Check refused: filter column %r not found", name[:100])
             raise CheckProblem(f"“{name}” is not a column of this dataset.")
-        if not operator:
-            logger.info("Check refused: filter on %r has no test", name[:100])
-            raise CheckProblem("Pick what the “Only rows where” test should do.")
+        picker = available[name]
+        if operator not in filter_tests(picker.kind):
+            logger.info("Check refused: test %r on a %s column", operator[:50], picker.kind)
+            raise CheckProblem(f"Pick a test for “{picker.label}” in the “Only rows where” lines.")
         value = str(line.get("value") or "").strip()
-        if operator not in ("blank", "not_blank") and not value:
-            raise CheckProblem(
-                f"Type a value for “{available[name].label} {dict(FILTER_OPS)[operator]}”."
-            )
-        lines.append({"column": name, "op": operator, "value": value})
+        value2 = str(line.get("value2") or "").strip() if operator == "between" else ""
+        phrase = f"{picker.label} {filter_tests(picker.kind)[operator]}"
+        if operator == "between":
+            if not value and not value2:
+                logger.info("Check refused: between with no from or to on %s", name[:100])
+                raise CheckProblem(f"Type a “from” or a “to” for “{phrase}”.")
+        elif operator in ("in", "not_in"):
+            if not one_of_values(value):
+                logger.info("Check refused: no values for %s on %s", operator, name[:100])
+                raise CheckProblem(f"Type the values for “{phrase}”, separated by commas.")
+        elif operator not in NO_VALUE_TESTS and not value:
+            logger.info("Check refused: no value for %s on %s", operator, name[:100])
+            raise CheckProblem(f"Type a value for “{phrase}”.")
+        lines.append(
+            {
+                "column": name,
+                "op": operator,
+                "value": "" if operator in NO_VALUE_TESTS else value,
+                "value2": value2,
+                "any": bool(line.get("any")),
+            }
+        )
     return lines
 
 
+def _line_sql(line: dict, picker: Picker, key: str, settings: dict) -> tuple[str, str]:
+    """(SQL test, words) for one filter line. Its values go in as $<key>, $<key>_2 …"""
+    column, operator = quote(picker.name), line["op"]
+    phrase = f"{picker.label} {filter_tests(picker.kind)[operator]}"
+    text = f"lower(CAST({column} AS VARCHAR))"  # text tests ignore capitals: "pune" finds "Pune"
+    if operator in ("blank", "not_blank"):
+        return (_blank(picker) if operator == "blank" else f"NOT {_blank(picker)}"), phrase
+    if operator in ("yes", "no"):
+        truth = "TRUE" if operator == "yes" else "FALSE"
+        return f"TRY_CAST({column} AS BOOLEAN) IS {truth}", phrase
+    if operator in ("in", "not_in"):
+        values = one_of_values(line["value"])
+        marks = []
+        for position, value in enumerate(values, start=1):
+            settings[f"{key}_{position}"] = value
+            marks.append(f"lower(${key}_{position})")
+        listed = f"{text} IN ({', '.join(marks)})"
+        sql = listed if operator == "in" else f"({column} IS NULL OR NOT {listed})"
+        return sql, f"{phrase} {', '.join(values)}"
+    if operator in ("contains", "not_contains", "starts", "ends"):
+        settings[key] = line["value"]
+        function = {"starts": "starts_with", "ends": "ends_with"}.get(operator, "contains")
+        found = f"{function}({text}, lower(${key}))"
+        sql = f"({column} IS NULL OR NOT {found})" if operator == "not_contains" else found
+        return sql, f"{phrase} {line['value']}"
+    if picker.kind == TEXT and operator in ("eq", "ne"):
+        settings[key] = line["value"]
+        if operator == "eq":
+            return f"{text} = lower(${key})", f"{phrase} {line['value']}"
+        return f"({column} IS NULL OR {text} <> lower(${key}))", f"{phrase} {line['value']}"
+    is_date = picker.kind == DATE_KIND
+    left = f"CAST({column} AS DATE)" if is_date else column
+
+    def bound(name: str, value: str) -> str:
+        settings[name] = _typed(value, picker, phrase)
+        return f"CAST(${name} AS DATE)" if is_date else f"${name}"
+
+    if operator == "between":
+        parts, shown = [], []
+        if line["value"]:
+            parts.append(f"{left} >= {bound(key, line['value'])}")
+            shown.append(f"from {line['value']}")
+        if line["value2"]:
+            parts.append(f"{left} <= {bound(f'{key}_2', line['value2'])}")
+            shown.append(f"to {line['value2']}")
+        return "(" + " AND ".join(parts) + ")", f"{picker.label} is {' '.join(shown)}"
+    return (
+        f"{left} {COMPARE_SQL[operator]} {bound(key, line['value'])}",
+        f"{phrase} {line['value']}",
+    )
+
+
 def _filter_sql(lines: list[dict], available: dict, settings: dict) -> tuple[str, str]:
-    """(WHERE text, words for the explanation). Values go in as $f1, $f2 …"""
-    tests, words = [], []
+    """(WHERE text, words for the explanation). Every line of "All of these must match" must
+    pass, and one line of "Any one of these" (a lone line there must pass too)."""
+    every, anyone = [], []
     for number, line in enumerate(lines, start=1):
-        picker = available[line["column"]]
-        column, operator = quote(picker.name), line["op"]
-        phrase = f"{picker.label} {dict(FILTER_OPS)[operator]}"
-        if operator == "blank":
-            tests.append(_blank(picker))
-        elif operator == "not_blank":
-            tests.append(f"NOT {_blank(picker)}")
-        else:
-            key = f"f{number}"
-            if operator == "contains":
-                settings[key] = line["value"].casefold()
-                tests.append(f"contains(lower(CAST({column} AS VARCHAR)), ${key})")
-            else:
-                settings[key] = _typed(line["value"], picker, phrase)
-                value = f"CAST(${key} AS DATE)" if picker.kind == DATE_KIND else f"${key}"
-                tests.append(f"{column} {COMPARE_SQL[operator]} {value}")
-            phrase += f" {line['value']}"
-        words.append(phrase)
-    return " AND ".join(tests), " and ".join(words)
+        made = _line_sql(line, available[line["column"]], f"f{number}", settings)
+        (anyone if line.get("any") else every).append(made)
+    if len(anyone) == 1:
+        every, anyone = every + anyone, []
+    tests = [sql for sql, _ in every]
+    words = " and ".join(phrase for _, phrase in every)
+    if anyone:
+        tests.append("(" + " OR ".join(sql for sql, _ in anyone) + ")")
+        either = " or ".join(phrase for _, phrase in anyone)
+        words = f"{words}, and either {either}" if words else either
+    return " AND ".join(tests), words
 
 
 # ---------- each check's SQL ----------
@@ -810,7 +937,7 @@ def _top_groups(form, available, base, settings, dataset=None):
     else:
         total, what = "count(*)", "number of rows"
     sql = (
-        f"{base}\nSELECT row_key,\n"
+        f"{base}\nSELECT row_key, TRUE AS is_group,\n"
         f"  'No. ' || _rank || {_text(f' by {what}: ')} || CAST(_total AS VARCHAR) AS message,\n"
         f"  CAST(_total AS DOUBLE) AS amount\n"
         f"FROM (\n  SELECT CAST({group} AS VARCHAR) AS row_key, {total} AS _total,\n"

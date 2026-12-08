@@ -5,7 +5,7 @@
   <span><strong>The AI asks:</strong> {{ question }}<br><span class="text-xs">Type your answer in the box and press Ask.</span></span>
 </div>
 {% else %}
-<form class="flex flex-col gap-3" hx-post="{{ rule_urls.save }}" hx-target="#rule-save-problem"
+<form class="flex flex-col gap-3" hx-post="{{ rule_urls.save }}" hx-target="#rule-save-problem" hx-include="#rule-name"
   x-data="{ busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
   <input type="hidden" name="source" value="{{ source }}">
   <input type="hidden" name="rule_id" value="{{ rule_id }}">
@@ -52,11 +52,10 @@
     </div>
   </details>
 
+  {% comment %}The name is typed in the Rule name box at the top. An empty box gets the suggested name, and
+  a suggestion (data-auto) is replaced by the next one; a typed name is kept.{% endcomment %}
+  <span hidden data-name="{{ name }}" x-data x-init="const box = document.getElementById('rule-name'); if (box &amp;&amp; $el.dataset.name &amp;&amp; (!box.value.trim() || box.dataset.auto)) { box.value = $el.dataset.name; box.dataset.auto = '1' }"></span>
   <div class="grid gap-3 sm:grid-cols-2">
-    <fieldset class="fieldset">
-      <legend class="fieldset-legend">Name</legend>
-      <input name="name" value="{{ name }}" maxlength="200" required class="input input-sm w-full" placeholder="e.g. Cash balance below zero" title="A short name, shown in the Errors or Flags list">
-    </fieldset>
     <fieldset class="fieldset">
       <legend class="fieldset-legend">Save as</legend>
       <div class="join">

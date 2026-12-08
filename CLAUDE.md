@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 19 done: Transform "Reconcile two tables" step, summary card per pair, "Download reconciliation" Excel. Review fixes done. 2,053 normal + 21 e2e tests pass. Next: plan the next phase.
+Phase 20 done: [ Datasets ] [ Transform Data ] tabs per company, "🏢 Company data" source (tick datasets or own SELECT, no login), recipes replay by name. Review fixes done. 2,093 normal + 22 e2e tests pass. Next: Phase 21 plan (saved workspaces).

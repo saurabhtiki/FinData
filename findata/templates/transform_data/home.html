@@ -2,6 +2,7 @@
 {% load humanize %}
 {% block title %}Transform data{% endblock %}
 {% block content %}
+{% if header_template %}{% include header_template %}{% endif %}
 <div class="space-y-5">
 
   {# ---------- title bar ---------- #}
@@ -103,10 +104,13 @@
             {% elif need.missing_columns %}<span class="badge badge-warning badge-sm" title="Loaded, but without some columns the recipe had">{{ need.missing_columns|length }} column{{ need.missing_columns|length|pluralize }} missing</span>
             {% else %}<span class="badge badge-success badge-sm">✓ loaded</span>{% endif %}
             <span class="min-w-0 truncate text-xs text-base-content/60" title="Where it came from when the recipe was saved">from {{ need.source }}</span>
-            {% if not need.loaded and need.columns %}
+            {% if not need.loaded and need.company and "company" in sources %}
+            <button type="button" class="btn btn-ghost btn-xs ml-auto" hx-get="{% url 'transform_data:company_list' %}?as_name={{ need.name|urlencode }}" hx-target="next .company-pick" title="Pick one of this company's datasets to use as “{{ need.name }}”">🏢 Pick a dataset</button>
+            {% elif not need.loaded and need.columns %}
             <a class="btn btn-ghost btn-xs ml-auto" href="{% url 'transform_data:recipe_template' %}?name={{ need.name|urlencode }}" title="An empty CSV with just these column names: fill it in, then upload it as “{{ need.name }}.csv”">⬇ Blank CSV</a>
             {% endif %}
           </div>
+          {% if need.company %}<div class="company-pick mt-2 empty:hidden"></div>{% endif %}
           {% if need.columns %}
           <div class="mt-2 flex flex-wrap gap-1">
             {% for column in need.columns %}<span class="badge badge-sm {% if column.missing %}badge-error{% else %}badge-ghost{% endif %}" {% if column.missing %}title="The loaded “{{ need.name }}” has no column “{{ column.name }}”"{% endif %}>{{ column.name }}</span>{% endfor %}
@@ -124,7 +128,7 @@
   <div class="card border border-base-300 bg-base-100">
     <div class="card-body items-center py-12 text-center">
       <h2 class="card-title text-xl">Start by adding your data</h2>
-      <p class="max-w-xl text-base-content/70">{% if "file" in sources %}Upload CSV, Excel (.xlsx) or JSON files. {% endif %}{% if "sql" in sources %}Read tables from a database. {% endif %}{% if "api" in sources %}Fetch JSON from a web API. {% endif %}Each Excel sheet or database table becomes its own table.</p>
+      <p class="max-w-xl text-base-content/70">{% if "company" in sources %}Tick your company's datasets. {% endif %}{% if "file" in sources %}Upload CSV, Excel (.xlsx) or JSON files. {% endif %}{% if "sql" in sources %}Read tables from a database. {% endif %}{% if "api" in sources %}Fetch JSON from a web API. {% endif %}Each Excel sheet or database table becomes its own table.</p>
       {% include "transform_data/partials/add_data.html" with big=True %}
       <ul class="mt-6 grid max-w-3xl gap-3 text-left text-sm text-base-content/70 sm:grid-cols-3">
         <li class="rounded-box bg-base-200 p-3"><b class="text-base-content">Clean</b><br>Remove blanks and duplicates, fix types, trim spaces.</li>
@@ -146,7 +150,7 @@
             {% for table in tables %}
             <li class="flex items-center gap-1">
               <a href="?table={{ table.name|urlencode }}" class="flex min-w-0 flex-1 items-center gap-2 rounded-field px-2 py-1.5 hover:bg-base-200 {% if table.name == current.name %}bg-primary/10 font-medium{% endif %}" title="Show “{{ table.name }}” — {{ table.source_label }}">
-                <span class="text-xs" aria-hidden="true">{% if table.origin != "upload" %}✨{% elif table.source_label|slice:":4" == "sql:" %}🗄️{% elif table.source_label|slice:":4" == "api:" %}🌐{% else %}📄{% endif %}</span>
+                <span class="text-xs" aria-hidden="true">{% if table.origin != "upload" %}✨{% elif table.source_label|slice:":4" == "sql:" %}🗄️{% elif table.source_label|slice:":4" == "api:" %}🌐{% elif table.source_label|slice:":8" == "company:" %}🏢{% else %}📄{% endif %}</span>
                 <span class="truncate">{{ table.name }}</span>
                 <span class="ml-auto shrink-0 text-xs text-base-content/60">{{ table.frame|length|intcomma }} × {{ table.frame.columns|length }}</span>
               </a>
@@ -164,7 +168,7 @@
             </li>
             {% endfor %}
           </ul>
-          <p class="text-xs text-base-content/60">📄 file{% if "sql" in sources %} · 🗄️ database{% endif %}{% if "api" in sources %} · 🌐 web API{% endif %} · ✨ made by a step · rows × columns</p>
+          <p class="text-xs text-base-content/60">{% if "company" in sources %}🏢 company data · {% endif %}📄 file{% if "sql" in sources %} · 🗄️ database{% endif %}{% if "api" in sources %} · 🌐 web API{% endif %} · ✨ made by a step · rows × columns</p>
           {% if host and not host.add_data %}
           <p class="text-xs text-base-content/60">To add or change an input table, go back to {{ host.name }} (Cancel) and change its inputs there.</p>
           {% else %}

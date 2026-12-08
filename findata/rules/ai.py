@@ -54,7 +54,7 @@ SQL rules:
   e.g. FROM "Sales". Always put column names in double quotes. Never read files or other tables.
 - Return one row per broken row. Required column: row_key (text). For a rule about single rows use the
   dataset's "_row_key" column: _row_key AS row_key. For a rule about a group (e.g. a customer's total)
-  use the group's value as row_key.
+  use the group's value as row_key and add TRUE AS is_group.
   Optional columns: message (text, a short reason with the numbers, e.g. 'Margin 2% (limit 5%)'),
   amount (number, the money at stake), details (text).
 - Columns of linked datasets are already on the main dataset, named like "customer_id.credit_limit"
@@ -62,6 +62,8 @@ SQL rules:
   Linked datasets can also be read by their own names.
 - Numbers the user may want to change (limits, percentages, N) go in "settings" and are used in the SQL
   as $name, e.g. "amount" > $limit. Never type such a number into the SQL.
+- The user may point at a column as @Dataset.column (names with spaces in double quotes), e.g.
+  @Sales.amount or @"Sales 2026"."Bill no": that is exactly that column of that dataset.
 - A follow-up message changes your previous rule: keep everything the user did not ask to change.
 """
 
@@ -104,6 +106,54 @@ def describe(dataset: Dataset) -> str:
         names = sorted({item["dataset"] for item in linked})
         lines.append("Linked datasets readable by name: " + ", ".join(f'"{n}"' for n in names))
     return "\n".join(lines)
+
+
+MENTION_KINDS = {  # the @ list's icons: # number, Aa text, 📅 date, ✓ yes/no
+    "text": "text",
+    "integer": "integer",
+    "decimal": "number",
+    "date": "date",
+    "datetime": "date",
+    "boolean": "boolean",
+    "number": "number",
+    "other": "text",
+}
+
+
+def mention_groups(dataset: Dataset) -> list[dict]:
+    """What the @ list in the Ask AI boxes offers (names and kinds, never values): the checked
+    dataset first, then its linked datasets (or, on Transform, the page's other tables), e.g.
+    [{"name": "Sales", "fields": [{"name": "amount", "kind": "number", "help": "Amount · number"}]}]."""
+
+    def field_of(name: str, kind: str, label: str = "") -> dict:
+        kind = MENTION_KINDS.get(kind, "text")
+        shown = f"{label} · {kind}" if label and label != name else kind
+        return {"name": name, "kind": kind, "help": shown}
+
+    if isinstance(dataset, frames.FrameTarget):
+        groups = []
+        for name, frame in dataset.tables.items():  # the checked table first
+            fields = [
+                field_of(str(column), frames.kind_of(frame[column])) for column in frame.columns
+            ]
+            groups.insert(
+                0 if name == dataset.name else len(groups), {"name": name, "fields": fields}
+            )
+        return groups
+
+    def dataset_group(item: Dataset) -> dict:
+        fields = [
+            field_of(column.name, column.data_type, column.label) for column in item.columns.all()
+        ]
+        return {"name": item.name, "fields": fields}
+
+    groups = [dataset_group(dataset)]
+    seen = {dataset.pk}
+    for _, target, _ in sources.links(dataset):
+        if target.pk not in seen:
+            seen.add(target.pk)
+            groups.append(dataset_group(target))
+    return groups
 
 
 def _cell(value) -> str:

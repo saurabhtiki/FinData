@@ -5,8 +5,10 @@ The rule's SQL returns one row per broken row:
     message  (optional) what is wrong, e.g. 'Cash balance is -500'
     amount   (optional) a number to sort by, e.g. the balance
     details  (optional) more text
+    is_group (optional) TRUE when row_key is not a row (a group, a missing number, a pair):
+             such a finding gets no copy of a row
 A broken row becomes an open Finding. Seen again → updated (a cleared one opens again). Open
-but no longer broken → cleared. A waived one stays waived.
+but no longer broken → cleared.
 """
 
 import logging
@@ -14,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 
+import duckdb
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -22,7 +25,7 @@ from .. import conf
 from ..models import Dataset, Finding, Rule, RuleRun, Upload
 from . import frames, sources
 from .sources import ROW_KEY, RuleError
-from .sqlguard import SqlRefused, quote, tables_read
+from .sqlguard import SqlRefused, lock, tables_read
 from .sqlguard import run as run_guarded
 
 logger = logging.getLogger(__name__)
@@ -92,6 +95,7 @@ def find(
             )
         position = {name: names.index(name) for name in names}
         found = Found(seconds=result.seconds, rows_checked=data.row_count)
+        groups = set()  # keys that are not rows
         limit = conf.get("RULE_MAX_FINDINGS")
         for row in result.rows:
             key = text_of(row[position[OUTPUT_KEY]]).strip()[:500]
@@ -111,11 +115,20 @@ def find(
                 "amount": _amount(row[position["amount"]]) if "amount" in position else None,
                 "row_data": {},
             }
-        _add_row_copies(data, found)
+            if "is_group" in position and _is_yes(row[position["is_group"]]):
+                groups.add(key)
+        _add_row_copies(data, found, groups)
         return found
     finally:
         if own_data:
             data.connection.close()
+
+
+def _is_yes(value) -> bool:
+    """TRUE, 1 or 'true' / 'yes' / '1' (AI-written SQL returns any of them); not NULL or 0."""
+    if isinstance(value, str):
+        return value.strip().casefold() in ("true", "yes", "1", "t", "y")
+    return bool(value) if value is not None else False
 
 
 def row_order(key: str) -> tuple:
@@ -123,13 +136,15 @@ def row_order(key: str) -> tuple:
     return (0, int(key), "") if key.isdigit() else (1, 0, key)
 
 
-def _add_row_copies(data, found: Found) -> None:
-    """A copy of each broken row (all its own columns), so a finding still shows the row."""
-    if not found.rows:
+def _add_row_copies(data, found: Found, groups: set[str] = frozenset()) -> None:
+    """A copy of each broken row (all its own columns), so a finding still shows the row.
+    `groups`: keys that are not rows (e.g. missing number "3" must not copy row 3)."""
+    wanted = [key for key in found.rows if key not in groups]
+    if not wanted:
         return
     cursor = data.connection.execute(
         f"SELECT * FROM ({data.plain_select}) WHERE {ROW_KEY} IN (SELECT unnest(?))",
-        [list(found.rows)],
+        [wanted],
     )
     columns = [column[0] for column in cursor.description]
     key_at = columns.index(ROW_KEY)
@@ -223,9 +238,24 @@ def rules_to_run_after_change(dataset: Dataset) -> list[Rule]:
     to it, which can read its columns, and rules that read it by name, e.g. Missing match)."""
     own = Q(dataset=dataset)
     linked = Q(dataset__columns__references=dataset)  # e.g. Sales rules read Customers' columns
-    named = Q(company_key=dataset.company_key, sql__contains=quote(dataset.name))
-    rules = Rule.objects.filter(own | linked | named, active=True, auto_run=True)
-    return list(rules.distinct())
+    named = Q(company_key=dataset.company_key, sql__icontains=dataset.name)
+    rules = Rule.objects.filter(own | linked | named, active=True, auto_run=True).distinct()
+    linking = set(  # datasets with a column linked to this one: one query, not one per rule
+        Dataset.objects.filter(columns__references=dataset).values_list("pk", flat=True)
+    )
+    wanted = dataset.name.casefold()
+    found = []
+    with duckdb.connect(":memory:") as duck:  # one DuckDB to read every rule's SQL
+        lock(duck)
+        for rule in rules:
+            # a name only in a message or a column (e.g. 'Sales tax') is not a read
+            if (
+                rule.dataset_id == dataset.pk
+                or rule.dataset_id in linking
+                or wanted in tables_read(rule.sql, duck)
+            ):
+                found.append(rule)
+    return found
 
 
 def run_rules(rules, trigger: str = RuleRun.MANUAL, upload: Upload | None = None) -> list[RuleRun]:
@@ -238,9 +268,13 @@ def run_rules(rules, trigger: str = RuleRun.MANUAL, upload: Upload | None = None
     for group in by_dataset.values():
         try:  # with the other datasets any of these rules reads by name, loaded once too
             data = sources.load(group[0].dataset, [rule.sql for rule in group])
-        except RuleError as error:  # every rule of the dataset records why
+        except sources.MainDataError as error:  # the dataset itself: no rule of it can run
             logger.info("Rules of %s can't run: %s", group[0].dataset.name, error)
             data = error
+        except RuleError as error:
+            logger.info("Rules of %s can't run together: %s", group[0].dataset.name, error)
+            # one rule's other data (e.g. too big) must not stop the rest: each loads its own
+            data = error if len(group) == 1 else None
         try:
             for rule in group:
                 try:

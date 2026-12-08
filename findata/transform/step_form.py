@@ -276,7 +276,9 @@ def build_form(
                 refresh=param.name in refreshers,
                 kinds=kinds if param.kind in ROW_KINDS else {},
                 row_options=ROW_OPTIONS.get(param.kind, {}),
-                pair_options=list(columns_by_role.get(param.pair_role) or []) if param.pair_role else [],
+                pair_options=list(columns_by_role.get(param.pair_role) or [])
+                if param.pair_role
+                else [],
             )
         )
     roles = [

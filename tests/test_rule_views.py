@@ -78,7 +78,7 @@ def test_new_rule_page_offers_checks_and_the_check_form(acme, loaded):
 def test_preview_of_a_check_shows_the_rows_and_a_save_form(acme, loaded):
     page = acme.post(url(loaded, "new/preview/"), check_post()).content.decode()
     assert "V1 | 1" in page and "row found" in page
-    assert 'value="Amount below 0"' in page
+    assert 'data-name="Amount below 0"' in page  # fills an empty Rule name box
     assert 'value="error" class="join-item btn btn-sm checked:btn-error" aria-label="Error"' in page
 
 
@@ -161,29 +161,30 @@ def test_ask_ai_shows_the_ai_rule_with_its_history(acme, loaded, monkeypatch):
     reply = {"sql": NEGATIVE, "kind": "error", "name": "AI negative", "settings": {"limit": 0}}
     monkeypatch.setattr(ai, "chat", lambda *args: json.dumps(reply))
     page = acme.post(url(loaded, "new/ask/"), {"request": "negative amounts"}).content.decode()
-    assert "V1 | 1" in page and 'value="AI negative"' in page
+    assert "V1 | 1" in page and 'data-name="AI negative"' in page
     assert 'id="ai-history"' in page and "negative amounts" in page
 
 
 def test_the_rule_page_lists_findings_by_status(acme, rule):
     page = acme.get(url(rule.dataset, f"{rule.id}/")).content.decode()
-    assert "V1 | 1" in page and "Below zero" in page and "Waive" in page
+    assert "V1 | 1" in page and "Below zero" in page and "Waive" not in page
+    assert ">Rule<" in page.split("<thead")[1] and ">Negative</td>" in page  # the Rule column
     cleared = acme.get(url(rule.dataset, f"{rule.id}/?status=cleared")).content.decode()
     assert "V1 | 1" not in cleared
 
 
-def test_waive_needs_a_reason_and_can_be_undone(acme, rule):
+def test_the_found_rows_columns_are_columns_of_the_findings_table(acme, rule):
     finding = rule.findings.get()
-    waive = url(rule.dataset, f"{rule.id}/findings/{finding.id}/waive/")
-    acme.post(waive, {"reason": ""})
-    finding.refresh_from_db()
-    assert finding.status == Finding.OPEN
-    acme.post(waive, {"reason": "Refund agreed"})
-    finding.refresh_from_db()
-    assert (finding.status, finding.waive_reason) == (Finding.WAIVED, "Refund agreed")
-    acme.post(waive, {"action": "unwaive"})
-    finding.refresh_from_db()
-    assert finding.status == Finding.OPEN and finding.waive_reason == ""
+    finding.row_data = {"voucher_no": "V1", "amount": "-75.25"}
+    finding.save()
+    page = acme.get(url(rule.dataset, f"{rule.id}/")).content.decode()
+    header = page.split("<thead")[1].split("</thead>")[0]
+    labels = [column.label for column in rule.dataset.columns.all()]
+    assert all(label in header for label in labels)
+    body = page.split("<tbody")[1].split("</tbody>")[0]
+    assert "-75.25" in body and "<details" not in body and "own columns (" in page
+    found = acme.get(url(rule.dataset, f"{rule.id}/?q=-75.25")).content.decode()
+    assert "V1 | 1" in found  # the row's values can be searched too
 
 
 def test_run_switch_and_delete(acme, rule):
@@ -206,7 +207,7 @@ def test_people_without_rights_can_look_but_not_change(acme, rule, settings):
     }
     assert acme.get(url(rule.dataset)).status_code == 200
     page = acme.get(url(rule.dataset, f"{rule.id}/")).content.decode()
-    assert ">Waive</button>" not in page and ">Run now</button>" not in page
+    assert ">Run now</button>" not in page
     assert acme.get(url(rule.dataset, "new/")).status_code == 403
     assert acme.post(url(rule.dataset, f"{rule.id}/run/")).status_code == 403
     assert acme.post(url(rule.dataset, f"{rule.id}/delete/")).status_code == 403

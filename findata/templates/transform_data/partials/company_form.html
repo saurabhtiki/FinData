@@ -1,0 +1,6 @@
+{# "🏢 Company data": the company's datasets, listed the first time this tab is shown. #}
+<div hx-get="{% url 'transform_data:company_list' %}" hx-trigger="intersect once" hx-swap="innerHTML">
+  <div class="flex items-center gap-2 p-3 text-sm text-base-content/60">
+    <span class="loading loading-spinner loading-xs"></span> Listing this company's datasets…
+  </div>
+</div>

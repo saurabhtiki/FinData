@@ -97,6 +97,15 @@ def rule_check_form(request):
 
 
 @require_POST
+def rule_formula_check(request):
+    try:
+        _, target = _target(request)
+    except RuleError as error:
+        return shared.problem(str(error))
+    return shared.formula_check_response(request, target)
+
+
+@require_POST
 def rule_preview(request):
     try:
         _, target = _target(request)

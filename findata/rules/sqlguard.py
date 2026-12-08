@@ -59,7 +59,16 @@ def _walk(node, found: dict) -> None:
             found["functions"].append(str(node.get("function_name", "")).lower())
         for key, value in node.items():
             if key == "cte_map":
-                found["ctes"].update(entry["key"].casefold() for entry in value.get("map", []))
+                for entry in value.get("map", []):
+                    name = entry["key"].casefold()
+                    found["ctes"].add(name)
+                    # WITH payments AS (SELECT … FROM "Payments"): inside its own body the name
+                    # is the dataset, so it is still data to load
+                    inner = {"tables": [], "table_functions": [], "functions": [], "ctes": set()}
+                    _walk(entry.get("value"), inner)
+                    if any(table.casefold() == name for _, _, table in inner["tables"]):
+                        found.setdefault("also_data", set()).add(name)
+                    found.setdefault("also_data", set()).update(inner.get("also_data", ()))
             _walk(value, found)
     elif isinstance(node, list):
         for value in node:
@@ -101,7 +110,10 @@ def tables_read(sql: str, connection=None) -> set[str]:
         return set()
     found = {"tables": [], "table_functions": [], "functions": [], "ctes": set()}
     _walk(parsed.get("statements") or [], found)
-    return {table.casefold() for _, _, table in found["tables"]}
+    # a WITH block's own name (base, _other …) is not data to load, unless its body reads
+    # a dataset of that name
+    only_blocks = found["ctes"] - found.get("also_data", set())
+    return {table.casefold() for _, _, table in found["tables"]} - only_blocks
 
 
 def check(connection, sql: str, names) -> None:

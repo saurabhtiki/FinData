@@ -32,6 +32,7 @@ from .checks import (
     _day_of,
     _fmt,
     _loose,
+    _match_key,
     _maybe_column,
     _number,
     _other,
@@ -232,7 +233,7 @@ def _similar(form, available, base, settings, dataset=None):
     ]
     sql = (
         f"{base}\n" + "\n".join(blocks) + "\n"
-        "SELECT _one || ' ↔ ' || _two AS row_key,\n"
+        "SELECT _one || ' ↔ ' || _two AS row_key, TRUE AS is_group,\n"
         "  _one || ' ↔ ' || _two || ': ' || CAST(round(_alike * 100) AS INTEGER) || '% alike' "
         f"AS message,\n  {NO_AMOUNT} AS amount\nFROM _pairs\nWHERE _alike >= $similarity / 100\n"
         "ORDER BY _alike DESC, row_key"
@@ -349,7 +350,8 @@ def _shared(form, available, base, settings, dataset=None):
         f"{base}\n, _rows AS ({rows})\n"
         ", _all AS (SELECT _k, _ok, _src, min(_o) AS _o, min(_shown) AS _shown "
         "FROM _rows GROUP BY _k, _ok, _src)\n"
-        f"SELECT min(_shown) AS row_key, {message} AS message, {NO_AMOUNT} AS amount\n"
+        f"SELECT min(_shown) AS row_key, TRUE AS is_group, {message} AS message,\n"
+        f"  {NO_AMOUNT} AS amount\n"
         f"FROM _all\nGROUP BY _k\nHAVING {having}\nORDER BY row_key"
     )
     return sql, f"{explanation} (case and spaces ignored)", short
@@ -532,10 +534,10 @@ def _gap(form, available, base, settings, dataset=None):
         ", _gaps AS (SELECT * FROM _steps WHERE _next - _n > 1)\n"
         ", _listed AS (SELECT *, unnest(range(_n + 1, _next)) AS _m FROM _gaps "
         f"WHERE _next - _n - 1 <= {MAX_LISTED_GAP})\n"
-        f"SELECT {in_group}{label('_m')} AS row_key,\n"
+        f"SELECT {in_group}{label('_m')} AS row_key, TRUE AS is_group,\n"
         f"  'Missing between ' || {label('_n')} || ' and ' || {label('_next')} AS message,\n"
         f"  {NO_AMOUNT} AS amount\nFROM _listed\nUNION ALL\n"
-        f"SELECT {in_group}{label('_n + 1')} || ' … ' || {label('_next - 1')},\n"
+        f"SELECT {in_group}{label('_n + 1')} || ' … ' || {label('_next - 1')}, TRUE,\n"
         f"  CAST(_next - _n - 1 AS VARCHAR) || ' numbers missing between ' || {label('_n')} || "
         f"' and ' || {label('_next')},\n  {NO_AMOUNT}\nFROM _gaps\n"
         f"WHERE _next - _n - 1 > {MAX_LISTED_GAP}"
@@ -593,11 +595,10 @@ def _missing_match(form, available, base, settings, dataset=None):
     pairs = _pairs(form, "Match rows on", available, theirs)
     loose = bool(form.get("loose", True))
 
-    def key(expression: str) -> str:
-        return _loose(expression) if loose else f"CAST({expression} AS VARCHAR)"
-
     match = " AND ".join(
-        f"{key('o.' + quote(that.name))} = {key('b.' + quote(this.name))}" for this, that in pairs
+        f"{_match_key('o.' + quote(that.name), this, that, loose)} = "
+        f"{_match_key('b.' + quote(this.name), this, that, loose)}"
+        for this, that in pairs
     )
     mine_ok = " AND ".join(f"NOT {_blank_of('b.' + quote(this.name))}" for this, _ in pairs)
     shown = " || ', ' || ".join(
@@ -605,8 +606,8 @@ def _missing_match(form, available, base, settings, dataset=None):
     )
     sql = (
         f"{base}\n, _other AS (SELECT * FROM {quote(other_name)})\n"
-        f"SELECT b._row_key AS row_key, {_text('No match in ' + other_name + ' for ')} || {shown} "
-        f"AS message,\n  {_amount(form, available)} AS amount\n"
+        f"SELECT b._row_key AS row_key, FALSE AS is_group,\n"
+        f"  {_text('No match in ' + other_name + ' for ')} || {shown} AS message,\n  {_amount(form, available)} AS amount\n"
         f"FROM base b\nWHERE {mine_ok} AND NOT EXISTS (SELECT 1 FROM _other o WHERE {match})"
     )
     main_name = getattr(dataset, "name", "")
@@ -617,7 +618,7 @@ def _missing_match(form, available, base, settings, dataset=None):
             f"{_text(that.label + ' ')} || {_text_of('o.' + quote(that.name))}" for _, that in pairs
         )
         sql += (
-            f"\nUNION ALL\nSELECT {_text(other_name + ': ')} || o._row_key, "
+            f"\nUNION ALL\nSELECT {_text(other_name + ': ')} || o._row_key, TRUE, "
             f"{_text('No match in ' + main_name + ' for ')} || {shown_back}, {NO_AMOUNT}\n"
             f"FROM _other o\nWHERE {theirs_ok} AND NOT EXISTS (SELECT 1 FROM base b WHERE {match})"
         )
@@ -754,21 +755,21 @@ _add(
 def _measure(form: dict, kind: str, available: dict) -> tuple[str, str, str]:
     """(the measure as an aggregate SQL, its words, its value) for the Measure boxes."""
     measure = _choice(form, field_of(kind, "measure"))
-    a = b = None
+    column_a = column_b = None
     if measure != "count":
-        a = _column(form, "measure_a", field_of(kind, "measure_a").label, NUMBER, available)
+        column_a = _column(form, "measure_a", field_of(kind, "measure_a").label, NUMBER, available)
     if measure in ("ratio", "margin"):
-        b = _column(form, "measure_b", "Column B", NUMBER, available)
+        column_b = _column(form, "measure_b", "Column B", NUMBER, available)
     sql = MEASURE_SQL[measure].format(
-        a=f"CAST({quote(a.name)} AS DOUBLE)" if a else "",
-        b=f"CAST({quote(b.name)} AS DOUBLE)" if b else "",
+        a=f"CAST({quote(column_a.name)} AS DOUBLE)" if column_a else "",
+        b=f"CAST({quote(column_b.name)} AS DOUBLE)" if column_b else "",
     )
     words = {
-        "sum": f"the total of {a.label if a else ''}",
+        "sum": f"the total of {column_a.label if column_a else ''}",
         "count": "the number of rows",
-        "avg": f"the average of {a.label if a else ''}",
-        "ratio": f"{a.label if a else ''} ÷ {b.label if b else ''}",
-        "margin": f"the margin % of {a.label if a else ''} over {b.label if b else ''}",
+        "avg": f"the average of {column_a.label if column_a else ''}",
+        "ratio": f"{column_a.label if column_a else ''} ÷ {column_b.label if column_b else ''}",
+        "margin": f"the margin % of {column_a.label if column_a else ''} over {column_b.label if column_b else ''}",
     }[measure]
     return sql, words, measure
 
@@ -890,7 +891,8 @@ def _trend(form, available, base, settings, dataset=None):
         short = f"{measure_words.capitalize()} {rule_words} {against}"
     sql = (
         f"{base}\n" + "\n".join(blocks) + "\n"
-        f"SELECT {row_key} AS row_key, {message} AS message, {details} AS details,\n"
+        f"SELECT {row_key} AS row_key, TRUE AS is_group, {message} AS message,\n"
+        f"  {details} AS details,\n"
         f"  {amount} AS amount\nFROM {source}\nWHERE {condition}\nORDER BY _g, _p"
     )
     return sql, explanation, short
@@ -1159,7 +1161,8 @@ def _top(form, available, base, settings, dataset=None):
         share = _at_least_zero(form, "share", "Share above %", required=True)
         settings["share"] = share
         sql += (
-            f"SELECT _k AS row_key, _k || ': ' || {share_text} AS message, {amount} AS amount\n"
+            f"SELECT _k AS row_key, TRUE AS is_group, _k || ': ' || {share_text} AS message,\n"
+            f"  {amount} AS amount\n"
             "FROM _t\nWHERE _share > $share\nORDER BY _rank"
         )
         explanation = f"Any {by.label} whose share of {measure_words} is above {_shown(share)}%"
@@ -1175,7 +1178,8 @@ def _top(form, available, base, settings, dataset=None):
             explanation += f", when together they are above {_shown(together)}% of the total"
         sql += (
             ", _top AS (SELECT sum(_share) AS _together FROM _t WHERE _rank <= $n)\n"
-            f"SELECT _k AS row_key, 'Rank ' || CAST(_rank AS VARCHAR) || ': ' || _k || ', ' || "
+            "SELECT _k AS row_key, TRUE AS is_group,\n"
+            "  'Rank ' || CAST(_rank AS VARCHAR) || ': ' || _k || ', ' || "
             f"{share_text} || {_text('; the top ' + str(settings['n']) + ' together: ')} || "
             f"{_fmt('round(_together, 1)')} || '%' AS message, {amount} AS amount\n"
             f"FROM _t, _top\nWHERE {condition}\nORDER BY _rank"

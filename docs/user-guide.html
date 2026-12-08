@@ -60,6 +60,7 @@
     <li><a href="#undo">Undo a mistake</a></li>
     <li><a href="#edit">Edit or delete a dataset</a></li>
     <li><a href="#reconcile">Reconcile two tables</a></li>
+    <li><a href="#company-data">Transform Data tab &amp; Company data</a></li>
     <li><a href="#help">Common messages</a></li>
   </ol>
 </nav>
@@ -311,6 +312,21 @@
   <p>The result is one table: Left rows, then Right rows, with columns <code>L: IGST</code> and <code>R: IGST</code>, and a <b>Status</b> (Matched / Unmatched) and <b>Difference</b> for each pair. Rows with no key are kept as Unmatched with key <code>(blank)</code>.</p>
   <p>Above the rows, a <b>summary</b> per pair shows the totals, the difference, what matched and what didn't (Right's unmatched total is shown negative). <b class="btn">⬇ Download reconciliation</b> gives an Excel file with, per pair, a Summary sheet and Rec-L, Rec-R, Unrec-L, Unrec-R sheets.</p>
   <div class="tip">The summary and its download show only while the table is exactly what the Reconcile step made. If a later step changes the same table, add that step as a new table instead.</div>
+</section>
+
+<section id="company-data">
+  <h2>Transform Data tab &amp; Company data</h2>
+  <p>Under each company there are two tabs: <b>Datasets</b> (your financial database) and <b>Transform Data</b> (load, clean and check data). Each company has its own Transform tables: work done under ACME does not show under Globex, and comes back when you switch to ACME again (until you log out).</p>
+  <p>On Transform Data, <b>🏢 Company data</b> reads this company's own datasets, with no login. Nothing in them is changed.</p>
+  <ol class="steps">
+    <li>Tick the datasets, e.g. <code>☑ Payments · Transaction · 120 rows</code>, then <b class="btn">Load</b>. Each loads as a table with the same name and the column names you know (“Invoice No”, “Amount”).</li>
+    <li>A dataset marked <b>0 rows yet</b> loads as an empty table with all its columns: build a recipe now, it reads the rows when it runs later.</li>
+    <li>A periodic report loads every as-of date, with an <b>As of</b> column. Add a Filter step to keep one date.</li>
+    <li>Advanced: <b>write your own SELECT</b> over the datasets by name, e.g. <code>SELECT "Invoice No", Amount FROM Payments WHERE Amount &gt; 1000</code>. Put names with spaces in double quotes. The result loads as a table called <code>query</code>. Only one SELECT on this company's datasets is allowed (nothing can be changed, no files).</li>
+  </ol>
+  <p class="ex">Tick Payments, upload the bank statement, then Reconcile two tables: Payments ↔ bank.</p>
+  <p>A recipe remembers “Payments from company data”. Run it again and it reads fresh rows from the company open <em>then</em>: an ACME recipe run under Globex reads Globex's Payments. If that dataset is gone or renamed you see “Payments is no longer a dataset in Globex — pick another table for it”; press <b class="btn">🏢 Pick a dataset</b> in “This recipe needs” and choose one to use in its place.</p>
+  <div class="tip">At most 500,000 rows per dataset or SELECT. Anyone who can open the company can read its data here, including view-only users.</div>
 </section>
 
 <section id="help">

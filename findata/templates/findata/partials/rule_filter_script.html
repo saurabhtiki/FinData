@@ -1,0 +1,46 @@
+{% comment %}The "Only rows where" / "Find rows where" box of a check form (rule_check_form.html), as in
+My Insights: one line per test (column, test, value), each in "All of these must match" or
+"Any one of these". The tests offered depend on the column (number, text, date, yes/no). Plain
+form fields, read by the server as lists in page order: filter_column, filter_op, filter_value,
+filter_value2 (the "to" of between), filter_group ("all" / "any"). Loaded once by rule_editor.html,
+so the form can be swapped by htmx.{% endcomment %}
+<script>
+  function checkFilters(configId) {
+    const config = JSON.parse(document.getElementById(configId).textContent);
+    return {
+      columns: config.columns,
+      ops: config.ops,
+      max: config.max,
+      rows: [],
+      next: 0,
+      init() {
+        this.rows = config.rows.map((row) => ({ id: this.next++, column: row.column, op: row.op, value: row.value || "", value2: row.value2 || "", any: !!row.any }));
+        this.rows.forEach((row) => this.changed(row));
+      },
+      inGroup(any) { return this.rows.filter((row) => row.any === any); },
+      remove(row) { this.rows.splice(this.rows.indexOf(row), 1); },
+      kind(row) {
+        const found = this.columns.find((column) => column.name === row.column);
+        return found ? found.kind : "text";
+      },
+      opsFor(row) { return this.ops[this.kind(row)] || []; },
+      add(any = false) {
+        if (this.rows.length >= this.max) return;
+        this.rows.push({ id: this.next++, column: "", op: "eq", value: "", value2: "", any });
+      },
+      // a new column keeps its test only when that column offers it
+      changed(row) {
+        const ops = this.opsFor(row);
+        if (!ops.some((op) => op[0] === row.op)) row.op = ops.length ? ops[0][0] : "";
+      },
+      needsValue(row) { return !["blank", "not_blank", "yes", "no"].includes(row.op); },
+      needsTo(row) { return row.op === "between"; },
+      inputType(row) { return this.kind(row) === "date" ? "date" : "text"; },
+      placeholder(row) {
+        if (row.op === "in" || row.op === "not_in") return "e.g. Cash, Card";
+        if (row.op === "between") return "from";
+        return { number: "e.g. 10000", text: "e.g. Pune" }[this.kind(row)] || "value";
+      },
+    };
+  }
+</script>

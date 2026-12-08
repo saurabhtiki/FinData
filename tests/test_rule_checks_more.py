@@ -391,6 +391,105 @@ def test_a_date_filter_keeps_json_friendly_settings(loaded):  # noqa: F811
     json.dumps(built.settings)  # a rule's settings are saved as JSON
 
 
+def test_other_data_that_cant_load_stops_only_its_rule(loaded, dispatches, monkeypatch):  # noqa: F811
+    from findata.rules import sources
+
+    other = checks.build("missing_match", {"other": "Dispatches",
+                                           "match": [["voucher_no", "voucher_no"]]}, loaded)  # fmt: skip
+    simple = checks.build("limit", {"column": "amount", "test": "below", "limit": "0"}, loaded)
+    rules = [
+        Rule.objects.create(
+            company_key="acme", dataset=loaded, name=name, sql=built.sql, settings=built.settings
+        )
+        for name, built in (("Needs dispatches", other), ("Negative", simple))
+    ]
+    real = sources._load_table
+
+    def too_big(duck, dataset, required=True):
+        if dataset.name == "Dispatches":
+            raise sources.RuleError("“Dispatches” has more than 1 rows, too many to check at once.")
+        return real(duck, dataset, required)
+
+    monkeypatch.setattr(sources, "_load_table", too_big)
+    runs = {run.rule.name: run for run in engine.run_rules(rules)}
+    assert not runs["Needs dispatches"].ok and "Dispatches" in runs["Needs dispatches"].message
+    assert runs["Negative"].ok and runs["Negative"].found == 2
+
+
+def test_unquoted_reads_rerun_but_mentions_do_not(loaded, dispatches):  # noqa: F811
+    reads = Rule.objects.create(
+        company_key="acme", dataset=loaded, name="Reads", settings={},
+        sql="SELECT _row_key AS row_key FROM \"Sales\" WHERE voucher_no NOT IN "
+            "(SELECT voucher_no FROM dispatches)",
+    )  # fmt: skip
+    mentions = Rule.objects.create(
+        company_key="acme", dataset=loaded, name="Mentions", settings={},
+        sql="SELECT _row_key AS row_key, 'see Dispatches' AS message FROM \"Sales\"",
+    )  # fmt: skip
+    again = engine.rules_to_run_after_change(dispatches)
+    assert reads in again and mentions not in again
+
+
+def test_a_date_time_key_reads_the_same_in_any_time_zone(settings):
+    from findata.rules.sources import load
+
+    log = define("acme", {"name": "Log", "kind": "transaction", "description": "",
+                          "columns": [col("At", "datetime", is_key=True), col("Who")]})  # fmt: skip
+    sql(f"INSERT INTO co_acme.{log.table_name} (at, who) VALUES ('2026-03-02 21:30+05:30', 'A')")
+    keys = []
+    for zone in ("Asia/Kolkata", "UTC"):
+        settings.TIME_ZONE = zone
+        data = load(log)
+        try:
+            keys.append(data.connection.execute(f"SELECT _row_key FROM ({data.plain_select})")
+                        .fetchone()[0])  # fmt: skip
+        finally:
+            data.connection.close()
+    assert keys == ["2026-03-02 16:00:00+00", "2026-03-02 16:00:00+00"]
+    found = engine.find(log, 'SELECT _row_key AS row_key FROM "Log"')  # its row copy too
+    assert found.rows["2026-03-02 16:00:00+00"]["row_data"]["at"] == "02-03-2026 16:00"
+
+
+def test_a_finding_that_is_not_a_row_gets_no_row_copy():
+    target = FrameTarget("T", {"T": pd.DataFrame({"No": ["1", "2", "4"], "Amount": [5, 6, 7]})})
+    found, _ = run(target, "gap", {"number": "No"})
+    assert list(found) == ["3"] and found["3"]["row_data"] == {}  # not row 3 (No 4)
+
+
+def test_ratio_reads_only_the_limit_boxes_shown():
+    target = FrameTarget("T", {"T": pd.DataFrame({"A": [5, 50], "B": [1, 1]})})
+    form = {"top": "A", "bottom": "B", "as_pct": False, "test": "above", "high": "10", "low": "x"}
+    assert keys(target, "ratio", form) == ["2"]
+
+
+def test_a_big_number_after_many_small_ones_still_loads(dispatches):
+    """DuckDB guessed a whole-number column's type from a sample of its rows: a big number it
+    did not sample crashed every preview ("out of range for type INT")."""
+    rows = [f"('D{number}', {number})" for number in range(6000)]
+    rows.insert(4127, "('BIG', 3011871303)")  # where it was in the data that crashed
+    sql(f"INSERT INTO co_acme.{dispatches.table_name} (voucher_no, qty) VALUES {', '.join(rows)}")
+    found = engine.find(
+        dispatches, 'SELECT _row_key AS row_key FROM "Dispatches" WHERE "qty" > 9999'
+    )
+    assert list(found.rows) == ["BIG"]
+
+
+def test_the_at_list_offers_the_dataset_then_what_it_links_to(loaded):  # noqa: F811
+    from findata.rules.ai import mention_groups
+
+    groups = mention_groups(loaded)
+    assert [group["name"] for group in groups] == ["Sales", "Chart of Accounts"]
+    amount = next(item for item in groups[0]["fields"] if item["name"] == "amount")
+    assert amount["kind"] == "number" and "number" in amount["help"]
+    tables = {"Bills": pd.DataFrame({"No": ["1"]}), "T": pd.DataFrame({"Amt": [5], "On": ["x"]})}
+    groups = mention_groups(FrameTarget("T", tables))  # the checked table first
+    assert [group["name"] for group in groups] == ["T", "Bills"]
+    assert [(item["name"], item["kind"]) for item in groups[0]["fields"]] == [
+        ("Amt", "number"),
+        ("On", "text"),
+    ]
+
+
 def test_every_check_explains_itself_on_a_simple_form(loaded):  # noqa: F811
     for check in checks.CHECKS.values():
         assert check.title and check.summary and check.examples
@@ -415,7 +514,10 @@ def test_the_form_offers_other_data_then_its_columns(acme, loaded, dispatches): 
     ).content.decode()  # fmt: skip
     assert 'name="match_main"' in again and 'name="match_other"' in again
     assert '<option value="Dispatches" selected' in again
-    assert '"rows": [{"column": "amount", "op": "gt", "value": "5"}]' in again  # kept
+    assert (
+        '"rows": [{"column": "amount", "op": "gt", "value": "5", "value2": "", "any": false}]'
+        in again
+    )  # kept
 
 
 def test_preview_and_save_a_check_that_reads_other_data(acme, loaded, dispatches):  # noqa: F811
@@ -437,7 +539,12 @@ def test_preview_and_save_a_check_that_reads_other_data(acme, loaded, dispatches
 
 def test_wrong_calculation_form_has_starters_and_shows_boxes_by_column_kind(acme, loaded):  # noqa: F811
     page = acme.get(url(loaded, "new/"), {"check": "calculation"}).content.decode()
-    assert 'data-text="[Line no] + [Amount]"' in page  # the first two number columns
+    assert 'data-text="[A?] + [B?]"' in page and ">Rate by type<" in page  # My Insights' starters
+    # the formula box: column chips, signs, functions, the IF / SWITCH builders and a live check
+    assert 'x-data="formulaBox()"' in page and 'data-name="Line no"' in page
+    assert 'data-sign="&lt;&gt;"' in page and 'aria-label="Functions"' in page
+    assert "IF / Else if" in page and "SWITCH" in page
+    assert f'hx-post="{url(loaded, "new/formula/")}"' in page
     assert "includes(kinds[state[&#x27;check_column&#x27;]])" in page or (
         "includes(kinds[state['check_column']])" in page
     )
@@ -447,4 +554,4 @@ def test_wrong_calculation_form_has_starters_and_shows_boxes_by_column_kind(acme
 def test_custom_filter_form_starts_with_a_test_line(acme, loaded):  # noqa: F811
     page = acme.get(url(loaded, "new/"), {"check": "custom"}).content.decode()
     assert "Find rows where…" in page and "at least one test" in page
-    assert 'x-init="if (!rows.length) add()"' in page
+    assert "if (!rows.length) add(false)" in page

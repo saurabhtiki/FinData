@@ -5,6 +5,15 @@
   {% if big %}
   <p class="mb-2 text-center text-sm font-medium text-base-content/70">Where is your data? Pick one:</p>
   <div role="radiogroup" aria-label="Where your data comes from" class="mb-4 grid gap-3 {% if sources|length == 3 %}sm:grid-cols-3{% else %}sm:grid-cols-2{% endif %}">
+    {% if "company" in sources %}
+    <button type="button" role="radio" :aria-checked="tab === 'company'" @click="tab = 'company'" title="Tick this company's own datasets: no login, read-only"
+      class="relative flex cursor-pointer flex-col items-start gap-1 rounded-box border-2 bg-base-100 p-4 text-left transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary"
+      :class="tab === 'company' ? 'border-primary bg-primary/5' : 'border-base-300 hover:border-primary/50'">
+      <span class="badge badge-primary badge-sm absolute right-2 top-2" x-show="tab === 'company'" x-cloak>✓</span>
+      <span class="text-2xl" aria-hidden="true">🏢</span><span class="font-semibold">Company data</span>
+      <span class="text-xs text-base-content/60">This company's datasets</span>
+    </button>
+    {% endif %}
     {% if "file" in sources %}
     <button type="button" role="radio" :aria-checked="tab === 'file'" @click="tab = 'file'" title="Upload CSV, Excel or JSON files from your computer"
       class="relative flex cursor-pointer flex-col items-start gap-1 rounded-box border-2 bg-base-100 p-4 text-left transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary"
@@ -37,16 +46,19 @@
   <div class="mb-3 flex flex-wrap items-center gap-2">
     <span class="text-xs text-base-content/60">Add from:</span>
     <div role="radiogroup" aria-label="Where your data comes from" class="join">
+      {% if "company" in sources %}<button type="button" role="radio" :aria-checked="tab === 'company'" class="btn btn-xs join-item" :class="tab === 'company' ? 'btn-primary' : 'btn-outline border-base-300'" @click="tab = 'company'" title="Tick this company's own datasets (no login, read-only)">🏢 Company data</button>{% endif %}
       {% if "file" in sources %}<button type="button" role="radio" :aria-checked="tab === 'file'" class="btn btn-xs join-item" :class="tab === 'file' ? 'btn-primary' : 'btn-outline border-base-300'" @click="tab = 'file'" title="Upload CSV, Excel or JSON files">📄 File</button>{% endif %}
       {% if "sql" in sources %}<button type="button" role="radio" :aria-checked="tab === 'sql'" class="btn btn-xs join-item" :class="tab === 'sql' ? 'btn-primary' : 'btn-outline border-base-300'" @click="tab = 'sql'" title="Read tables from a database (read-only)">🗄️ Database</button>{% endif %}
       {% if "api" in sources %}<button type="button" role="radio" :aria-checked="tab === 'api'" class="btn btn-xs join-item" :class="tab === 'api' ? 'btn-primary' : 'btn-outline border-base-300'" @click="tab = 'api'" title="Fetch JSON from a web address">🌐 Web API</button>{% endif %}
     </div>
   </div>
   {% endif %}
-  {% if "file" in sources %}<div x-show="tab === 'file'">{% include "transform_data/partials/upload_form.html" with big=False %}</div>{% endif %}
+  {% if "company" in sources %}<div x-show="tab === 'company'" {% if sources.0 != "company" %}x-cloak{% endif %}>{% include "transform_data/partials/company_form.html" %}</div>{% endif %}
+  {% if "file" in sources %}<div x-show="tab === 'file'" {% if sources.0 != "file" %}x-cloak{% endif %}>{% include "transform_data/partials/upload_form.html" with big=False %}</div>{% endif %}
   {% if "sql" in sources %}<div x-show="tab === 'sql'" x-cloak>{% include "transform_data/partials/db_form.html" %}</div>{% endif %}
   {% if "api" in sources %}<div x-show="tab === 'api'" x-cloak>{% include "transform_data/partials/api_form.html" %}</div>{% endif %}
 </div>
+{% elif "company" in sources %}{% include "transform_data/partials/company_form.html" %}
 {% elif "sql" in sources %}{% include "transform_data/partials/db_form.html" %}
 {% elif "api" in sources %}{% include "transform_data/partials/api_form.html" %}
 {% elif "file" in sources %}{% include "transform_data/partials/upload_form.html" %}

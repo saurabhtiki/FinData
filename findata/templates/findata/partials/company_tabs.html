@@ -1,0 +1,13 @@
+{% load findata_tags %}{% company_tabs as tabs %}{% if tabs.company %}
+<div class="mb-5">
+  <p class="text-sm text-base-content/60">{{ tabs.company.name }} · schema <code class="text-xs">{{ tabs.company.schema }}</code></p>
+  {% if tabs.transform_url %}
+  <div role="tablist" class="tabs tabs-border mt-1" aria-label="{{ tabs.company.name }}">
+    <a role="tab" href="{{ tabs.datasets_url }}" class="tab{% if tabs.active == 'datasets' %} tab-active{% endif %}"{% if tabs.active == 'datasets' %} aria-selected="true"{% endif %}
+       title="The tables of {{ tabs.company.name }}'s financial database: masters, transactions and periodic reports, and their uploads">Datasets</a>
+    <a role="tab" href="{{ tabs.transform_url }}" class="tab{% if tabs.active == 'transform' %} tab-active{% endif %}"{% if tabs.active == 'transform' %} aria-selected="true"{% endif %}
+       title="Load files and data, clean them with steps, and check them with errors &amp; flags. Each company has its own tables here (kept in memory, not saved).">Transform Data</a>
+  </div>
+  {% endif %}
+</div>
+{% endif %}

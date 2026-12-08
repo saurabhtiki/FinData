@@ -197,6 +197,17 @@ def test_recent_questions_show_on_the_ask_tab_per_dataset(acme, loaded, fake_mod
     assert "Send 5 sample rows to the AI" in page
 
 
+def test_the_ask_tab_offers_an_at_list_of_columns(acme, loaded, fake_models):
+    set_up(acme)
+    page = acme.get(url(loaded, "new/?tab=ai")).content.decode()
+    assert page.count('x-data="mentionBox()"') == 2  # the question box and Notes for AI
+    data = page.split('id="mention-data" type="application/json">')[1].split("</script>")[0]
+    groups = json.loads(data)
+    assert [group["name"] for group in groups] == ["Sales", "Chart of Accounts"]
+    assert "(type @ for a column)" in page
+    assert "mention-data" not in acme.get(url(loaded, "new/")).content.decode()  # Pick a check
+
+
 def test_a_transform_tables_notes_stay_in_memory(loaded_tables, fake_models, monkeypatch):
     set_up(loaded_tables)
     fake = Recorder()

@@ -1,4 +1,4 @@
-"""Phase 17: make an error rule with a check, see what it finds, save, waive a row."""
+"""Make an error rule with a check (named at the top), see what it finds, save it."""
 
 import os
 
@@ -14,7 +14,7 @@ def shot(page, name):
         page.screenshot(path=os.path.join(SHOTS, f"{name}.png"), full_page=True)
 
 
-def test_make_a_limit_rule_preview_save_and_waive(acme_page, site, tmp_path):
+def test_make_a_limit_rule_preview_and_save(acme_page, site, tmp_path):
     page = acme_page
     page.set_viewport_size({"width": 1400, "height": 900})
     dataset = define_chart(page, site, tmp_path)
@@ -42,22 +42,22 @@ def test_make_a_limit_rule_preview_save_and_waive(acme_page, site, tmp_path):
     form.get_by_role("button", name="Preview").click()
     preview = page.locator("#rule-preview")
     expect(preview.get_by_text("A4")).to_be_visible()
-    expect(preview.locator("input[name=name]")).to_have_value("Opening Balance below 0")
+    expect(page.locator("#rule-name")).to_have_value("Opening Balance below 0")  # suggested
     shot(page, "2-new-rule-preview")
     preview.get_by_role("button", name="Save rule").click()
 
     expect(
         page.get_by_role("alert").filter(has_text="Saved “Opening Balance below 0”")
     ).to_be_visible()
-    expect(page.locator("#findata-findings tbody").get_by_role("cell", name="A4")).to_be_visible()
+    expect(
+        page.locator("#findata-findings tbody").get_by_role("cell", name="A4").first
+    ).to_be_visible()
     shot(page, "3-rule-detail")
 
     row = page.locator("#findata-findings tbody tr", has_text="A4")
-    row.get_by_role("button", name="Waive").click()
-    row.locator("input[name=reason]").fill("Loan account, negative is fine")
-    row.get_by_role("button", name="OK").click()
-    expect(page.get_by_role("alert").filter(has_text="Waived A4")).to_be_visible()
+    expect(row.get_by_role("cell", name="Opening Balance below 0")).to_be_visible()  # Rule column
+    expect(row.get_by_role("button", name="Waive")).to_have_count(0)
 
     page.goto(f"{site}/findata/{dataset.id}/rules/")
-    expect(page.get_by_text("1 waived")).to_be_visible()
+    expect(page.get_by_role("link", name="Opening Balance below 0")).to_be_visible()
     shot(page, "4-rules-list")

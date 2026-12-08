@@ -42,7 +42,7 @@ from django.urls import reverse
 
 from .downloads import recipe_rules
 from .recipes import read
-from .state import HostLink, registry
+from .state import RUN_SPACE, SPACE_KEY, HostLink, registry
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +72,8 @@ def open_for_host(
     """
     pipeline = read(recipe) if recipe else None
     registry.check_capacity()
-    registry.clear(request)  # the user's earlier work on this page is replaced
+    request.session[SPACE_KEY] = RUN_SPACE  # its own space: the user's own work is kept
+    registry.clear(request)  # an earlier, unfinished run is replaced
     store, _ = registry.for_request(request, create=True)
     link = HostLink(
         name=host_name,

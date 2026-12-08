@@ -5,7 +5,7 @@ A rule here is a plain dict, kept on the store and in the recipe:
      "sql": "SELECT _row_key AS row_key …", "settings": {"limit": 0}, "explanation": "…",
      "check_kind": "limit", "check_form": {…}, "prompt": ""}
 Rules run on the tables in memory (findata.rules.frames); a row's key is its row number.
-Nothing is saved on the server: no findings, no waive. The download gets Errors / Flags sheets.
+Nothing is saved on the server: no findings. The download gets Errors / Flags sheets.
 """
 
 import logging

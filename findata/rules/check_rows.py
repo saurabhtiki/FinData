@@ -22,6 +22,7 @@ from .checks import (
     Check,
     CheckProblem,
     FormField,
+    Picker,
     _add,
     _amount,
     _at_least_zero,
@@ -34,6 +35,7 @@ from .checks import (
     _filter_sql,
     _fmt,
     _loose,
+    _match_key,
     _maybe_column,
     _number,
     _other,
@@ -247,6 +249,31 @@ def formula_fields(available: dict) -> Fields:
     return fields
 
 
+def check_formula(text: str, available: dict, picked: Picker | None = None):
+    """(compiled, fields) for a "Should equal" formula of one row that gives the kind of the
+    column to check (when one is picked). Raises CheckProblem. Also the formula box's live check."""
+    if picked is not None and picked.kind == OTHER:
+        logger.info("Wrong calculation: yes/no column %s picked", picked.label)
+        raise CheckProblem(f"“{picked.label}” is yes/no. Pick a number, text or date column.")
+    fields = formula_fields(available)
+    try:
+        compiled = compile_formula(text, fields)
+    except FormulaError as error:
+        logger.info("Wrong calculation: formula refused: %s", error)
+        raise CheckProblem(str(error)) from error
+    if compiled.is_total:
+        logger.info("Wrong calculation: formula uses a total")
+        raise CheckProblem("Use a formula of one row, without SUM, AVG or COUNT.")
+    gives = FORMULA_WORDS.get(compiled.kind)
+    if picked is not None and gives != picked.kind:
+        logger.info("Wrong calculation: formula gives %s, column is %s", compiled.kind, picked.kind)
+        raise CheckProblem(
+            f"“{picked.label}” is {KIND_WORDS[picked.kind]}, but this formula gives "
+            f"{KIND_WORDS.get(gives, compiled.kind)}. Change the formula or the column."
+        )
+    return compiled, fields
+
+
 def _shown_text(expression: str) -> str:
     return (
         f"CASE WHEN {_blank_of(expression)} THEN '(blank)' "
@@ -260,23 +287,11 @@ def _shown_day(expression: str) -> str:
 
 def _calculation(form, available, base, settings, dataset=None):
     picked = _column(form, "check_column", "Column to check", "any", available)
-    if picked.kind == OTHER:
-        raise CheckProblem(f"“{picked.label}” is yes/no. Pick a number, text or date column.")
     text = str(form.get("expected") or "").strip()
-    fields = formula_fields(available)
     try:
-        compiled = compile_formula(text, fields)
-    except FormulaError as error:
-        logger.info("Wrong calculation: formula refused: %s", error)
+        compiled, fields = check_formula(text, available, picked)
+    except CheckProblem as error:
         raise CheckProblem(f"Should equal: {error}") from error
-    if compiled.is_total:
-        raise CheckProblem("Should equal: use a formula of one row, without SUM, AVG or COUNT.")
-    gives = FORMULA_WORDS.get(compiled.kind)
-    if gives != picked.kind:
-        raise CheckProblem(
-            f"“{picked.label}” is {KIND_WORDS[picked.kind]}, but this formula gives "
-            f"{KIND_WORDS.get(gives, compiled.kind)}. Change the formula or the column."
-        )
     shown = " ".join(text.split())
     shown = shown if len(shown) <= 60 else shown[:59] + "…"
     actual = f"src.{quote(picked.name)}"
@@ -754,18 +769,20 @@ def _two_columns(form, available, base, settings, dataset=None):
             return f"CAST({column} AS DOUBLE)"
         return _loose(column) if loose else f"CAST({column} AS VARCHAR)"
 
-    a, b = quote(first.name), quote(second.name)
+    first_sql, second_sql = quote(first.name), quote(second.name)
     test = _choice(form, field_of("two_columns", "test"))
-    both = f"NOT {_blank_of(a)} AND NOT {_blank_of(b)}"
+    both = f"NOT {_blank_of(first_sql)} AND NOT {_blank_of(second_sql)}"
     if test == "same":
         condition = f"{both} AND {key(first)} = {key(second)}"
-        message = f"{_text(first.label + ' and ' + second.label + ' are both ')} || {_text_of(a)}"
+        message = (
+            f"{_text(first.label + ' and ' + second.label + ' are both ')} || {_text_of(first_sql)}"
+        )
         what, short = "the same", f"{first.label} = {second.label}"
     else:
         condition = f"{both} AND {key(first)} <> {key(second)}"
         message = (
-            f"{_text(first.label + ' ')} || {_text_of(a)} || "
-            f"{_text(' ≠ ' + second.label + ' ')} || {_text_of(b)}"
+            f"{_text(first.label + ' ')} || {_text_of(first_sql)} || "
+            f"{_text(' ≠ ' + second.label + ' ')} || {_text_of(second_sql)}"
         )
         what, short = "different", f"{first.label} ≠ {second.label}"
     sql = (
@@ -964,13 +981,13 @@ def _compare(form, available, base, settings, dataset=None):
         other, theirs = _other(form, dataset, "Other data", True)
         pairs = _pairs(form, "Match rows on", available, theirs)
         their_value = _column(form, "other_value", "Its value", NUMBER, theirs)
-        keys = ", ".join(
-            f"CAST(o.{quote(that.name)} AS VARCHAR) AS _k{number}"
-            for number, (_, that) in enumerate(pairs)
+        keys = ", ".join(  # case and spaces ignored, as in Missing match
+            f"{_match_key('o.' + quote(that.name), this, that)} AS _k{number}"
+            for number, (this, that) in enumerate(pairs)
         )
         joined = " AND ".join(
-            f"CAST(b.{quote(this.name)} AS VARCHAR) = l._k{number}"
-            for number, (this, _) in enumerate(pairs)
+            f"{_match_key('b.' + quote(this.name), this, that)} = l._k{number}"
+            for number, (this, that) in enumerate(pairs)
         )
         compared = (
             f", _lookup AS (SELECT {keys}, avg(CAST(o.{quote(their_value.name)} AS DOUBLE)) "
@@ -1068,12 +1085,9 @@ def _ratio(form, available, base, settings, dataset=None):
     as_pct = bool(form.get("as_pct", True))
     scale, unit = (" * 100", "%") if as_pct else ("", "")
     test = _choice(form, field_of("ratio", "test"))
-    low = _number(form, "low", "Below", test in ("below", "outside"))
-    high = _number(form, "high", "Above", test in ("above", "outside"))
-    if test == "below":
-        high = None
-    if test == "above":
-        low = None
+    # only the boxes shown for the test are read: a hidden one may hold old text
+    low = _number(form, "low", "Below") if test in ("below", "outside") else None
+    high = _number(form, "high", "Above") if test in ("above", "outside") else None
     if low is not None and high is not None and low > high:
         raise CheckProblem("“Below” must not be more than “Above”.")
     parts, limits = [], []
@@ -1087,12 +1101,15 @@ def _ratio(form, available, base, settings, dataset=None):
         limits.append(f"above {_shown(high)}{unit}")
     limit_words = " or ".join(limits)
     ratio_words = f"{top.label} ÷ {bottom.label}"
-    a, b = f"CAST({quote(top.name)} AS DOUBLE)", f"CAST({quote(bottom.name)} AS DOUBLE)"
+    top_sql, bottom_sql = (
+        f"CAST({quote(top.name)} AS DOUBLE)",
+        f"CAST({quote(bottom.name)} AS DOUBLE)",
+    )
     if per:
-        amount = _amount(form, available, a)
+        amount = _amount(form, available, top_sql)
         block = (
             f", _sums AS (SELECT coalesce(CAST({quote(per.name)} AS VARCHAR), '(blank)') AS _k, "
-            f"sum({a}) AS _a, sum({b}) AS _b, sum({amount}) AS _amount FROM base GROUP BY 1)\n"
+            f"sum({top_sql}) AS _a, sum({bottom_sql}) AS _b, sum({amount}) AS _amount FROM base GROUP BY 1)\n"
             f", _u AS (SELECT *, _a / _b{scale} AS _r FROM _sums WHERE _b IS NOT NULL "
             "AND _b <> 0)"
         )
@@ -1103,15 +1120,15 @@ def _ratio(form, available, base, settings, dataset=None):
         )
     else:
         block = (
-            f", _u AS (SELECT *, {a} / {b}{scale} AS _r FROM base WHERE {a} IS NOT NULL "
-            f"AND {b} IS NOT NULL AND {b} <> 0)"
+            f", _u AS (SELECT *, {top_sql} / {bottom_sql}{scale} AS _r FROM base WHERE {top_sql} IS NOT NULL "
+            f"AND {bottom_sql} IS NOT NULL AND {bottom_sql} <> 0)"
         )
-        row_key, amount_sql = "_row_key", _amount(form, available, a)
+        row_key, amount_sql = "_row_key", _amount(form, available, top_sql)
         start = _text(ratio_words + " = ")
         what = short = ratio_words
     sql = (
         f"{base}\n{block}\n"
-        f"SELECT {row_key} AS row_key,\n"
+        f"SELECT {row_key} AS row_key, {'TRUE' if per else 'FALSE'} AS is_group,\n"
         f"  {start} || {_fmt('round(_r, 2)')} || {_text(unit + ' (' + limit_words + ')')} "
         f"AS message,\n  {amount_sql} AS amount\nFROM _u\nWHERE ({' OR '.join(parts)})\n"
         f"ORDER BY {row_key}"

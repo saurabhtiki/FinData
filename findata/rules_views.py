@@ -1,5 +1,5 @@
 """Errors & Flags screens (Phase 17): a dataset's rules, making a rule (Pick a check or Ask AI),
-preview, save, run, and each rule's findings with Waive.
+preview, save, run, and each rule's findings.
 
 Viewing is open to everyone of the company. Making, changing and deleting rules needs the right
 to edit definitions; running rules and waiving findings needs the right to upload.
@@ -16,19 +16,20 @@ from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import NoReverseMatch, reverse
-from django.utils import timezone
 from django.utils.html import format_html
 from django.views.decorators.http import require_GET, require_POST
 from django_datatable.datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_response
 
 from . import company as companies
 from .browse_views import page_context
-from .models import Finding, Rule
+from .models import ROW_ID, Finding, Rule
 from .rules import ai, checks, engine
+from .rules.check_rows import check_formula
 from .rules.checks import CheckProblem
 from .rules.frames import FrameTarget
 from .rules.sources import RuleError
 from .rules.sqlguard import SqlRefused, parameters
+from .schema_builder import AS_OF
 from .views import _own_dataset, company_required
 
 logger = logging.getLogger(__name__)
@@ -59,8 +60,7 @@ def _ai_settings(request):
 
     if not transform_conf.get("AI_PROVIDERS"):
         return None
-    store, _ = registry.for_request(request)
-    return store.ai_settings if store is not None else None
+    return registry.ai_settings_for(request)
 
 
 def _store(request):
@@ -135,7 +135,7 @@ def ai_setup(request, dataset=None) -> dict:
 def rule_urls(dataset) -> dict:
     """Where the rule maker's forms go. The shared templates are also used by Transform Data,
     whose table (a FrameTarget) travels in the query string: …/rules/preview/?table=Sales."""
-    names = ("check_form", "preview", "ask", "save")
+    names = ("check_form", "formula_check", "preview", "ask", "save")
     if isinstance(dataset, FrameTarget):
         query = urlencode({"table": dataset.name})
         urls = {name: f"{reverse(f'transform_data:rule_{name}')}?{query}" for name in names}
@@ -152,7 +152,6 @@ def rules(request, pk: int):
     dataset = _own_dataset(request, pk)
     found = dataset.rules.annotate(
         open_count=Count("findings", filter=Q(findings__status=Finding.OPEN)),
-        waived_count=Count("findings", filter=Q(findings__status=Finding.WAIVED)),
     ).order_by("name")
     lists = [
         {
@@ -209,31 +208,65 @@ def _check_values(post, kind: str) -> dict:
             ][: checks.MAX_PAIRS]
         else:
             form[item.name] = post.get(item.name, "").strip()
+    # one list per box of the lines; filter_group says which box: "any" = "Any one of these"
+    columns = post.getlist("filter_column")
+    lists = [
+        post.getlist(name)
+        for name in ("filter_op", "filter_value", "filter_value2", "filter_group")
+    ]
+    lists = [values + [""] * (len(columns) - len(values)) for values in lists]
     form["filters"] = [
-        {"column": column, "op": op, "value": value}
-        for column, op, value in zip(
-            post.getlist("filter_column"),
-            post.getlist("filter_op"),
-            post.getlist("filter_value"),
-            strict=False,
-        )
+        {"column": column, "op": op, "value": value, "value2": value2, "any": group == "any"}
+        for column, op, value, value2, group in zip(columns, *lists, strict=False)
         if column
     ][: checks.MAX_FILTERS]
     return form
 
 
 def _filter_rows(form: dict) -> list[dict]:
-    """The form's filled-in "Only rows where" lines; an unknown test shows as "eq"."""
-    ops = dict(checks.FILTER_OPS)
+    """The form's filled-in "Only rows where" lines (the box fixes a test the column lacks)."""
     return [
         {
             "column": str(line.get("column") or ""),
-            "op": line.get("op") if line.get("op") in ops else "eq",
+            "op": str(line.get("op") or ""),
             "value": str(line.get("value") or ""),
+            "value2": str(line.get("value2") or ""),
+            "any": bool(line.get("any")),
         }
         for line in list(form.get("filters") or [])[: checks.MAX_FILTERS]
         if isinstance(line, dict) and line.get("column")
     ]
+
+
+# "Start from" buttons of the Should equal box: (label, formula, tooltip). The [A?] blanks get
+# selected one by one, so clicking a column chip fills them (formula_script.html).
+FORMULA_STARTERS = (
+    ("A + B", "[A?] + [B?]", "A sum, e.g. Total = [Amount] + [Tax]. Then click a column to replace A, then B."),
+    ("A × rate %", "[A?] * [Rate?] / 100", "A % of a column, e.g. Tax = [Amount] * [Tax rate] / 100. Then click columns to replace A and Rate."),
+    ("Rate by type", '[A?] * IFS([Type?] = "X", 5, [Type?] = "Y", 10, 2) / 100', "A different rate per type, e.g. commission 5% for product X, 10% for Y, else 2%. Click columns to replace A and Type, then type your values and rates."),
+)  # fmt: skip
+FORMULA_KIND_OF = {checks.NUMBER: "number", checks.TEXT: "text", checks.DATE_KIND: "date", checks.OTHER: "yes/no"}  # fmt: skip
+
+
+def _formula_box(pickers: list) -> dict:
+    """What the Should equal box shows: the columns as chips (by their labels, which the
+    formula accepts), signs, functions, starters, and each column's kind for the IF builder."""
+    from .core.formula import AGGREGATES, FUNCTION_SAMPLES, FUNCTIONS
+    from .transform.views import FORMULA_KIND_ICONS, FORMULA_SIGNS
+
+    kinds = {picker.label: FORMULA_KIND_OF[picker.kind] for picker in pickers}
+    return {
+        "starters": FORMULA_STARTERS,
+        "chips": [(label, *FORMULA_KIND_ICONS[kind]) for label, kind in kinds.items()],
+        "kinds": kinds,
+        "columns": list(kinds),
+        "signs": FORMULA_SIGNS,
+        "functions": [
+            (name, help_text, FUNCTION_SAMPLES.get(name, name + "("))
+            for name, help_text in FUNCTIONS.items()
+            if name not in AGGREGATES
+        ],
+    }
 
 
 def check_context(dataset, kind: str, form: dict | None = None) -> dict:
@@ -264,11 +297,7 @@ def check_context(dataset, kind: str, form: dict | None = None) -> dict:
             row["pairs"] = lines + [["", ""]] * (checks.MAX_PAIRS - len(lines))
             row["other_options"] = theirs
         elif item.kind == "formula":
-            numbers = [picker.label for picker in pickers if picker.kind == checks.NUMBER][:2]
-            row["starters"] = [f"[{numbers[0]}] * 18 / 100"] if numbers else []
-            if len(numbers) == 2:  # e.g. [Amount] + [Tax]
-                row["starters"].insert(0, f"[{numbers[0]}] + [{numbers[1]}]")
-            row["names"] = [picker.label for picker in pickers]
+            row.update(_formula_box(pickers))
         fields.append(row)
     watched = {item.show_kind[0] for item in checks.form_fields(check) if item.show_kind}
     return {
@@ -279,10 +308,14 @@ def check_context(dataset, kind: str, form: dict | None = None) -> dict:
         # the "Only rows where" box (Alpine): columns, tests, and the lines filled in so far
         "filter_config": {
             "columns": [
-                {"name": item.name, "label": item.label + (" (linked)" if item.linked else "")}
+                {
+                    "name": item.name,
+                    "label": item.label + (" (linked)" if item.linked else ""),
+                    "kind": item.kind,
+                }
                 for item in pickers
             ],
-            "ops": checks.FILTER_OPS,
+            "ops": checks.FILTER_TESTS,
             "rows": _filter_rows(form),
             "max": checks.MAX_FILTERS,
         },
@@ -320,6 +353,8 @@ def editor_context(request, dataset, rule: Rule | None = None) -> dict:
     if context["tab"] == "check" and kind in checks.CHECKS:
         own = rule.check_form if rule and rule.check_kind == kind else None
         context.update(check_context(dataset, kind, own))
+    if context["tab"] == "ai":  # the @ list: names and kinds only
+        context["mention_data"] = ai.mention_groups(dataset)
     if rule and not rule.check_kind:
         context["history"] = json.dumps(
             [[rule.prompt, json.dumps({"sql": rule.sql, "settings": rule.settings})]]
@@ -360,6 +395,31 @@ def check_form_response(request, dataset) -> HttpResponse:
     form = _check_values(request.GET, kind) if request.GET.get("reload") else None
     context = check_context(dataset, kind, form)
     return render(request, "findata/partials/rule_check_form.html", context)
+
+
+@require_POST
+@company_required(edit=True)
+def rule_formula_check(request, pk: int):
+    return formula_check_response(request, _own_dataset(request, pk))
+
+
+def formula_check_response(request, dataset) -> HttpResponse:
+    """The live ✓ / ✗ under the Should equal box (Wrong calculation), on a dataset or a
+    Transform table: does the formula work, and does it give the kind of the column to check."""
+    from .core.formula import KIND_WORDS
+
+    text = request.POST.get("expected", "").strip()  # the Wrong calculation box's name
+    context = {}
+    if text:
+        available = checks.pickers(dataset)
+        picked = available.get(request.POST.get("check_column", ""))
+        try:
+            compiled, _ = check_formula(text, available, picked)
+        except CheckProblem as error:
+            context["error"] = str(error)
+        else:
+            context.update(ok=True, kind=KIND_WORDS.get(compiled.kind, compiled.kind))
+    return render(request, "transform_data/partials/formula_check.html", context)
 
 
 def _preview(request, dataset, carried: dict, **values) -> HttpResponse:
@@ -456,7 +516,7 @@ def preview_response(request, dataset) -> HttpResponse:
             explanation=built.explanation,
             check_kind=kind,
             check_form=json.dumps(form),
-            name=carried["name"] or built.name,
+            name=built.name,  # a suggestion: the page keeps a typed name
             kind=carried["kind"] or built.suggests,
         )
     sql = request.POST.get("sql", "").strip()
@@ -538,7 +598,7 @@ def ask_response(request, dataset) -> HttpResponse:
         sql=draft.sql,
         settings=draft.settings,
         explanation=draft.explanation,
-        name=carried["name"] or draft.name,
+        name=draft.name,  # a suggestion: the page keeps a typed name
         kind=draft.kind,
     )
 
@@ -644,6 +704,19 @@ def _run_text(run) -> str:
 # ---------- one rule ----------
 
 
+ROW_COLUMN_PREFIX = "row__"  # findings-table columns holding the found row's values
+
+
+def _row_columns(dataset) -> list[tuple[str, str]]:
+    """[(name in the row copy, label)]: Row ID / As of when the dataset has them, then its columns."""
+    found = []
+    if dataset.has_row_id:
+        found.append((ROW_ID, "Row ID"))
+    if dataset.is_snapshot:
+        found.append((AS_OF, "As of"))
+    return found + [(column.name, column.label) for column in dataset.columns.all()]
+
+
 @require_GET
 @company_required()
 def rule_detail(request, pk: int, rule_id: int):
@@ -653,9 +726,13 @@ def rule_detail(request, pk: int, rule_id: int):
     findings = rule.findings.all()
     if status in dict(Finding.STATUS_CHOICES):
         findings = findings.filter(status=status)
+    # The found row's own columns, each as a column of the table (its copy from the last run)
+    row_columns = _row_columns(dataset)
+    data_columns = [Column(f"{ROW_COLUMN_PREFIX}{name}", label) for name, label in row_columns]
     rows = [
         {
             "id": item.id,
+            "rule": rule.name,
             "row_key": item.row_key,
             "message": item.message,
             "details": item.details,
@@ -663,9 +740,10 @@ def rule_detail(request, pk: int, rule_id: int):
             "status": item.status,
             "first_seen": item.first_seen,
             "last_seen": item.last_seen,
-            "waive_reason": item.waive_reason,
-            "waived_by": item.waived_by,
-            "row_data": item.row_data,
+            **{
+                f"{ROW_COLUMN_PREFIX}{name}": (item.row_data or {}).get(name, "")
+                for name, _ in row_columns
+            },
         }
         for item in findings
     ]
@@ -673,9 +751,11 @@ def rule_detail(request, pk: int, rule_id: int):
         request,
         rows,
         [
+            Column("rule", "Rule"),
             Column("row_key", "Row"),
             Column("message", "What is wrong"),
-            Column("amount", "Amount", type=NUMBER),
+            Column("amount", "At stake", type=NUMBER),  # the dataset may have its own "Amount"
+            *data_columns,
             Column("status", "Status", type=CHOICE, choices=dict(Finding.STATUS_CHOICES)),
             Column("first_seen", "First found", type=DATE),
             Column("last_seen", "Last found", type=DATE),
@@ -683,7 +763,7 @@ def rule_detail(request, pk: int, rule_id: int):
         table_id="findata-findings",
         base_url=request.path,
         default_sort=(),
-        search_fields=("row_key", "message", "details"),
+        search_fields=("row_key", "message", "details", *(item.name for item in data_columns)),
         search_placeholder="Find a row",
         noun="rows",
         keep=("status",),
@@ -701,6 +781,7 @@ def rule_detail(request, pk: int, rule_id: int):
         "status_tabs": [(key, label, counts.get(key, 0)) for key, label in Finding.STATUS_CHOICES],
         "last_run": rule.runs.first(),
         "can_run": companies.can_upload(request),
+        "data_columns": data_columns,
     }
     return table_response(
         request, table, "findata/rule_detail.html", "findata/partials/findings_table.html", context
@@ -743,35 +824,3 @@ def rule_delete(request, pk: int, rule_id: int):
     logger.info("Rule %s (%s) deleted by %s", rule_id, name, _user(request))
     messages.success(request, f"Deleted the rule “{name}” and its findings.")
     return redirect("findata:rules", pk)
-
-
-@require_POST
-@company_required(upload=True)
-def finding_waive(request, pk: int, rule_id: int, finding_id: int):
-    """Waive an open finding (with a reason), or undo a waive."""
-    rule = _own_rule(request, pk, rule_id)
-    finding = get_object_or_404(Finding, pk=finding_id, rule=rule)
-    back = reverse("findata:rule", args=[pk, rule.id]) + f"?status={finding.status}"
-    if request.POST.get("action") == "unwaive":
-        if finding.status == Finding.WAIVED:
-            finding.status = Finding.OPEN
-            finding.waive_reason = finding.waived_by = ""
-            finding.waived_at = None
-            finding.save()
-            messages.success(request, f"{finding.row_key} is open again.")
-        return redirect(back)
-    reason = request.POST.get("reason", "").strip()[:1000]
-    if not reason:
-        logger.info("Finding %s not waived: no reason given", finding.pk)
-        messages.error(request, "Say why it is fine, e.g. “Refund agreed with the customer”.")
-        return redirect(back)
-    if finding.status == Finding.CLEARED:
-        logger.info("Finding %s not waived: already cleared", finding.pk)
-        messages.error(request, f"{finding.row_key} is already fixed: nothing to waive.")
-        return redirect(back)
-    finding.status, finding.waive_reason = Finding.WAIVED, reason
-    finding.waived_by, finding.waived_at = _user(request), timezone.now()
-    finding.save()
-    logger.info("Finding %s waived by %s", finding.pk, finding.waived_by)
-    messages.success(request, f"Waived {finding.row_key}. It stays waived on later runs.")
-    return redirect(back)

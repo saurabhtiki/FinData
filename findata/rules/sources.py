@@ -42,6 +42,10 @@ class RuleError(Exception):
     """The rule can't run. The message is shown to the user as it is."""
 
 
+class MainDataError(RuleError):
+    """The rule's own dataset can't be read (no rows yet, too many rows): no rule of it can run."""
+
+
 @dataclass
 class RuleData:
     """The loaded data: a DuckDB connection, what rule SQL may read, and the main dataset's
@@ -112,10 +116,18 @@ def link_columns(dataset: Dataset) -> list[dict]:
 def key_expression(dataset: Dataset, alias: str = "") -> str:
     """DuckDB text of the row's key, e.g. concat_ws(' | ', CAST("bill_no" AS VARCHAR), …)."""
     prefix = f"{alias}." if alias else ""
-    names = [column.name for column in dataset.own_key_columns()] or [ROW_ID]
+    keys = [(column.name, column.data_type) for column in dataset.own_key_columns()]
+    keys = keys or [(ROW_ID, None)]
     if dataset.is_snapshot:
-        names.insert(0, AS_OF)
-    parts = ", ".join(f"CAST({prefix}{quote(name)} AS VARCHAR)" for name in names)
+        keys.insert(0, (AS_OF, None))
+
+    def part(name: str, data_type) -> str:
+        column = f"{prefix}{quote(name)}"
+        if data_type == DatasetColumn.DATETIME:  # in UTC: the site's time zone must not
+            return f"(CAST(timezone('UTC', {column}) AS VARCHAR) || '+00')"  # change keys
+        return f"CAST({column} AS VARCHAR)"
+
+    parts = ", ".join(part(name, data_type) for name, data_type in keys)
     return f"concat_ws('{KEY_SEPARATOR}', {parts})"
 
 
@@ -155,6 +167,11 @@ def _load_table(duck: duckdb.DuckDBPyConnection, dataset: Dataset, required: boo
         duck.register("_frame", frame)
         try:
             duck.execute(f"INSERT INTO {table} SELECT * FROM _frame")
+        except duckdb.Error as error:
+            logger.warning("Rule data: %s could not be read: %s", dataset.name, error)
+            raise RuleError(
+                f"“{dataset.name}” could not be read for checking ({error})."
+            ) from error
         finally:
             duck.unregister("_frame")
     return len(rows)
@@ -187,10 +204,18 @@ def load(dataset: Dataset, sqls: tuple[str, ...] | list[str] = ()) -> RuleData:
     Raises RuleError (with a message for the user) when a table has no rows saved yet."""
     duck = duckdb.connect(":memory:")
     try:
+        # DuckDB guesses a column's type from a sample of 1,000 values: one big number it did
+        # not sample failed the load ("out of range for type INT"). Look at every row instead.
+        duck.execute(f"SET pandas_analyze_sample = {int(conf.get('RULE_MAX_ROWS')) + 1}")
         _set_time_zone(duck)
         wanted = set().union(*(tables_read(text, duck) for text in sqls))
         data = RuleData(connection=duck)
-        data.row_count = _load_table(duck, dataset)
+        try:
+            data.row_count = _load_table(duck, dataset)
+        except MainDataError:
+            raise
+        except RuleError as error:
+            raise MainDataError(str(error)) from error
         data.plain_select = f"SELECT *, {key_expression(dataset)} AS {ROW_KEY} FROM t{dataset.pk}"
         joins, extra = [], []
         loaded = set()
