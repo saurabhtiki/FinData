@@ -143,7 +143,7 @@ def _proposed(item, tables: dict[str, NamedFrame]) -> ProposedStep:
         )
     explain = _text(item.get("explain"))
     operation = str(item.get("operation", ""))
-    if operation not in OPERATION_REGISTRY:
+    if operation not in OPERATION_REGISTRY or not OPERATION_REGISTRY[operation].ai_ready:
         logger.info("AI suggested an unknown step type %r", operation)
         return ProposedStep(
             step=None,

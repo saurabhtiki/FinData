@@ -1,41 +1,67 @@
-# Phase 18 plan: Rules, the full set (checks, AI setup, my-insights look)
+# Phase 19 plan: Reconcile two tables (Transform data)
 
-**Status: steps 1–6 done (all 23 checks); step 7 next.** Phase 17 plan: `docs/plan-phase-17.md`.
+**Status: planned, waiting for go-ahead.** Phase 18 plan: `docs/plan-phase-18.md`.
 
 ## Context
-Phase 17 gave rules only 6 ready-made checks, and Ask AI said "open Transform first" to set up the AI. My Insights has 23 checks in 5 groups and a friendlier picker. This phase brings both over, so FinData rules work and look like My Insights.
+A separate Streamlit app (`TikitarAi/utils/recon_core_reco.py`) matches two files on key columns
+and compares amounts (e.g. Books vs GSTR-2B: IGST, CGST, SGST). Its screens are clumsy and the
+"Replace values" list must be uploaded as an Excel file. This phase brings the same logic into
+Transform data as a normal step, with a better form. Nothing else on Transform changes.
 
 ## Decisions agreed with the user
-1. **One shared AI setup** for Transform and Rules. Set it up on either page; both use it. Kept in memory only (gone on log out or restart). Ask AI gets its own "Set up AI" box (provider → key → test → pick model).
-2. **All 23 checks** of My Insights, in its 5 groups:
-   - 🔍 Wrong or missing data in a row: Custom filter, Wrong calculation, Wrong format, Missing value, Keyword, Date check, Same value in two columns
-   - 💰 Amounts that stand out: Limit, Round amount, Outlier, Compare with the usual value, Ratio
-   - 👯 Repeats and look-alikes: Duplicate, Similar names, Shared value, Opposite entry
-   - 🔗 Something missing: Sequence gap, Missing match in other data
-   - 📈 Over time and big players: Trend, Ageing, New value, Quiet then active, Top N / share
-   Saved Phase 17 rules (incl. Top N rows / Top N groups) keep working and open as before.
-3. The checks work on **datasets and Transform tables**. "Missing match" and "Shared value" pick another dataset (or another table on Transform).
-4. **Amount at stake** box on every check (sets the finding's amount). No "Belongs to".
-5. **Wrong calculation**: formula typed in the form (FinData's formula engine, "A + B" / "A × rate %" starters). No calculated-field copies.
-6. **My Insights layout**: picker page (search, group tabs with icon and hint, cards with "For example"), then a form page ("1 · Limit", form card, "What it finds" preview, name, Error/Flag, Save), and "Something else? Ask AI instead".
-7. **Up to 10** "Only rows where" lines (was 3).
-8. Column pickers include **linked columns** (e.g. Customer › Credit limit).
-9. **Wrong format** offers GSTIN, PAN, IFSC, Email, Mobile number and a custom pattern.
-10. Ask AI gets a **"Send sample rows"** tick (off by default; tooltip says what is sent), **Notes for AI** (saved per dataset) and **recent questions** (memory only).
+1. **A new step "Reconcile two tables"** in the step picker, Combine group (next to "Join two tables").
+   Saved in the recipe like any step, so it runs again on the next upload.
+2. **Form**
+   - Left table, Right table.
+   - **Key columns**: pairs (Left column ↔ Right column), "+ Add pair". E.g. `Invoice No ↔ Inv Number`.
+   - **Columns to reconcile**: pairs, "+ Add pair". Name is automatic: `IGST-IGST`.
+   - **Method**: *Total per key* (add up per key, compare totals) or *Row by row* (match single rows
+     one-to-one, top to bottom, first fit).
+   - **Tolerance**: default **0**. A difference within ± tolerance counts as matched.
+   - **Replace values**: a small table on the form (Replace | Replace with, "+ Add row", 🗑).
+     Not case sensitive, applied top to bottom, blank "Replace with" removes the text.
+     E.g. `PVT LTD` → blank makes `ABC Pvt Ltd` match `ABC`.
+   - **Special characters**: "Ignore all special characters and spaces" ON by default, with a
+     "But keep these:" box (empty). "Ignore upper/lower case" ON by default.
+     E.g. `Inv-12`, `INV 12`, `inv/12` all become `INV12`.
+   - Replace values and special characters clean the **key columns only**, on **both** sides,
+     and change only the Match key. Original values are never changed.
+   - Every box has a tooltip.
+3. **Result: one table**, rows of both sides stacked:
+   - **Side** (Left / Right) first; every column kept apart with a prefix: `L: Amount`,
+     `R: Amount`. A Left row has its `L:` columns filled and its `R:` columns blank (and the
+     other way round). The Excel Rec-L / Unrec-L sheets show only Left columns, with their
+     own names (no prefix); the same for Right.
+   - Added columns: **Row no.** (position in its own table, 1 = first row), **Match key**, and per
+     pair `IGST-IGST Status` (**Matched / Unmatched**) and `IGST-IGST Difference`. Row by row also
+     adds `IGST-IGST Matched row` (Row no. on the other side).
+   - Rows whose keys are all blank are **kept** as Unmatched with key `(blank)`, plus a note
+     "3 rows have no key", so totals tie to the source totals.
+   - Warnings: a reconcile column with text values ("IGST has 12 text values like 'N/A'"), and one
+     key with many rows on both sides.
+4. **Summary card** per pair under the step's result, laid out like the user's image: title left,
+   "Reconciliation method: Sum Value" top right; lines Total Left, Total Right, Difference
+   (Left − Right), Reconciled Left / Right, Unreconciled Left / Right (**Right shown negative**),
+   Matching tolerance. A tooltip on each line.
+5. **"Download reconciliation"** button on the step: per pair a Summary sheet (title in A1,
+   "Reconciliation Method" in C1, value in D1, **no method row at the bottom**), then Rec-L, Rec-R,
+   Unrec-L, Unrec-R sheets. The normal Transform Download still works and includes the result table.
+6. Ask AI on Transform does **not** build Reconcile steps in this phase.
 
 ## Steps (commit after each, tests with each)
-1. Shared AI setup + "Set up AI" box on Ask AI (no more "Open Transform").
-2. Notes for AI, sample rows tick, recent questions.
-3. New check picker page: search, group tabs, cards with examples.
-4. New form page layout, 10 filter lines, Amount at stake.
-5. Checks part 1: Custom filter, Wrong calculation, Wrong format, Keyword, Date check, Same value in two columns, Round amount, Compare with the usual value, Ratio.
-6. Checks part 2: Similar names, Shared value, Opposite entry, Sequence gap, Missing match, Trend, Ageing, New value, Quiet then active, Top N / share.
-7. Transform tables for all checks, one e2e journey, docs, `CLAUDE.md` current phase, `/code-review`.
+1. **Engine + form**: `findata/transform/engine/ops_reconcile.py` (key cleaning: replace values,
+   special characters, case; Total per key and Row by row; the result table with `L:` / `R:`
+   columns; the summary; warnings). Register the step; two new row boxes (column pairs from two
+   tables, Replace rows), the special-characters toggle + "keep these" box, method, tolerance;
+   checks before saving (at least one key pair and one reconcile pair, columns exist).
+   Unit tests ported from the Streamlit logic (Inv-12 ↔ INV12, tolerance, blank keys, Right
+   negative) and form tests.
+2. **Summary + Excel + finish**: summary card(s) under the step result (tooltips, daisyUI look);
+   "Download reconciliation" workbook in the agreed layout; one e2e journey (pick tables → pairs →
+   replace row → run → summary → download); docs (`project.md` roadmap, user guide), `CLAUDE.md`
+   current phase, `/code-review`.
 
-## Tests
-Each check: builds, finds the right rows, quotes odd labels (' and $), refuses a bad form with a plain message. AI setup shared between Transform and Rules; key never in logs or pages; sample rows sent only when ticked. Old Phase 17 rules still open and run. Picker search finds a check by an example word. `uv run pytest`, then `uv run pytest -m e2e` (not at the same time).
-
-## Risks
-- 160 KB of My Insights check code: port the SQL ideas, not its workspace/profile code; FinData builds on `checks.py` pickers and the locked DuckDB.
-- Over-time checks need a date column: the form shows only date columns, and says so when there are none.
-- Similar names can be slow on big tables: cap rows compared and say so.
+## Not in this phase
+- Ask AI making Reconcile steps.
+- Uploading a Replace values file.
+- Changes to Join, Lookup, Append or any other step.

@@ -91,7 +91,7 @@ def catalogue_text() -> str:
     grouped = operations_by_category()
     blocks = []
     for category in CATEGORY_ORDER:
-        specs = grouped.get(category) or []
+        specs = [spec for spec in grouped.get(category) or [] if spec.ai_ready]
         if specs:
             blocks.append(f"## {category}\n" + "\n".join(_operation(spec) for spec in specs))
     return "\n\n".join(blocks)

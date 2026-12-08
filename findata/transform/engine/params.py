@@ -45,6 +45,9 @@ class ParamKind(StrEnum):
     CONDITIONS = "conditions"
     EXPRESSION = "expression"
     BINS = "bins"
+    # Reconcile: (Left column, Right column) rows, and (Replace, Replace with) rows.
+    COLUMN_PAIRS = "column_pairs"
+    REPLACE_ROWS = "replace_rows"
 
 
 #: Kinds whose value is a list. Used by `collect_params` to tell "the user chose nothing"
@@ -57,6 +60,8 @@ _LIST_KINDS = frozenset(
         ParamKind.BINS,
         ParamKind.COLUMN_AGGREGATIONS,
         ParamKind.CONDITIONS,
+        ParamKind.COLUMN_PAIRS,
+        ParamKind.REPLACE_ROWS,
     }
 )
 
@@ -66,6 +71,8 @@ ROW_KINDS = {
     ParamKind.COLUMN_AGGREGATIONS: ("column", "calc"),
     ParamKind.COLUMN_ORDER: ("column", "direction"),
     ParamKind.CONDITIONS: ("column", "comparison", "value", "value2"),
+    ParamKind.COLUMN_PAIRS: ("left", "right"),
+    ParamKind.REPLACE_ROWS: ("find", "replace_with"),
 }
 
 #: Kinds that name columns of an input table, and so need `from_role` to point at a real
@@ -78,6 +85,7 @@ COLUMN_BACKED_KINDS = frozenset(
         ParamKind.COLUMN_ORDER,
         ParamKind.CONDITIONS,
         ParamKind.EXPRESSION,
+        ParamKind.COLUMN_PAIRS,
     }
 )
 
@@ -121,6 +129,8 @@ class ParamSpec:
         keep_spaces: a box holding only spaces counts as filled (a separator of " ").
         column_kinds: for a column box, offer only columns of these kinds ("number",
             "date", "text"); empty offers every column.
+        pair_role: for a column-pairs box, the input whose columns fill the right-hand box
+            (`from_role` fills the left-hand one).
     """
 
     name: str
@@ -138,6 +148,7 @@ class ParamSpec:
     depends_value: object = None
     keep_spaces: bool = False  # a lone space is a real value (split on a space)
     column_kinds: tuple[str, ...] = ()
+    pair_role: str = ""
 
     def __post_init__(self) -> None:
         """Rejects a malformed spec at import time.
@@ -157,6 +168,8 @@ class ParamSpec:
             raise ValueError(f"Parameter '{self.name}' needs a help tooltip.")
         if self.kind in (ParamKind.CHOICE, ParamKind.CHOICES) and not self.choices:
             raise ValueError(f"Parameter '{self.name}' is a choice but lists no choices.")
+        if self.kind is ParamKind.COLUMN_PAIRS and not self.pair_role:
+            raise ValueError(f"Parameter '{self.name}' pairs columns but names no pair_role.")
 
 
 def is_visible(spec: ParamSpec, values: dict) -> bool:

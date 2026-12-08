@@ -21,7 +21,15 @@ from typing import Literal
 
 import pandas as pd
 
-from findata.transform.engine import ops_aggregate, ops_clean, ops_columns, ops_combine, ops_derive, ops_rows
+from findata.transform.engine import (
+    ops_aggregate,
+    ops_clean,
+    ops_columns,
+    ops_combine,
+    ops_derive,
+    ops_reconcile,
+    ops_rows,
+)
 from findata.transform.engine.exceptions import InvalidOperationError
 from findata.transform.engine.params import InputRole, ParamKind, ParamSpec
 
@@ -79,6 +87,7 @@ class OperationSpec:
             `(columns_by_role, params) -> None`, raising on a problem.
         required_columns: which columns of which input the step depends on. Nothing reads
             this yet; phase 27's "are the required columns present?" check is what it is for.
+        ai_ready: whether Ask AI may suggest this step (Reconcile can't yet).
     """
 
     operation: str
@@ -93,6 +102,7 @@ class OperationSpec:
     describe: Callable[[dict], str]
     validate: Callable[[dict, dict], None]
     required_columns: Callable[[dict], dict[str, list[str]]]
+    ai_ready: bool = True
 
     @property
     def role_names(self) -> list[str]:
@@ -234,6 +244,92 @@ OPERATION_REGISTRY: dict[str, OperationSpec] = {
         describe=ops_combine.describe_concat,
         validate=ops_combine.validate_concat,
         required_columns=ops_combine.required_concat,
+    ),
+    "reconcile": OperationSpec(
+        operation="reconcile",
+        label="Reconcile two tables",
+        category=CATEGORY_COMBINE,
+        summary="Match rows of two tables on key columns and compare amounts, such as Books vs GSTR-2B. Shows what matched, what didn't, and by how much.",
+        inputs=(
+            InputRole(name="left", label="Left table", help="One side of the reconciliation, such as your Books (purchase register)."),
+            InputRole(name="right", label="Right table", help="The other side, such as GSTR-2B. Its unmatched total is shown as a negative number."),
+        ),
+        params=(
+            ParamSpec(
+                name="key_pairs",
+                label="Key columns (how rows are matched)",
+                kind=ParamKind.COLUMN_PAIRS,
+                from_role="left",
+                pair_role="right",
+                help="Pick the column in each table that identifies the same document, such as Invoice No ↔ Inv Number. Add more pairs to match on a combination, such as GSTIN + Invoice No.",
+            ),
+            ParamSpec(
+                name="amount_pairs",
+                label="Columns to reconcile",
+                kind=ParamKind.COLUMN_PAIRS,
+                from_role="left",
+                pair_role="right",
+                help="The amounts to compare, such as IGST ↔ IGST. Each pair is checked on its own and gets its own Status and Difference columns.",
+            ),
+            ParamSpec(
+                name="method",
+                label="Method",
+                kind=ParamKind.CHOICE,
+                choices=tuple(ops_reconcile.METHODS),
+                default=ops_reconcile.METHOD_SUM,
+                help="Total per key: adds up all rows with the same key on each side and compares the totals. Row by row: pairs single rows one-to-one, top to bottom, when their amounts agree.",
+            ),
+            ParamSpec(
+                name="tolerance",
+                label="Tolerance (±)",
+                kind=ParamKind.NUMBER,
+                required=False,
+                default=0,
+                min_value=0,
+                placeholder="0",
+                help="A difference this small still counts as matched. E.g. 1 lets 1,000.40 match 1,000. Use 0 for an exact match.",
+            ),
+            ParamSpec(
+                name="replace_values",
+                label="Replace values in keys",
+                kind=ParamKind.REPLACE_ROWS,
+                required=False,
+                help="Fix known differences before matching, top to bottom. Not case sensitive. Leave 'Replace with' blank to remove the text, e.g. PVT LTD → blank makes 'ABC Pvt Ltd' match 'ABC'. Only the Match key changes, never your data.",
+            ),
+            ParamSpec(
+                name="ignore_special",
+                label="Ignore special characters and spaces in keys",
+                kind=ParamKind.BOOLEAN,
+                required=False,
+                default=True,
+                help="Matches keys on letters and digits only, so Inv-12, INV 12 and inv/12 all become INV12.",
+            ),
+            ParamSpec(
+                name="keep_characters",
+                label="But keep these characters",
+                kind=ParamKind.TEXT,
+                required=False,
+                placeholder="e.g. /-",
+                depends_on="ignore_special",
+                depends_value=True,
+                help="Type any characters that do matter, with no spaces between them. E.g. / keeps 12/A and 12A apart.",
+            ),
+            ParamSpec(
+                name="ignore_case",
+                label="Ignore upper/lower case in keys",
+                kind=ParamKind.BOOLEAN,
+                required=False,
+                default=True,
+                help="inv12 matches INV12. Turn off only if case really tells two documents apart.",
+            ),
+        ),
+        default_output="new",
+        output_name_hint="{source}_reconciled",
+        apply=ops_reconcile.apply_reconcile,
+        describe=ops_reconcile.describe_reconcile,
+        validate=ops_reconcile.validate_reconcile,
+        required_columns=ops_reconcile.required_reconcile,
+        ai_ready=False,
     ),
     # ----------------------------------------------------------------------------------
     # Calculated columns

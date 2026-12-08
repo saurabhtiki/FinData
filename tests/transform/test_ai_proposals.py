@@ -179,7 +179,9 @@ def test_neither_steps_nor_question_is_refused(loaded):
 
 def test_catalogue_lists_every_step_type():
     text = catalogue_text()
-    assert all(f"- {operation}:" in text for operation in OPERATION_REGISTRY)
+    ready = [name for name, spec in OPERATION_REGISTRY.items() if spec.ai_ready]
+    assert all(f"- {operation}:" in text for operation in ready)
+    assert "- reconcile:" not in text  # Phase 19: not offered to Ask AI yet
 
 
 def test_samples_off_sends_no_rows(loaded):

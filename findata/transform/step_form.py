@@ -41,10 +41,16 @@ class FieldView:
     kinds: dict[str, str] = field(default_factory=dict)  # column -> number / date / text
     row_options: dict[str, list[list[str]]] = field(default_factory=dict)  # kind -> [value, label]
     id_prefix: str = ""  # "ai-" when the form is shown in the AI dialog (ids stay unique)
+    pair_options: list[str] = field(default_factory=list)  # right-hand columns of a pairs box
 
     @property
     def is_rows(self) -> bool:
         return self.spec.kind in ROW_KINDS
+
+    @property
+    def is_pairs(self) -> bool:
+        """A Reconcile box: column pairs or Replace rows (drawn by pairs_field.html)."""
+        return self.spec.kind in (ParamKind.COLUMN_PAIRS, ParamKind.REPLACE_ROWS)
 
     @property
     def rows_script_id(self) -> str:
@@ -66,6 +72,7 @@ class FieldView:
             "columns": self.options,
             "kinds": self.kinds,
             "options": self.row_options,
+            "pair_columns": self.pair_options,
         }
 
     @property
@@ -146,7 +153,10 @@ def _read_rows(spec: ParamSpec, data) -> list[dict]:
             key: (values[index] if index < len(values) else "")
             for key, values in zip(keys, lists, strict=True)
         }
-        if str(row.get("column", "")).strip():
+        # A pair counts once either side is picked (the check then asks for the other side);
+        # every other row needs its first box.
+        boxes = keys if spec.kind is ParamKind.COLUMN_PAIRS else keys[:1]
+        if any(str(row[key]).strip() for key in boxes):
             rows.append(row)
     return rows
 
@@ -266,6 +276,7 @@ def build_form(
                 refresh=param.name in refreshers,
                 kinds=kinds if param.kind in ROW_KINDS else {},
                 row_options=ROW_OPTIONS.get(param.kind, {}),
+                pair_options=list(columns_by_role.get(param.pair_role) or []) if param.pair_role else [],
             )
         )
     roles = [

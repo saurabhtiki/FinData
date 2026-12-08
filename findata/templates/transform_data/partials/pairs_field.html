@@ -1,0 +1,92 @@
+{% comment %}
+A Reconcile box, drawn as rows:
+- column pairs: a Left column ↔ a Right column (key columns, columns to reconcile);
+- replace rows: Replace → Replace with (cleans the keys before matching).
+Each row posts its two boxes as p_<param>__<key>, side by side, so the server zips them back.
+{% endcomment %}
+{{ field.rows_setup|json_script:field.rows_script_id }}
+<div class="space-y-2"
+  x-data="Object.assign(JSON.parse(document.getElementById('{{ field.rows_script_id }}').textContent), {
+    seq: 0,
+    pairs: false,
+    init() {
+      this.pairs = this.keys[0] === 'left';
+      this.rows = this.rows.map(row => Object.assign(this.blank(), row, { id: ++this.seq }));
+      if (!this.rows.length && this.pairs) this.add();
+    },
+    blank() { const row = {}; this.keys.forEach(key => row[key] = ''); return row; },
+    add() { this.rows.push(Object.assign(this.blank(), { id: ++this.seq })); },
+    remove(index) { this.rows.splice(index, 1); },
+    move(index, step) {
+      const target = index + step;
+      if (target < 0 || target >= this.rows.length) return;
+      const [row] = this.rows.splice(index, 1);
+      this.rows.splice(target, 0, row);
+    },
+    // Picking a Left column fills the Right one when the Right table has the same name.
+    twin(row) {
+      if (row.right || !row.left) return;
+      const wanted = row.left.trim().toLowerCase();
+      row.right = this.pair_columns.find(column => column.trim().toLowerCase() === wanted) || '';
+    },
+  })">
+
+  {% if field.kind == "column_pairs" %}
+  <div class="hidden grid-cols-[1.25rem_1fr_1.25rem_1fr_4.5rem] gap-1 px-1.5 text-xs text-base-content/60 sm:grid" x-show="rows.length">
+    <span></span><span>Left table column</span><span></span><span>Right table column</span><span></span>
+  </div>
+  <template x-for="(row, index) in rows" :key="row.id">
+    <div class="rounded-field border border-base-300 p-1.5">
+      <div class="grid grid-cols-[1.25rem_1fr_1.25rem_1fr_4.5rem] items-center gap-1">
+        <span class="text-center text-xs text-base-content/50" x-text="index + 1"></span>
+        <select class="select select-sm w-full" :name="name + '__left'" x-model="row.left" @change="twin(row)" title="The column in the Left table">
+          <option value="">— Left column —</option>
+          <template x-for="column in columns" :key="column">
+            <option :value="column" :selected="column === row.left" x-text="column"></option>
+          </template>
+        </select>
+        <span class="text-center text-base-content/50" aria-hidden="true">↔</span>
+        <select class="select select-sm w-full" :name="name + '__right'" x-model="row.right" title="The matching column in the Right table">
+          <option value="">— Right column —</option>
+          <template x-for="column in pair_columns" :key="column">
+            <option :value="column" :selected="column === row.right" x-text="column"></option>
+          </template>
+        </select>
+        <div class="join justify-end">
+          <button type="button" class="btn btn-ghost btn-xs join-item text-error" @click="remove(index)" title="Remove this pair" aria-label="Remove pair">✕</button>
+        </div>
+      </div>
+      {% if field.spec.name == "amount_pairs" %}
+      <p class="mt-1 pl-6 text-xs text-base-content/60" x-show="row.left && row.right" x-cloak
+         title="The result gets a Status and a Difference column under this name">
+        Named <span class="badge badge-ghost badge-sm font-mono" x-text="row.left + '-' + row.right"></span> in the result
+      </p>
+      {% endif %}
+    </div>
+  </template>
+  <button type="button" class="btn btn-outline btn-sm" @click="add()" :disabled="!columns.length || !pair_columns.length" title="Add another pair of columns">+ Add pair</button>
+  <p class="text-sm text-base-content/60" x-show="!columns.length || !pair_columns.length">Choose both tables first.</p>
+
+  {% else %}
+  <div class="hidden grid-cols-[1.25rem_1fr_1.25rem_1fr_4.5rem] gap-1 px-1.5 text-xs text-base-content/60 sm:grid" x-show="rows.length" x-cloak>
+    <span></span><span>Replace</span><span></span><span>Replace with</span><span></span>
+  </div>
+  <template x-for="(row, index) in rows" :key="row.id">
+    <div class="grid grid-cols-[1.25rem_1fr_1.25rem_1fr_4.5rem] items-center gap-1 rounded-field border border-base-300 p-1.5">
+      <span class="text-center text-xs text-base-content/50" x-text="index + 1" title="Order: row 1 is applied first"></span>
+      <input type="text" class="input input-sm w-full" :name="name + '__find'" x-model="row.find" placeholder="e.g. PVT LTD"
+        title="The text to look for in the key columns (not case sensitive)">
+      <span class="text-center text-base-content/50" aria-hidden="true">→</span>
+      <input type="text" class="input input-sm w-full" :name="name + '__replace_with'" x-model="row.replace_with" placeholder="(blank removes it)"
+        title="What to put instead. Leave blank to remove the text.">
+      <div class="join justify-end">
+        <button type="button" class="btn btn-ghost btn-xs join-item" @click="move(index, -1)" :disabled="index === 0" title="Move up (applied earlier)" aria-label="Move up">↑</button>
+        <button type="button" class="btn btn-ghost btn-xs join-item" @click="move(index, 1)" :disabled="index === rows.length - 1" title="Move down (applied later)" aria-label="Move down">↓</button>
+        <button type="button" class="btn btn-ghost btn-xs join-item text-error" @click="remove(index)" title="Remove this row" aria-label="Remove row">✕</button>
+      </div>
+    </div>
+  </template>
+  <p class="text-sm text-base-content/60" x-show="!rows.length">Nothing to replace. E.g. <span class="font-mono">PVT LTD</span> → blank makes "ABC Pvt Ltd" match "ABC".</p>
+  <button type="button" class="btn btn-outline btn-sm" @click="add()" title="Add a Replace / Replace with row">+ Add row</button>
+  {% endif %}
+</div>

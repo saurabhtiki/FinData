@@ -55,7 +55,10 @@
   <fieldset class="fieldset">
     <legend class="fieldset-legend">{{ field.spec.label }}{% if not field.spec.required %} <span class="font-normal text-base-content/50">(optional)</span>{% endif %}</legend>
 
-    {% if field.is_rows %}
+    {% if field.is_pairs %}
+      {% include "transform_data/partials/pairs_field.html" %}
+
+    {% elif field.is_rows %}
       {% include "transform_data/partials/rows_field.html" %}
 
     {% elif field.kind == "column" or field.kind == "choice" %}
