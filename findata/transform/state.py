@@ -1076,7 +1076,8 @@ RUN_SPACE = "run"
 OWN_SPACE = "own"
 SPACE_FIELD = "space"  # ?space=… in the address, or the X-Transform-Space header
 SPACE_HEADER = "X-Transform-Space"
-_SPACE_FORM = re.compile(r"^(own|run-[A-Za-z0-9_-]{6,40}|w\d{1,12})$")
+_SPACE_FORM = re.compile(r"^(own|run-[A-Za-z0-9_-]{6,40}|w\d{1,12}(v\d{1,6})?)$")
+_WORKSPACE_SPACE = re.compile(r"^w(\d+)(?:v(\d+))?$")
 
 
 def new_run_space() -> str:
@@ -1085,7 +1086,8 @@ def new_run_space() -> str:
 
 def space_of(request) -> str:
     """Which space this click works on. Each page sends its own (one per browser tab):
-    "own" (the tab's own tables), "run-…" (a host's recipe run) or "w12" (a saved workspace).
+    "own" (the tab's own tables), "run-…" (a host's recipe run), "w12" (a saved workspace's
+    current version) or "w12v3" (its version 3).
     A request that sends none (an old link) gets the newest run, else "own"."""
     # Never the form body: reading it here would come before an upload view's own handler.
     headers = getattr(request, "headers", None) or {}  # a test client has no headers
@@ -1113,7 +1115,15 @@ def is_run_space(space: str) -> bool:
 
 
 def workspace_id_of(space: str) -> int | None:
-    return int(space[1:]) if space.startswith("w") else None
+    """12 for "w12" (its current version) and for "w12v3" (its version 3)."""
+    found = _WORKSPACE_SPACE.match(space)
+    return int(found.group(1)) if found else None
+
+
+def version_number_of(space: str) -> int | None:
+    """3 for "w12v3"; None for "w12" (the current version) and every other space."""
+    found = _WORKSPACE_SPACE.match(space)
+    return int(found.group(2)) if found and found.group(2) else None
 
 
 def scope_of(request) -> str | None:

@@ -1,6 +1,6 @@
 # Phase 21 plan: Saved Transform workspaces with versions
 
-**Status: building. Step 1 done (saved workspaces, list, auto-save, one space per tab, edit lock).** Phase 20 plan: `docs/plan-phase-20.md`.
+**Status: building. Step 1 done (saved workspaces, list, auto-save, one space per tab, edit lock). Step 2 done (versions, Make current, Update data, Undo last update).** Phase 20 plan: `docs/plan-phase-20.md`.
 
 ## Context
 Today the Transform Data tab keeps its tables in memory only. Close the browser, wait too long, or

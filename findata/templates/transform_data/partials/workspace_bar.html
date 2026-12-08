@@ -1,16 +1,95 @@
-{# The open saved workspace: its name and version, "Saved ✓", or why it is read-only. #}
-<div class="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-box border {% if workspace.read_only %}border-warning/50 bg-warning/5{% else %}border-base-300 bg-base-100{% endif %} px-4 py-2">
-  <a href="{{ workspace.list_url }}" class="btn btn-ghost btn-xs" title="All saved workspaces of this company">← Workspaces</a>
-  <h2 class="font-semibold" title="The workspace open in this browser tab">{{ workspace.name }}</h2>
-  <span class="badge badge-ghost badge-sm" title="The version you are looking at">{{ workspace.version }}</span>
-  {% if workspace.read_only %}
-  <span class="badge badge-warning badge-sm" title="You can look at the tables, steps and errors &amp; flags, and download them, but not change anything">🔒 Read-only</span>
-  <span class="text-sm text-base-content/70">{{ workspace.read_only|capfirst }}.</span>
-  {% else %}
-  <span class="badge badge-success badge-soft badge-sm" title="Every change is saved by itself: there is no Save button. Close the tab any time.">{% if workspace.saved_at %}Saved ✓ {{ workspace.saved_at|time:"H:i" }}{% else %}Saved automatically{% endif %}</span>
-  <form method="post" action="{{ workspace.done_url }}" class="ml-auto">
-    {% csrf_token %}
-    <button class="btn btn-sm" title="Your work is already saved. This frees the workspace so someone else can edit it (otherwise it frees itself after 30 minutes without a click).">Done editing</button>
-  </form>
+{% comment %} The open saved workspace: its name, its versions (a menu), "Saved ✓" or why it is
+read-only, and the version actions: ⟳ Update data, ↶ Undo last update, + New version, Make current. {% endcomment %}
+<div class="mb-5 rounded-box border {% if workspace.read_only %}border-warning/50 bg-warning/5{% else %}border-base-300 bg-base-100{% endif %} px-4 py-2">
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <a href="{{ workspace.list_url }}" class="btn btn-ghost btn-xs" title="All saved workspaces of this company">← Workspaces</a>
+    <h2 class="font-semibold" title="The workspace open in this browser tab">{{ workspace.name }}</h2>
+    {% if workspace.versions %}
+    <div class="dropdown">
+      <div tabindex="0" role="button" class="btn btn-sm btn-ghost border-base-300 gap-1" title="The version you are looking at. Each version (e.g. one per month) has the same steps and rules with its own data.">
+        {{ workspace.version }}{% if workspace.frozen %} <span aria-hidden="true">🧊</span>{% endif %} <span aria-hidden="true">▾</span>
+      </div>
+      <ul tabindex="0" class="dropdown-content menu z-20 mt-1 w-64 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+        <li class="menu-title">Versions</li>
+        {% for each in workspace.versions %}
+        <li>
+          <a href="{{ each.url }}" class="{% if each.here %}menu-active{% endif %}" title="{% if each.current %}The current version: the one that can be changed{% else %}An older version, kept as it was (read-only){% endif %} · made {{ each.created_at|date:'j M Y' }}">
+            <span class="truncate">{{ each.name }}</span>
+            {% if each.current %}<span class="badge badge-success badge-soft badge-xs">current</span>{% else %}<span class="badge badge-ghost badge-xs">frozen</span>{% endif %}
+          </a>
+        </li>
+        {% endfor %}
+        {% if workspace.new_version_url %}
+        <li class="mt-1 border-t border-base-200 pt-1">
+          <button type="button" onclick="workspace_version_dialog.showModal()" title="Start the next period (e.g. “April”): the same steps, errors &amp; flags and notes with new data. This one is kept as it is.">+ New version…</button>
+        </li>
+        {% endif %}
+      </ul>
+    </div>
+    {% else %}
+    <span class="badge badge-ghost badge-sm" title="The version you are looking at">{{ workspace.version }}</span>
+    {% endif %}
+
+    {% if workspace.frozen %}
+    <span class="badge badge-info badge-soft badge-sm" title="An older version is kept exactly as it was. You can look and download, not change it.">🧊 Frozen</span>
+    <span class="text-sm text-base-content/70">An older version, kept as it was.</span>
+    <div class="ml-auto flex flex-wrap gap-2">
+      <a href="{{ workspace.current_url }}" class="btn btn-sm btn-ghost" title="Open the version that can be changed">Go to the current version</a>
+      {% if workspace.make_current_url %}
+      <form method="post" action="{{ workspace.make_current_url }}">
+        {% csrf_token %}
+        <button class="btn btn-sm" title="Make “{{ workspace.version }}” the version that can be changed. The current one is frozen; nothing is deleted.">Make current</button>
+      </form>
+      {% endif %}
+    </div>
+    {% elif workspace.read_only %}
+    <span class="badge badge-warning badge-sm" title="You can look at the tables, steps and errors &amp; flags, and download them, but not change anything">🔒 Read-only</span>
+    <span class="text-sm text-base-content/70">{{ workspace.read_only|capfirst }}.</span>
+    {% else %}
+    <span class="badge badge-success badge-soft badge-sm" title="Every change is saved by itself: there is no Save button. Close the tab any time.">{% if workspace.saved_at %}Saved ✓ {{ workspace.saved_at|time:"H:i" }}{% else %}Saved automatically{% endif %}</span>
+    <div class="ml-auto flex flex-wrap items-center gap-2">
+      {% if workspace.update_url %}
+      <a href="{{ workspace.update_url }}" class="btn btn-sm btn-primary btn-soft" title="Read fresh data into this version (refresh company data, a database or an API; upload a new file). The steps and errors &amp; flags run again, and you see before → after.">⟳ Update data</a>
+      {% endif %}
+      {% if workspace.undo_url %}
+      <form method="post" action="{{ workspace.undo_url }}">
+        {% csrf_token %}
+        <button class="btn btn-sm btn-ghost" title="Put back the data from before the last update (steps and rules stay as they are now)">↶ Undo last update</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ workspace.done_url }}">
+        {% csrf_token %}
+        <button class="btn btn-sm" title="Your work is already saved. This frees the workspace so someone else can edit it (otherwise it frees itself after 30 minutes without a click).">Done editing</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+  {% if workspace.last_update %}
+  <p class="mt-1 text-xs text-base-content/60" title="What the last ⟳ Update data changed">Last update: {{ workspace.last_update }}</p>
   {% endif %}
 </div>
+
+{% if workspace.new_version_url %}
+<dialog id="workspace_version_dialog" class="modal">
+  <div class="modal-box">
+    <h3 class="text-lg font-semibold">New version of “{{ workspace.name }}”</h3>
+    <form method="post" action="{{ workspace.new_version_url }}" class="mt-3 space-y-3">
+      {% csrf_token %}
+      <label class="floating-label">
+        <span>Name</span>
+        <input name="name" required maxlength="100" class="input w-full" placeholder="Name, e.g. April" title="A name for the new period, e.g. April or Q2 2026">
+      </label>
+      <ul class="list-inside list-disc space-y-1 text-sm text-base-content/70">
+        <li>Same steps, errors &amp; flags and notes; each table waits for new data.</li>
+        <li>🏢 Company data fills itself in. You add the files, and the password or key for a database or API.</li>
+        <li>“{{ workspace.version }}” is kept as it is (frozen).</li>
+      </ul>
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" onclick="workspace_version_dialog.close()">Cancel</button>
+        <button class="btn btn-primary">Make the version</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endif %}

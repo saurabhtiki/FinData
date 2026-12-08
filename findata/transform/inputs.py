@@ -32,7 +32,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from urllib.parse import unquote_plus, urlsplit, urlunsplit
+from urllib.parse import quote_plus, unquote_plus, urlsplit, urlunsplit
 
 import pandas as pd
 
@@ -227,6 +227,93 @@ def blank_source(source: dict) -> dict:
         if isinstance(body, dict):
             blank["body"] = json.dumps(_blank_body(body), ensure_ascii=False)
     return blank
+
+
+def _body_slots(value, path: str = "") -> list[str]:
+    if not isinstance(value, dict):
+        return []
+    found = []
+    for name, item in value.items():
+        here = f"{path}.{name}" if path else str(name)
+        if item == "" and KEY_LIKE.search(str(name)):
+            found.append(here)
+        else:
+            found.extend(_body_slots(item, here))
+    return found
+
+
+def secret_slots(source: dict) -> list[tuple[str, str]]:
+    """The secrets a saved source lacks (blank_source left them empty), as (slot, label):
+    [("password", "Password")], [("header:X-Api-Key", "Header X-Api-Key"),
+    ("query:token", "token= in the address"), ("body:auth.key", "auth.key in the body")]."""
+    kind = source.get("type")
+    if kind == "database":
+        return [] if source.get("password") else [("password", "Password")]
+    if kind != "api":
+        return []
+    slots = []
+    try:
+        headers = parse_headers(source.get("headers", ""))
+    except UploadRejected:
+        headers = {}
+    slots += [
+        (f"header:{n}", f"Header {n}") for n, v in headers.items() if KEY_LIKE.search(n) and not v
+    ]
+    slots += [
+        (f"query:{name}", f"{name}= in the address")
+        for piece, name in _query_parts(source.get("url", ""))
+        if KEY_LIKE.search(name) and not piece.partition("=")[2]
+    ]
+    try:
+        body = json.loads(source.get("body") or "null")
+    except ValueError:
+        body = None
+    slots += [(f"body:{path}", f"{path} in the body") for path in _body_slots(body)]
+    return slots
+
+
+def fill_secrets(source: dict, values: dict[str, str]) -> dict:
+    """A copy of `source` with the secrets typed for its slots (secret_slots) put back."""
+    filled = copy.deepcopy(source)
+    if filled.get("type") == "database":
+        filled["password"] = values.get("password", filled.get("password", ""))
+        return filled
+    if filled.get("type") != "api":
+        return filled
+    try:
+        headers = parse_headers(filled.get("headers", ""))
+    except UploadRejected:
+        headers = {}
+    for name in headers:
+        if f"header:{name}" in values:
+            headers[name] = values[f"header:{name}"].strip()
+    filled["headers"] = "\n".join(f"{name}: {value}".rstrip() for name, value in headers.items())
+    parts = _query_parts(filled.get("url", ""))
+    if parts:
+        pieces = [
+            f"{piece.partition('=')[0]}={quote_plus(values[f'query:{name}'].strip())}"
+            if f"query:{name}" in values
+            else piece
+            for piece, name in parts
+        ]
+        address = urlsplit(filled["url"])
+        filled["url"] = urlunsplit(address._replace(query="&".join(pieces)))
+    try:
+        body = json.loads(filled.get("body") or "null")
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        for slot, value in values.items():
+            if not slot.startswith("body:"):
+                continue
+            *path, last = slot.removeprefix("body:").split(".")
+            place = body
+            for name in path:
+                place = place.get(name) if isinstance(place, dict) else None
+            if isinstance(place, dict) and last in place:
+                place[last] = value.strip()
+        filled["body"] = json.dumps(body, ensure_ascii=False)
+    return filled
 
 
 def blank_secrets(recipe: dict) -> dict:

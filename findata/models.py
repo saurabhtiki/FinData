@@ -561,11 +561,16 @@ class WorkspaceVersion(models.Model):
     number = models.PositiveIntegerField(default=1)  # v1, v2 … in the file name
     name = models.CharField(max_length=100, default="Version 1")
     is_current = models.BooleanField(default=True)
-    # {"tables": [{"name", "table", "source_label", "input_source"}], "steps": [...],
+    # {"tables": [{"name", "table", "source_label", "input_source", "rows"}],
+    #  "waiting": [recipe tables with no data yet], "recipe": {"steps": [...], …},
     #  "rules": [...], "rule_notes": {...}} — never a password or an API key.
     state = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     saved_at = models.DateTimeField(null=True, blank=True)
+    # "Undo last update": the state before it (its tables are in v1.undo.duckdb), or None.
+    undo_state = models.JSONField(null=True, blank=True)
+    # The last update's summary, e.g. "Bank statement: 1,200 → 1,260 rows · Flags: 14 → 9".
+    last_update = models.CharField(max_length=500, blank=True)
 
     class Meta:
         ordering = ["workspace", "number"]

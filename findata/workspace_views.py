@@ -1,6 +1,8 @@
-"""The Transform Data tab's first screen: the company's saved workspaces (Phase 21).
+"""The Transform Data tab's first screen: the company's saved workspaces (Phase 21), and the
+version actions of an open one (+ New version, Make current, ⟳ Update data, ↶ Undo).
 
-Opening one goes to Transform with ?space=w<id>; that page carries it on every click.
+Opening one goes to Transform with ?space=w<id> (w<id>v<n> for an older version); that page
+carries it on every click.
 """
 
 import logging
@@ -8,16 +10,19 @@ from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.db.models import Count
-from django.shortcuts import get_object_or_404, redirect
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_datatable.datatable import DATE, NUMBER, Column, RowsTable, table_response
 
 from . import company as companies
 from . import conf
 from . import transform_workspaces as saved
+from .core import conf as core_conf
 from .models import Workspace, WorkspaceVersion
+from .transform.inputs import FILE_TYPES, describe, fill_secrets, secret_slots
+from .transform.workspaces import WorkspaceGone, recipe_table
 from .views import company_required
 
 logger = logging.getLogger(__name__)
@@ -28,6 +33,9 @@ MAX_NAME = 100
 
 def open_url(workspace: Workspace) -> str:
     return f"{reverse('transform_data:home')}?{urlencode({'space': f'w{workspace.pk}'})}"
+
+
+ICONS = {"file": "📄", "sqlite": "🗄️", "database": "🗄️", "api": "🌐", "company": "🏢"}
 
 
 def _own(request, pk: int) -> Workspace:
@@ -170,3 +178,220 @@ def workspace_done(request, pk: int):
     if saved.release(request, workspace):
         messages.success(request, f"“{workspace.name}” is saved and free for others to edit.")
     return redirect("findata:workspaces")
+
+
+# ---------- versions of an open workspace ----------
+
+
+def _editor(request, workspace: Workspace, doing: str):
+    """None when this browser may change the workspace now (it holds the edit lock);
+    else a redirect back with the reason."""
+    try:
+        refused = saved.editor_refusal(request, workspace)
+    except WorkspaceGone as error:
+        refused = str(error)
+    if refused:
+        logger.info("Workspace %s: %s refused: %s", workspace.pk, doing, refused)
+        messages.error(request, f"Can't {doing}: {refused}.")
+        return redirect(open_url(workspace))
+    return None
+
+
+@require_POST
+@company_required(upload=True)
+def workspace_version_new(request, pk: int):
+    """+ New version (e.g. "April"): same steps, rules and notes, new data."""
+    workspace = _own(request, pk)
+    if refused := _editor(request, workspace, "make a new version"):
+        return refused
+    name = " ".join(request.POST.get("name", "").split())
+    problem = ""
+    if not name:
+        problem = "Give the version a name, e.g. “April”."
+    elif len(name) > MAX_NAME:
+        problem = f"Keep the name under {MAX_NAME} characters."
+    elif workspace.versions.filter(name__iexact=name).exists():
+        problem = f"“{workspace.name}” already has a version called “{name}”."
+    if problem:
+        logger.info("Workspace %s new version refused: %s", pk, problem)
+        messages.error(request, problem)
+        return redirect(open_url(workspace))
+    try:
+        version, told = saved.new_version(request, workspace, name)
+    except WorkspaceGone as error:
+        logger.info("Workspace %s new version refused: %s", pk, error)
+        messages.error(request, str(error))
+        return redirect(open_url(workspace))
+    messages.success(
+        request,
+        f"Version “{version.name}” made, with the same steps, rules and notes. The one before "
+        "is kept as it was (frozen).",
+    )
+    for line in told:
+        messages.info(request, line)
+    if version.state.get("waiting"):
+        messages.warning(request, "Some tables are waiting for new data: add them below.")
+        return redirect("findata:workspace_update", pk=workspace.pk)
+    return redirect(open_url(workspace))
+
+
+@require_POST
+@company_required(upload=True)
+def workspace_make_current(request, pk: int, number: int):
+    workspace = _own(request, pk)
+    version = get_object_or_404(WorkspaceVersion, workspace=workspace, number=number)
+    if refused := _editor(request, workspace, "change the current version"):
+        return refused
+    if not version.is_current:
+        saved.make_current(request, workspace, version)
+        messages.success(
+            request,
+            f"“{version.name}” is the current version now: you can change it. The others are "
+            "kept as they were.",
+        )
+    return redirect(open_url(workspace))
+
+
+def _inputs(state: dict) -> list[dict]:
+    """The current version's inputs for the Update page: loaded ones, then those waiting."""
+    entries = [
+        (recipe_table(state, entry), entry.get("rows"), entry.get("source_label", ""))
+        for entry in state.get("tables", [])
+    ]
+    entries += [
+        (table, None, table.get("file_name", ""))
+        for table in state.get("waiting") or []
+        if isinstance(table, dict)
+    ]
+    inputs, files = [], {}
+    for index, (table, rows, label) in enumerate(entries):
+        source = table.get("source") if isinstance(table.get("source"), dict) else None
+        kind = source.get("type") if source else ""
+        item = {
+            "index": index,
+            "name": table["name"],
+            "table": table,
+            "rows": rows,
+            "waiting": rows is None,
+            "icon": ICONS.get(kind, "📄"),
+            "kind": kind,
+            "from": describe(source) if source else label,
+            "slots": secret_slots(source) if source else [],
+            "file": None,
+        }
+        if kind in FILE_TYPES:
+            group = files.setdefault(
+                source["file_name"],
+                {"number": len(files), "file_name": source["file_name"], "names": []},
+            )
+            group["names"].append(table["name"])
+            group["waiting"] = group.get("waiting", False) or rows is None
+            item["file"] = group
+        inputs.append(item)
+    return inputs
+
+
+def _stamp(version: WorkspaceVersion) -> str:
+    return f"{version.pk}:{version.saved_at.isoformat() if version.saved_at else ''}"
+
+
+@require_http_methods(["GET", "POST"])
+@company_required(upload=True)
+def workspace_update(request, pk: int):
+    """⟳ Update data: pick the inputs to read again (company data, a database, an API) and
+    the new files; the steps and errors & flags run again on them."""
+    workspace = _own(request, pk)
+    if refused := _editor(request, workspace, "update the data"):
+        return refused
+    version = workspace.current
+    inputs = _inputs(version.state or {})
+    if request.method == "POST":
+        if request.POST.get("stamp") != _stamp(version):
+            logger.info("Workspace %s update refused: changed since the page opened", pk)
+            messages.error(request, "The workspace changed since this page opened: look again.")
+            return redirect("findata:workspace_update", pk=pk)
+        chosen, files, problems = _chosen(request, inputs)
+        if problems:
+            for problem in problems:
+                messages.error(request, problem)
+        elif not chosen:
+            messages.info(request, "Nothing to update: tick Refresh or add a new file.")
+        else:
+            try:
+                summary, warnings = saved.update_data(request, workspace, version, chosen, files)
+            except (saved.UpdateFailed, WorkspaceGone) as error:
+                logger.info("Workspace %s update failed: %s", pk, error)
+                messages.error(request, f"Nothing was changed: {error}")
+            else:
+                messages.success(request, f"Data updated. {summary}")
+                for warning in warnings:
+                    messages.warning(request, warning)
+                return redirect(open_url(workspace))
+        return redirect("findata:workspace_update", pk=pk)
+    groups = {id(item["file"]): item["file"] for item in inputs if item["file"]}
+    return render(
+        request,
+        "findata/workspace_update.html",
+        {
+            "base_template": conf.get("BASE_TEMPLATE"),
+            "company": request.findata_company,
+            "workspace": workspace,
+            "version": version,
+            "inputs": inputs,
+            "files": list(groups.values()),
+            "others": [item for item in inputs if not item["file"]],
+            "stamp": _stamp(version),
+            "back_url": open_url(workspace),
+            "max_mb": core_conf.get("MAX_FILE_MB"),
+        },
+    )
+
+
+def _chosen(request, inputs: list[dict]) -> tuple[list[dict], dict, list[str]]:
+    """(recipe tables to read again, new files by saved file name, problems)."""
+    chosen, files, problems = [], {}, []
+    limit = core_conf.get("MAX_FILE_MB") * 1024 * 1024
+    for item in inputs:
+        group = item["file"]
+        if group is not None:
+            uploaded = request.FILES.get(f"file-{group['number']}")
+            if uploaded is None:
+                continue
+            if uploaded.size > limit:
+                problems.append(f"{uploaded.name} is over {core_conf.get('MAX_FILE_MB')} MB.")
+                continue
+            if group["file_name"] not in files:
+                files[group["file_name"]] = (uploaded.name, uploaded.read())
+            chosen.append(item["table"])
+            continue
+        if not item["kind"] or f"refresh-{item['index']}" not in request.POST:
+            continue
+        values = {
+            slot: request.POST.get(f"secret-{item['index']}-{slot}", "")
+            for slot, _ in item["slots"]
+        }
+        empty = [label for slot, label in item["slots"] if not values[slot].strip()]
+        if empty and item["kind"] != "database":  # a database may have no password
+            problems.append(
+                f"“{item['name']}”: give {', '.join(empty)} (it is never saved), or untick Refresh."
+            )
+            continue
+        chosen.append({**item["table"], "source": fill_secrets(item["table"]["source"], values)})
+    return chosen, files, problems
+
+
+@require_POST
+@company_required(upload=True)
+def workspace_undo(request, pk: int):
+    """↶ Undo last update: the data from before it comes back."""
+    workspace = _own(request, pk)
+    if refused := _editor(request, workspace, "undo the update"):
+        return refused
+    try:
+        saved.undo_update(request, workspace, workspace.current)
+    except (saved.UpdateFailed, WorkspaceGone) as error:
+        logger.info("Workspace %s undo refused: %s", pk, error)
+        messages.error(request, str(error))
+    else:
+        messages.success(request, "The data from before the last update is back.")
+    return redirect(open_url(workspace))

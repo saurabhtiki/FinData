@@ -1,0 +1,68 @@
+{% extends base_template %}
+{% block title %}Update data · {{ workspace.name }}{% endblock %}
+{% block content %}
+{% include "findata/partials/company_tabs.html" %}
+<div class="mx-auto max-w-3xl">
+  <a href="{{ back_url }}" class="btn btn-ghost btn-xs mb-2" title="Back to the workspace without changing anything">← {{ workspace.name }}</a>
+  <h1 class="text-2xl font-semibold tracking-tight">⟳ Update data <span class="text-base font-normal text-base-content/60">· {{ version.name }}</span></h1>
+  <p class="mt-1 text-sm text-base-content/70">Pick what to read again. Each table is read the same way as last time (same sheet, header row and fixes); the steps and errors &amp; flags then run again, and you see before → after, e.g. “Bank statement: 1,200 → 1,260 rows · Flags: 14 → 9”. Anything you leave out keeps its data. <b>↶ Undo last update</b> puts the old data back.</p>
+
+  <form method="post" enctype="multipart/form-data" class="mt-5 space-y-4" x-data="{ busy: false }" @submit="busy = true">
+    {% csrf_token %}
+    <input type="hidden" name="stamp" value="{{ stamp }}">
+
+    {% for group in files %}
+    <fieldset class="rounded-box border border-base-300 bg-base-100 p-4">
+      <legend class="px-1 text-sm font-semibold">📄 {{ group.file_name }}</legend>
+      {% if group.waiting %}
+      <p class="mb-2 text-sm text-base-content/70"><span class="badge badge-warning badge-sm" title="This version has no data for it yet">waiting for data</span> Used for: {{ group.names|join:", " }}. Upload this period's file (any name).</p>
+      {% else %}
+      <p class="mb-2 text-sm text-base-content/70">Used for: {{ group.names|join:", " }}. Upload this period's file (any name), or leave it empty to keep {% if group.names|length > 1 %}their{% else %}its{% endif %} data.</p>
+      {% endif %}
+      <input type="file" name="file-{{ group.number }}" class="file-input w-full" accept=".csv,.txt,.xlsx,.xls,.json,.sqlite,.sqlite3,.db" title="The new copy of {{ group.file_name }}. Leave empty to keep the data you have. Up to {{ max_mb }} MB.">
+    </fieldset>
+    {% endfor %}
+
+    {% for item in others %}
+    <fieldset class="rounded-box border border-base-300 bg-base-100 p-4" x-data="{ on: {% if item.kind %}true{% else %}false{% endif %} }">
+      <legend class="px-1 text-sm font-semibold">{{ item.icon }} {{ item.name }}</legend>
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="min-w-0 flex-1 truncate text-sm text-base-content/70" title="Where it came from last time">from {{ item.from }}</span>
+        {% if item.waiting %}<span class="badge badge-warning badge-sm" title="This version has no data for it yet">waiting for data</span>
+        {% else %}<span class="badge badge-ghost badge-sm" title="Rows it has now">{{ item.rows|default_if_none:0 }} rows</span>{% endif %}
+        {% if item.kind %}
+        <label class="label cursor-pointer gap-2 text-sm" title="Read it again now. Untick to keep the data it has.">
+          <input type="checkbox" name="refresh-{{ item.index }}" class="checkbox checkbox-sm checkbox-primary" x-model="on" checked> Refresh
+        </label>
+        {% endif %}
+      </div>
+      {% if not item.kind %}
+      <p class="mt-2 text-xs text-base-content/60">There is no record of where this table came from, so it can't be read again: it keeps its data. To change it, remove it in the workspace and add it again with the same name.</p>
+      {% elif item.slots %}
+      <div class="mt-3 grid gap-2 sm:grid-cols-2" x-show="on">
+        {% for slot, label in item.slots %}
+        <label class="floating-label">
+          <span>{{ label }}</span>
+          <input type="password" name="secret-{{ item.index }}-{{ slot }}" class="input input-sm w-full" placeholder="{{ label }}" autocomplete="off" :disabled="!on"
+                 title="Used for this update only: passwords and keys are never saved{% if item.kind == 'database' %}. Leave empty if the database has no password{% endif %}">
+        </label>
+        {% endfor %}
+      </div>
+      <p class="mt-1 text-xs text-base-content/60" x-show="on">Never saved: type {% if item.kind == "database" %}the password{% else %}the key{% endif %} each time.</p>
+      {% endif %}
+    </fieldset>
+    {% endfor %}
+
+    {% if not inputs %}
+    <div role="alert" class="alert alert-info alert-soft text-sm">This version has no tables yet. Add data in the workspace first.</div>
+    {% endif %}
+
+    <div class="flex flex-wrap items-center gap-2 pt-2">
+      <button class="btn btn-primary" :disabled="busy" title="Read the picked data, run the steps and errors &amp; flags again, and save. You can undo it.">
+        <span class="loading loading-spinner loading-sm" x-show="busy" x-cloak></span> Update data
+      </button>
+      <a href="{{ back_url }}" class="btn btn-ghost">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

@@ -35,6 +35,18 @@ urlpatterns = [
     path("workspaces/<int:pk>/rename/", workspace_views.workspace_rename, name="workspace_rename"),
     path("workspaces/<int:pk>/delete/", workspace_views.workspace_delete, name="workspace_delete"),
     path("workspaces/<int:pk>/done/", workspace_views.workspace_done, name="workspace_done"),
+    path(
+        "workspaces/<int:pk>/versions/new/",
+        workspace_views.workspace_version_new,
+        name="workspace_version_new",
+    ),
+    path(
+        "workspaces/<int:pk>/versions/<int:number>/current/",
+        workspace_views.workspace_make_current,
+        name="workspace_make_current",
+    ),
+    path("workspaces/<int:pk>/update/", workspace_views.workspace_update, name="workspace_update"),
+    path("workspaces/<int:pk>/undo/", workspace_views.workspace_undo, name="workspace_undo"),
     path("<int:pk>/edits/row/", edit_views.row_form, name="edit_row"),
     path("<int:pk>/edits/delete/", edit_views.delete_rows, name="edit_delete"),
     path("<int:pk>/edits/set/", edit_views.set_column, name="edit_set"),

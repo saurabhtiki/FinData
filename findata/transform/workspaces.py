@@ -20,7 +20,7 @@ It also turns a store into what is saved and back: the input tables go into a Du
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import wraps
 from importlib import import_module
 from pathlib import Path
@@ -33,7 +33,7 @@ from django.shortcuts import redirect
 
 from . import conf
 from .downloads import recipe_dict
-from .engine.workspace import NamedFrame
+from .engine.workspace import NamedFrame, name_key
 from .inputs import blank_source
 from .recipes import RecipeFailed, read
 from .state import TransformStore, registry, space_of, workspace_id_of
@@ -81,6 +81,15 @@ class Opened:
     read_only: str = ""  # why this user can't change it, e.g. "Priya is editing it since 10:40"
     list_url: str = ""
     done_url: str = ""  # "Done editing": frees the lock (shown to the editor only)
+    # Versions (all optional): [{"name": "March", "url": …, "current": False, "here": True}]
+    versions: list = field(default_factory=list)
+    frozen: bool = False  # an older version: read-only until "Make current"
+    current_url: str = ""  # the current version's page (shown on a frozen one)
+    new_version_url: str = ""  # POST name → a new version (editor only)
+    update_url: str = ""  # the "Update data" page (editor of the current version only)
+    undo_url: str = ""  # POST → put back the data from before the last update
+    make_current_url: str = ""  # POST (on a frozen version, for someone who may edit)
+    last_update: str = ""  # e.g. "Bank statement: 1,200 → 1,260 rows · Flags: 14 → 9"
 
 
 def provider():
@@ -158,11 +167,20 @@ def _go(request, url: str) -> HttpResponse:
 
 def state_of(store: TransformStore, tables: list[dict]) -> dict:
     """The JSON part of a saved version: input tables (where each lives in the file and how it
-    was read, secrets left out), steps, rules and Notes for AI."""
+    was read, secrets left out), the inputs still waiting for data (a new version's empty
+    slots, as recipe tables), steps, rules and Notes for AI."""
     with store.lock:
         recipe = recipe_dict(store, keep_secrets=False, outputs=[])
+        expected = {name_key(table.name) for table in store.recipe_tables}
+        loaded = {name_key(name) for name in store.uploads}
+        waiting = [
+            table
+            for table in getattr(store, "workspace_waiting", [])
+            if name_key(table["name"]) in expected and name_key(table["name"]) not in loaded
+        ]
         return {
             "tables": tables,
+            "waiting": waiting,
             "recipe": {key: value for key, value in recipe.items() if key not in ("rules",)},
             "rules": [dict(rule) for rule in store.rules],
             "rule_notes": dict(store.rule_notes),
@@ -170,11 +188,14 @@ def state_of(store: TransformStore, tables: list[dict]) -> dict:
 
 
 def restore(store: TransformStore, frames: dict[str, pd.DataFrame], state: dict) -> None:
-    """Fill the store from a saved version (what `state_of` and `save_tables` wrote)."""
-    steps = []
-    if state.get("recipe", {}).get("steps"):
+    """Fill the store from a saved version (what `state_of` and `save_tables` wrote). Inputs
+    still waiting for data are listed on the page ("This recipe needs these tables")."""
+    steps, expected = [], []
+    waiting = [table for table in state.get("waiting") or [] if isinstance(table, dict)]
+    if state.get("recipe", {}).get("steps") or waiting:
         try:
-            steps = read({**state["recipe"], "outputs": []}).steps
+            pipeline = read({**state.get("recipe", {}), "tables": waiting, "outputs": []})
+            steps, expected = pipeline.steps, pipeline.tables
         except RecipeFailed:
             logger.exception("Saved steps can't be read; the tables open without them")
     with store.lock:
@@ -192,14 +213,15 @@ def restore(store: TransformStore, frames: dict[str, pd.DataFrame], state: dict)
         store.steps = steps
         store.rules = [dict(rule) for rule in state.get("rules", []) if isinstance(rule, dict)]
         store.rule_notes = dict(state.get("rule_notes", {}))
-        store.recipe_tables, store.host = [], None
+        store.recipe_tables, store.host = list(expected), None
+        store.workspace_waiting = waiting
         store.ai_proposal = None
         store.forget_pending()
         store.forget_staged()
         store._run()
 
 
-def _lock_for(path: Path) -> threading.Lock:
+def lock_for(path: Path) -> threading.Lock:
     with _file_locks_guard:
         return _file_locks.setdefault(str(path), threading.Lock())
 
@@ -212,7 +234,7 @@ def save_tables(path: Path, store: TransformStore, saved: dict[str, int]) -> lis
     with store.lock:
         uploads = list(store.uploads.values())
     entries, keep = [], set()
-    with _lock_for(path), duckdb.connect(str(path)) as duck:
+    with lock_for(path), duckdb.connect(str(path)) as duck:
         names = {
             row[0] for row in duck.execute("SELECT table_name FROM duckdb_tables()").fetchall()
         }
@@ -261,6 +283,36 @@ def load_tables(path: Path, state: dict) -> dict[str, pd.DataFrame]:
     if not path.exists():
         return {}
     wanted = [entry["table"] for entry in state.get("tables", []) if entry.get("table")]
-    with _lock_for(path), duckdb.connect(str(path), read_only=True) as duck:
+    with lock_for(path), duckdb.connect(str(path), read_only=True) as duck:
         held = {row[0] for row in duck.execute("SELECT table_name FROM duckdb_tables()").fetchall()}
         return {name: duck.table(name).df() for name in wanted if name in held}
+
+
+def counts_of(store: TransformStore) -> dict:
+    """{"errors": 2, "flags": 14}: rows the Errors & Flags rules find now."""
+    from . import rules
+
+    found = {"errors": 0, "flags": 0}
+    for result in rules.run_all(store):
+        found["errors" if result.rule["kind"] == rules.ERROR else "flags"] += result.count
+    return found
+
+
+def recipe_table(state: dict, entry: dict) -> dict:
+    """A saved input as a recipe table ({"name", "file_name", "columns", "source"}), for
+    reading it again (inputs.read_inputs). Its columns come from the saved recipe."""
+    known = next(
+        (
+            table
+            for table in state.get("recipe", {}).get("tables") or []
+            if name_key(table.get("name", "")) == name_key(entry["name"])
+        ),
+        {},
+    )
+    return {
+        "name": entry["name"],
+        "file_name": known.get("file_name", ""),
+        "sheet_name": known.get("sheet_name"),
+        "columns": known.get("columns", []),
+        "source": entry.get("input_source") or known.get("source"),
+    }

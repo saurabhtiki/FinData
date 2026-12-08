@@ -22,7 +22,9 @@ def two_sides(client):
 
 
 def _setup(page: str, name: str) -> dict:
-    return json.loads(page.split(f'id="rows-{name}" type="application/json">')[1].split("</script>")[0])
+    return json.loads(
+        page.split(f'id="rows-{name}" type="application/json">')[1].split("</script>")[0]
+    )
 
 
 @pytest.mark.django_db
@@ -66,7 +68,11 @@ def test_saving_reconciles_with_replace_rows_and_keeps_blank_keys(two_sides):
     frame = store_of(two_sides).result["recon"].frame
     assert frame["Match key"].tolist() == ["INV12", "INV13", "(blank)", "INV12", "INV13"]
     assert frame["IGST-IGST Status"].tolist() == [
-        "Matched", "Matched", "Unmatched", "Matched", "Matched"
+        "Matched",
+        "Matched",
+        "Unmatched",
+        "Matched",
+        "Matched",
     ]
     step = store_of(two_sides).steps[-1]
     assert step["params"]["replace_values"] == [{"find": "xyz", "replace_with": ""}]

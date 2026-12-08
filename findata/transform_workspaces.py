@@ -8,10 +8,16 @@ it runs (findata.transform.workspaces.gate).
 One person edits at a time: the lock is the editor's browser (a hash of its session) and the
 time of their last click. After LOCK_MINUTES without a click anyone allowed to upload can take
 it. Everyone else, and view-only users, read.
+
+Versions: one is current (editable); older ones are frozen (read-only) until "Make current".
+"+ New version" copies the steps, rules and notes with every input waiting for new data (company
+data, and web APIs that need no key, fill themselves). "Update data" reads chosen inputs again
+the way they were read; the data before it stays in v1.undo.duckdb for "Undo last update".
 """
 
 import hashlib
 import logging
+import os
 import shutil
 from datetime import timedelta
 from pathlib import Path
@@ -23,12 +29,28 @@ from django.utils.formats import date_format
 
 from . import company as companies
 from . import conf
+from .core.loading import UploadRejected
 from .models import Workspace, WorkspaceVersion
-from .transform.workspaces import Opened, WorkspaceGone, load_tables, restore, save_tables, state_of
+from .transform.engine.workspace import NamedFrame, name_key
+from .transform.inputs import FILE_TYPES, InputFailed, read_inputs, secret_slots
+from .transform.recipes import RecipeFailed
+from .transform.state import TransformStore, space_of, version_number_of
+from .transform.workspaces import (
+    Opened,
+    WorkspaceGone,
+    counts_of,
+    load_tables,
+    lock_for,
+    recipe_table,
+    restore,
+    save_tables,
+    state_of,
+)
 
 logger = logging.getLogger(__name__)
 
 LOCK_MINUTES = 30
+FROZEN = "this is an older version, kept as it was (make it current to change it)"
 TOUCH_SECONDS = 30  # the lock's time is written at most this often
 NOT_SET_UP = (
     "Workspaces are not set up on this server: ask the administrator to set "
@@ -51,6 +73,15 @@ def workspace_folder(workspace: Workspace) -> Path:
 
 def version_file(version: WorkspaceVersion) -> Path:
     return workspace_folder(version.workspace) / f"v{version.number}.duckdb"
+
+
+def undo_file(version: WorkspaceVersion) -> Path:
+    """The data from before the last "Update data" (one level)."""
+    return workspace_folder(version.workspace) / f"v{version.number}.undo.duckdb"
+
+
+class UpdateFailed(Exception):
+    """New data could not be read or kept. Shown as it is; nothing was changed."""
 
 
 def user_name(request) -> str:
@@ -101,14 +132,19 @@ def _workspace(request, workspace_id: int) -> Workspace:
 
 
 def open_workspace(request, workspace_id: int, store) -> Opened:
-    """Check the user may open it, take or keep the edit lock, and fill the store from the saved
-    copy when it is new here or someone saved since."""
+    """Check the user may open it, take or keep the edit lock (current version only), and fill
+    the store from the saved copy when it is new here or someone saved since."""
     workspace = _workspace(request, workspace_id)
-    read_only = _lock(request, workspace)
-    version = workspace.current
-    if version is None:  # a workspace always has one; repair rather than fail
-        version = WorkspaceVersion.objects.create(workspace=workspace)
+    current = workspace.current
+    if current is None:  # a workspace always has one; repair rather than fail
+        current = WorkspaceVersion.objects.create(workspace=workspace)
         logger.warning("Workspace %s had no version; made one", workspace.pk)
+    number = version_number_of(space_of(request))
+    version = current if number is None else workspace.versions.filter(number=number).first()
+    if version is None:
+        raise WorkspaceGone(f"“{workspace.name}” has no version {number} any more.")
+    frozen = not version.is_current
+    read_only = FROZEN if frozen else _lock(request, workspace)
     stamp = (version.pk, version.saved_at)
     if getattr(store, "workspace_stamp", None) != stamp:
         frames = load_tables(version_file(version), version.state)
@@ -116,6 +152,8 @@ def open_workspace(request, workspace_id: int, store) -> Opened:
         store.workspace_saved = {name: id(frame) for name, frame in frames.items()}
         store.workspace_stamp = stamp
         logger.info("Workspace %s (%s) opened from its saved copy", workspace.pk, version.name)
+    edits = not read_only
+    may_edit = companies.can_upload(request)
     return Opened(
         id=workspace.pk,
         name=workspace.name,
@@ -123,8 +161,41 @@ def open_workspace(request, workspace_id: int, store) -> Opened:
         saved_at=version.saved_at,
         read_only=read_only,
         list_url=list_url(request),
-        done_url="" if read_only else reverse("findata:workspace_done", args=[workspace.pk]),
+        done_url=reverse("findata:workspace_done", args=[workspace.pk]) if edits else "",
+        versions=[
+            {
+                "name": each.name,
+                "url": open_url(workspace, None if each.is_current else each.number),
+                "current": each.is_current,
+                "here": each.pk == version.pk,
+                "created_at": each.created_at,
+            }
+            for each in workspace.versions.all()
+        ],
+        frozen=frozen,
+        current_url=open_url(workspace) if frozen else "",
+        new_version_url=_url("workspace_version_new", workspace) if edits else "",
+        update_url=_url("workspace_update", workspace) if edits else "",
+        undo_url=_url("workspace_undo", workspace) if edits and version.undo_state else "",
+        make_current_url=(
+            reverse("findata:workspace_make_current", args=[workspace.pk, version.number])
+            if frozen and may_edit
+            else ""
+        ),
+        last_update=version.last_update if edits else "",
     )
+
+
+def open_url(workspace: Workspace, number: int | None = None) -> str:
+    """Transform on the workspace: its current version, or version `number` (frozen)."""
+    from urllib.parse import urlencode
+
+    space = f"w{workspace.pk}" + (f"v{number}" if number else "")
+    return f"{reverse('transform_data:home')}?{urlencode({'space': space})}"
+
+
+def _url(name: str, workspace: Workspace) -> str:
+    return reverse(f"findata:{name}", args=[workspace.pk])
 
 
 def _lock(request, workspace: Workspace) -> str:
@@ -190,6 +261,183 @@ def delete(request, workspace: Workspace) -> None:
 
     registry.discard(request.session.pop(f"{SESSION_KEY}:w{pk}", None))
     logger.info("Workspace %s %r deleted by %s", pk, name, user_name(request))
+
+
+def editor_refusal(request, workspace: Workspace) -> str:
+    """ "" when this browser may change the workspace now (it takes the lock); else why not."""
+    return _lock(request, workspace)
+
+
+def new_version(request, workspace: Workspace, name: str) -> tuple[WorkspaceVersion, list[str]]:
+    """A new current version: the same steps, rules and notes, each input waiting for data.
+    Company data and keyless web APIs are read at once. Returns it and what to tell the user."""
+    current = workspace.current
+    state = (current.state if current else None) or {}
+    waiting = [recipe_table(state, entry) for entry in state.get("tables", [])]
+    waiting += [table for table in state.get("waiting") or [] if isinstance(table, dict)]
+    fresh = {
+        "tables": [],
+        "waiting": waiting,
+        "recipe": {**state.get("recipe", {}), "tables": []},
+        "rules": state.get("rules", []),
+        "rule_notes": state.get("rule_notes", {}),
+    }
+    with transaction.atomic():
+        last = workspace.versions.order_by("-number").values_list("number", flat=True).first()
+        workspace.versions.update(is_current=False)
+        version = WorkspaceVersion.objects.create(
+            workspace=workspace,
+            number=(last or 0) + 1,
+            name=name,
+            is_current=True,
+            state=fresh,
+            saved_at=timezone.now(),
+        )
+    logger.info("Workspace %s: version %r made by %s", workspace.pk, name, user_name(request))
+    told = []
+    by_itself = [
+        table
+        for table in waiting
+        if (table.get("source") or {}).get("type") in ("company", "api")
+        and not secret_slots(table["source"])
+    ]
+    if by_itself:
+        try:
+            summary, warnings = update_data(request, workspace, version, by_itself, {}, undo=False)
+        except UpdateFailed as error:
+            told.append(f"Not filled by itself: {error} Use ⟳ Update data.")
+        else:
+            told += [f"Filled by itself: {summary}", *warnings]
+    return version, told
+
+
+def make_current(request, workspace: Workspace, version: WorkspaceVersion) -> None:
+    with transaction.atomic():
+        workspace.versions.update(is_current=False)
+        WorkspaceVersion.objects.filter(pk=version.pk).update(is_current=True)
+    Workspace.objects.filter(pk=workspace.pk).update(
+        changed_at=timezone.now(), changed_by=user_name(request)
+    )
+    logger.info(
+        "Workspace %s: %r made current by %s", workspace.pk, version.name, user_name(request)
+    )
+
+
+def update_data(
+    request,
+    workspace: Workspace,
+    version: WorkspaceVersion,
+    tables: list[dict],
+    files: dict[str, tuple[str, bytes]],
+    undo: bool = True,
+) -> tuple[str, list[str]]:
+    """Read `tables` (recipe tables, secrets filled in) again, put them in the version, run
+    the steps and rules again and save. Returns the summary ("Bank statement: 1,200 → 1,260
+    rows · Flags: 14 → 9") and warnings. undo: keep the data before it for "Undo last update".
+    Raises UpdateFailed (nothing changed) when an input can't be read."""
+    state = version.state or {}
+    path = version_file(version)
+    recipe = {**state.get("recipe", {}), "tables": tables, "steps": [], "outputs": []}
+    reader, work = TransformStore(), TransformStore()
+    try:
+        try:
+            result = read_inputs(reader, recipe, files, request)
+        except (InputFailed, RecipeFailed, UploadRejected) as error:
+            logger.info("Workspace %s update refused: %s", workspace.pk, error)
+            raise UpdateFailed(str(error)) from error
+        restore(work, load_tables(path, state), state)
+        before = counts_of(work)
+        rows_before = {name_key(n): len(t.frame) for n, t in work.uploads.items()}
+        with work.lock:
+            for name, frame in result.tables.items():
+                held = next((n for n in work.uploads if name_key(n) == name_key(name)), None)
+                table = next(t for t in tables if name_key(t["name"]) == name_key(name))
+                source = result.sources[name]
+                label = _label(table, source, files, work.uploads[held] if held else None)
+                work.uploads[held or name] = NamedFrame(
+                    name=held or name,
+                    frame=frame,
+                    origin="upload",
+                    source_label=label,
+                    input_source=source,
+                )
+            work._run()
+        after = counts_of(work)
+        parts = [
+            f"{name}: {_rows(rows_before.get(name_key(name)))} → {len(frame):,} rows"
+            for name, frame in result.tables.items()
+        ]
+        if work.rules:
+            parts += [
+                f"{label}: {before[key]:,} → {after[key]:,}"
+                for key, label in (("errors", "Errors"), ("flags", "Flags"))
+            ]
+        summary = " · ".join(parts)
+        warnings = [*result.problems, *result.notes]
+        if work.failed is not None:
+            warnings.append(f"Step {work.failed.index + 1} stops now: {work.failed.message}")
+        if undo:
+            undo_path = undo_file(version)
+            with lock_for(path):
+                if path.exists():
+                    shutil.copyfile(path, undo_path)
+                else:
+                    undo_path.unlink(missing_ok=True)
+        saved = save_tables(path, work, {})
+        version.undo_state = state if undo else None
+        version.last_update = summary[:500]
+        version.state = state_of(work, saved)
+        version.saved_at = timezone.now()
+        version.save(update_fields=["state", "saved_at", "undo_state", "last_update"])
+    finally:
+        reader.close()
+        work.close()
+    Workspace.objects.filter(pk=workspace.pk).update(
+        changed_at=version.saved_at, changed_by=user_name(request)
+    )
+    logger.info("Workspace %s (%s) updated: %s", workspace.pk, version.name, summary)
+    return summary, warnings
+
+
+def _rows(count: int | None) -> str:
+    return "waiting" if count is None else f"{count:,}"
+
+
+def _label(table: dict, source: dict, files: dict, held) -> str:
+    """The table's "from …" label: a file's new name; else what it had."""
+    if source.get("type") in FILE_TYPES and source.get("file_name") in files:
+        new_name = files[source["file_name"]][0]
+        part = source.get("part") or source.get("table") or ""
+        return f"{new_name} - {part}" if part else new_name
+    if held is not None:
+        return held.source_label
+    return table.get("file_name") or table["name"]
+
+
+def undo_update(request, workspace: Workspace, version: WorkspaceVersion) -> None:
+    """Put back the data from before the last update. Steps, rules and notes stay as now."""
+    old = version.undo_state
+    if not old:
+        raise UpdateFailed("There is no update to undo.")
+    path, undo_path = version_file(version), undo_file(version)
+    with lock_for(path):
+        if undo_path.exists():
+            os.replace(undo_path, path)
+        else:  # there was no data before the update
+            path.unlink(missing_ok=True)
+    version.state = {
+        **(version.state or {}),
+        "tables": old.get("tables", []),
+        "waiting": old.get("waiting", []),
+    }
+    version.undo_state = None
+    version.last_update = ""
+    version.saved_at = timezone.now()
+    version.save(update_fields=["state", "saved_at", "undo_state", "last_update"])
+    Workspace.objects.filter(pk=workspace.pk).update(
+        changed_at=version.saved_at, changed_by=user_name(request)
+    )
+    logger.info("Workspace %s (%s): last update undone", workspace.pk, version.name)
 
 
 def release(request, workspace: Workspace) -> bool:
