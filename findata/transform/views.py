@@ -102,7 +102,6 @@ def home(request):
         "recipe_needs": downloads.recipe_needs(store) if store else [],
         "ai_on": bool(conf.get("AI_PROVIDERS")),
         "host": store.host if store else None,
-        "reconcile": downloads.reconcile_cards(store, current.name) if current else None,
     }
     if current is not None:
         table = _preview_table(request, current)
@@ -111,6 +110,7 @@ def home(request):
             return table.csv_response()
         if request.headers.get("HX-Target") == TABLE_ID:
             return render(request, "transform_data/partials/preview_table.html", context)
+        context["reconcile"] = downloads.reconcile_cards(store, current.name)
     return render(request, "transform_data/home.html", context)
 
 
@@ -1316,7 +1316,7 @@ def reconcile_download(request):
         messages.error(request, "Your data was cleared. Upload it again.")
         return _home()
     step = request.GET.get("step", "")
-    if not step.isdigit():
+    if not step.isdecimal():
         logger.info("Reconciliation download refused: bad step %r", step)
         messages.error(
             request, "That isn't a step number. Show the reconciled table and try again."

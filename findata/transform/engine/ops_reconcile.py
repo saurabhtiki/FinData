@@ -16,9 +16,11 @@ and a Difference (and, row by row, the row it matched on the other side).
 """
 
 import logging
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NoReturn
 
 import numpy as np
 import pandas as pd
@@ -48,6 +50,7 @@ BLANK_KEY = "(blank)"
 #: each part by default, so two different keys can't run together into one.
 KEY_JOINER = " | "
 #: Room for float noise, so 0.1 + 0.2 still matches 0.3 at a tolerance of 0.
+_KEY_SEPARATOR = "\x1f"  # inside the matching only (a "|" or space could be kept in a key)
 _EPSILON = 1e-9
 _DECIMALS = 6
 
@@ -106,10 +109,16 @@ def tolerance_of(params: dict) -> float:
     if value in (None, ""):
         return 0.0
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError) as error:
         logger.warning("Reconcile tolerance %r is not a number.", value)
         raise InvalidStepParamsError(f"Tolerance needs a number, but got '{value}'.") from error
+    if not math.isfinite(number):
+        logger.warning("Reconcile tolerance %r is not a finite number.", value)
+        raise InvalidStepParamsError(
+            f"Tolerance needs an ordinary number such as 1, not '{value}'."
+        )
+    return number
 
 
 # --------------------------------------------------------------------------------------
@@ -144,17 +153,36 @@ def key_cleaner(params: dict) -> Callable[[str], str]:
     return clean
 
 
+def _number_text(value) -> str:
+    """12 / 12.0 -> "12", 12.5 -> "12.5"."""
+    if isinstance(value, (int, np.integer)):
+        return str(int(value))
+    number = float(value)
+    return str(int(number)) if number.is_integer() else str(value)
+
+
+def _value_text(value) -> str:
+    """One cell of a mixed (text) key column: a number read from Excel loses its ".0" too,
+    so 12.0 next to "INV-7" still matches 12, not 120."""
+    if pd.api.types.is_scalar(value) and pd.isna(value):
+        return ""
+    if isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(
+        value, (bool, np.bool_)
+    ):
+        return _number_text(value)
+    return str(value)
+
+
 def _as_text(series: pd.Series) -> pd.Series:
     """A key column as plain text ("" for a blank); a whole number loses its ".0"."""
-    if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
-
-        def number_text(value) -> str:
-            if pd.isna(value):
-                return ""
-            number = float(value)
-            return str(int(number)) if number.is_integer() else str(value)
-
-        return series.map(number_text).astype(object)
+    if pd.api.types.is_bool_dtype(series):
+        return series.astype("string").fillna("").astype(object)
+    if pd.api.types.is_numeric_dtype(series):
+        return series.map(lambda value: "" if pd.isna(value) else _number_text(value)).astype(
+            object
+        )
+    if series.dtype == object:
+        return series.map(_value_text).astype(object)
     return series.astype("string").fillna("").astype(object)
 
 
@@ -174,9 +202,13 @@ def build_keys(
     for part in parts:
         blank &= part.eq("")
     keys = parts[0].copy()
-    for part in parts[1:]:
-        keys = keys + KEY_JOINER + part
+    for part in parts[1:]:  # a separator no key text can hold; shown as " | "
+        keys = keys + _KEY_SEPARATOR + part
     return keys, blank
+
+
+def shown_key(key: str) -> str:
+    return key.replace(_KEY_SEPARATOR, KEY_JOINER)
 
 
 # --------------------------------------------------------------------------------------
@@ -230,7 +262,10 @@ def _match_by_total(
     difference = left_totals.reindex(every_key, fill_value=0.0) - right_totals.reindex(
         every_key, fill_value=0.0
     )
-    matched_keys = set(difference.index[difference.abs() <= tolerance + _EPSILON])
+    # Rounded first, so totals that differ only by float noise (1e-8 on 10 crore) match.
+    close = difference.index[difference.round(_DECIMALS).abs() <= tolerance + _EPSILON]
+    # A key on one side only never matches, even when its total is 0 or within tolerance.
+    matched_keys = set(close.intersection(left_totals.index.intersection(right_totals.index)))
 
     def side(keys, blank, values, sign) -> _SideResult:
         matched = keys.isin(matched_keys).to_numpy() & ~blank.to_numpy()
@@ -278,7 +313,9 @@ def _match_row_by_row(
             for index, right_position in enumerate(right_positions):
                 if used[index]:
                     continue
-                gap = abs(left_amounts[left_position] - right_amounts[right_position])
+                gap = round(
+                    abs(left_amounts[left_position] - right_amounts[right_position]), _DECIMALS
+                )
                 if gap <= tolerance + _EPSILON:
                     used[index] = True
                     left_partner[left_position] = right_position
@@ -308,7 +345,7 @@ def _match_row_by_row(
 def _side_frame(
     frame: pd.DataFrame, side: str, prefix: str, keys: pd.Series, blank: pd.Series
 ) -> pd.DataFrame:
-    shown_keys = keys.where(~blank, BLANK_KEY)
+    shown_keys = keys.map(shown_key).where(~blank, BLANK_KEY)
     head = pd.DataFrame(
         {
             SIDE_COLUMN: side,
@@ -328,7 +365,7 @@ def _many_to_many_warning(left_keys, left_blank, right_keys, right_blank) -> lis
     if both.empty:
         return []
     return [
-        f"{len(both):,} key(s) have more than one row on both sides, such as '{both[0]}'. "
+        f"{len(both):,} key(s) have more than one row on both sides, such as '{shown_key(both[0])}'. "
         f"Total per key adds them up; Row by row pairs them top to bottom."
     ]
 
@@ -351,6 +388,7 @@ def apply_reconcile(frames_by_role: dict, params: dict) -> tuple[pd.DataFrame, l
     left = frames_by_role.get("left")
     right = frames_by_role.get("right")
     if not isinstance(left, pd.DataFrame) or not isinstance(right, pd.DataFrame):
+        logger.warning("Reconcile run without both tables")
         raise InvalidStepParamsError("Reconcile needs a Left table and a Right table.")
 
     key_pairs = read_pairs(params, "key_pairs")
@@ -426,18 +464,21 @@ def describe_reconcile(step: dict) -> str:
     )
 
 
+def _refuse(message: str) -> NoReturn:
+    logger.info("Reconcile settings refused: %s", message)
+    raise InvalidStepParamsError(message)
+
+
 def _check_pairs(pairs, what: str, example: str, columns_by_role: dict) -> None:
     if not pairs:
-        raise InvalidStepParamsError(f"Add at least one pair of {what}, such as {example}.")
+        _refuse(f"Add at least one pair of {what}, such as {example}.")
     for number, (left, right) in enumerate(pairs, start=1):
         if not left.strip() or not right.strip():
-            raise InvalidStepParamsError(
-                f"{what.capitalize()}, pair {number}: pick a column on both sides."
-            )
+            _refuse(f"{what.capitalize()}, pair {number}: pick a column on both sides.")
         for role, column in (("left", left), ("right", right)):
             held = columns_by_role.get(role)
             if held is not None and column not in held:
-                raise InvalidStepParamsError(
+                _refuse(
                     f"The {role.capitalize()} table has no column '{column}' "
                     f"({what}, pair {number})."
                 )
@@ -452,9 +493,9 @@ def validate_reconcile(columns_by_role: dict, params: dict) -> None:
         read_pairs(params, "amount_pairs"), "columns to reconcile", "IGST ↔ IGST", columns_by_role
     )
     if str(params.get("method") or METHOD_SUM) not in METHODS:
-        raise InvalidStepParamsError(f"Pick a method: {' or '.join(METHODS)}.")
+        _refuse(f"Pick a method: {' or '.join(METHODS)}.")
     if tolerance_of(params) < 0:
-        raise InvalidStepParamsError("Tolerance can't be negative. Use 0 for an exact match.")
+        _refuse("Tolerance can't be negative. Use 0 for an exact match.")
 
 
 def required_reconcile(params: dict) -> dict[str, list[str]]:

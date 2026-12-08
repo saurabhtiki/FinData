@@ -207,3 +207,26 @@ def test_too_many_rows_for_excel_is_a_plain_error(monkeypatch):
     params = {"amount_pairs": [{"left": "A", "right": "A"}], "method": "Total per key"}
     with pytest.raises(TransformExportError, match="too many rows"):
         build_reconcile_workbook(result, params)
+
+
+def test_a_source_column_named_like_an_added_one_is_kept_apart():
+    result = pd.DataFrame(
+        {
+            "Side": ["Left"],
+            "Row no.": [1],
+            "Match key": ["A"],
+            "L: Row no.": ["R-7"],
+            "L: Amt": [5.0],
+            "R: Amt": [None],
+            "Amt-Amt Status": ["Unmatched"],
+        }
+    )
+    left = side_rows(result, "Amt-Amt", "Left", matched=False)
+    assert list(left.columns) == ["Row no.", "Match key", "Row no. (Left)", "Amt", "Amt-Amt Status"]
+
+
+@pytest.mark.django_db
+def test_a_unicode_digit_step_is_a_plain_refusal(reconciled):
+    response = reconciled.get("/transform/reconcile/download/?step=%C2%B2", follow=True)
+    assert response.status_code == 200
+    assert "step number" in response.content.decode()

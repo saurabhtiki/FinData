@@ -41,7 +41,11 @@ def _status(result: pd.DataFrame, side: str, label: str = "IGST-IGST") -> list[s
 @pytest.fixture
 def books() -> pd.DataFrame:
     return pd.DataFrame(
-        {"Invoice No": ["Inv-12", "INV 13", "A/14"], "IGST": ["100", "50", "30"], "Party": ["X", "Y", "Z"]},
+        {
+            "Invoice No": ["Inv-12", "INV 13", "A/14"],
+            "IGST": ["100", "50", "30"],
+            "Party": ["X", "Y", "Z"],
+        },
         dtype="string",
     )
 
@@ -79,7 +83,13 @@ class TestKeys:
         assert clean("XYZ Ltd.") == "XYZLIMITED"
 
     def test_a_replacement_is_plain_text_not_a_pattern(self):
-        clean = key_cleaner(_params(ignore_special=False, ignore_case=False, replace_values=[{"find": "a.b", "replace_with": r"\1"}]))
+        clean = key_cleaner(
+            _params(
+                ignore_special=False,
+                ignore_case=False,
+                replace_values=[{"find": "a.b", "replace_with": r"\1"}],
+            )
+        )
         assert clean("a.b axb") == r"\1 axb"
 
     def test_inv_dash_12_matches_inv12(self):
@@ -187,7 +197,11 @@ class TestBlanksAndWarnings:
             result, warnings = _run(left, right, method=method)
             assert result["Match key"].tolist() == ["(blank)", "(blank)", "A", "(blank)", "A"]
             assert result["IGST-IGST Status"].tolist() == [
-                "Unmatched", "Unmatched", "Matched", "Unmatched", "Matched"
+                "Unmatched",
+                "Unmatched",
+                "Matched",
+                "Unmatched",
+                "Matched",
             ]
             assert any("2 Left row(s) and 1 Right row(s) have no key" in w for w in warnings)
 
@@ -202,11 +216,18 @@ class TestBlanksAndWarnings:
         right = pd.DataFrame({"Inv Number": ["A", "B"], "IGST": ["0", "1000"]})
         result, warnings = _run(left, right)
         assert set(result["IGST-IGST Status"]) == {"Matched"}
-        assert any("Left column 'IGST' has 1 value(s) that aren't numbers" in w and '"N/A"' in w for w in warnings)
+        assert any(
+            "Left column 'IGST' has 1 value(s) that aren't numbers" in w and '"N/A"' in w
+            for w in warnings
+        )
 
     def test_empty_tables_give_an_empty_answer(self):
-        left = pd.DataFrame({"Invoice No": pd.Series([], dtype="string"), "IGST": pd.Series([], dtype="string")})
-        right = pd.DataFrame({"Inv Number": pd.Series([], dtype="string"), "IGST": pd.Series([], dtype="string")})
+        left = pd.DataFrame(
+            {"Invoice No": pd.Series([], dtype="string"), "IGST": pd.Series([], dtype="string")}
+        )
+        right = pd.DataFrame(
+            {"Inv Number": pd.Series([], dtype="string"), "IGST": pd.Series([], dtype="string")}
+        )
         result, _ = _run(left, right)
         assert result.empty and "IGST-IGST Status" in result.columns
 
@@ -243,8 +264,14 @@ class TestChecks:
             ({"key_pairs": []}, "pair of key columns"),
             ({"amount_pairs": []}, "pair of columns to reconcile"),
             ({"key_pairs": [{"left": "Invoice No", "right": ""}]}, "pick a column on both sides"),
-            ({"amount_pairs": [{"left": "GST", "right": "IGST"}]}, "Left table has no column 'GST'"),
-            ({"key_pairs": [{"left": "Invoice No", "right": "Inv"}]}, "Right table has no column 'Inv'"),
+            (
+                {"amount_pairs": [{"left": "GST", "right": "IGST"}]},
+                "Left table has no column 'GST'",
+            ),
+            (
+                {"key_pairs": [{"left": "Invoice No", "right": "Inv"}]},
+                "Right table has no column 'Inv'",
+            ),
             ({"tolerance": -1}, "can't be negative"),
             ({"method": "magic"}, "Pick a method"),
         ],
@@ -270,3 +297,54 @@ class TestChecks:
     def test_registered_in_combine_and_kept_out_of_ask_ai(self):
         spec = OPERATION_REGISTRY["reconcile"]
         assert spec.category == CATEGORY_COMBINE and not spec.ai_ready
+
+
+# ---------- review fixes ----------
+
+
+def test_a_key_on_one_side_only_never_matches_even_at_zero():
+    left = pd.DataFrame({"Invoice No": ["INV9", "INV1"], "IGST": [0.0, 0.5]})
+    right = pd.DataFrame({"Inv Number": ["INV2"], "IGST": [0.0]})
+    result, _ = _run(left, right, tolerance=1)
+    assert _status(result, "Left") == ["Unmatched", "Unmatched"]
+    assert _status(result, "Right") == ["Unmatched"]
+
+
+def test_float_noise_on_big_totals_still_matches():
+    left = pd.DataFrame({"Invoice No": ["K"], "IGST": [100000000.1]})
+    right = pd.DataFrame({"Inv Number": ["K", "K"], "IGST": [99999999.9, 0.2]})
+    result, _ = _run(left, right)
+    assert _status(result, "Left") == ["Matched"]
+    # Row by row: one row each, the Right one carrying float noise from an earlier sum
+    noisy = pd.DataFrame({"Inv Number": ["K"], "IGST": [99999999.9 + 0.2]})
+    result, _ = _run(left, noisy, method=METHOD_ROW)
+    assert _status(result, "Left") == ["Matched"]
+
+
+def test_whole_numbers_in_a_text_column_lose_the_dot_zero():
+    left = pd.DataFrame(
+        {"Invoice No": pd.Series(["INV-7", 12.0], dtype=object), "IGST": [1.0, 5.0]}
+    )
+    right = pd.DataFrame({"Inv Number": ["INV7", "120", "12"], "IGST": [1.0, 5.0, 5.0]})
+    result, _ = _run(left, right)
+    assert result.loc[result["Side"] == "Left", "Match key"].tolist() == ["INV7", "12"]
+    assert _status(result, "Right") == ["Matched", "Unmatched", "Matched"]
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_a_tolerance_that_is_not_an_ordinary_number_is_refused(value):
+    with pytest.raises(InvalidStepParamsError, match="ordinary number"):
+        validate_reconcile({}, _params(tolerance=value))
+
+
+def test_a_kept_bar_in_keys_cannot_join_two_keys_into_one():
+    params = {
+        "key_pairs": [{"left": "A", "right": "A"}, {"left": "B", "right": "B"}],
+        "amount_pairs": [{"left": "V", "right": "V"}],
+        "ignore_special": False,
+    }
+    left = pd.DataFrame({"A": ["x | y"], "B": ["z"], "V": [1.0]})
+    right = pd.DataFrame({"A": ["x"], "B": ["y | z"], "V": [1.0]})
+    result, _ = apply_reconcile({"left": left, "right": right}, params)
+    assert result["V-V Status"].tolist() == ["Unmatched", "Unmatched"]
+    assert result["Match key"].tolist() == ["X | Y | Z", "X | Y | Z"]  # shown the same, kept apart

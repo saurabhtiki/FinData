@@ -67,7 +67,12 @@ def side_rows(result: pd.DataFrame, label: str, side: str, matched: bool) -> pd.
     pair = [f"{label}{suffix}" for suffix in _PAIR_SUFFIXES if f"{label}{suffix}" in result]
     picked = [column for column in (ROW_COLUMN, KEY_COLUMN) if column in result] + own + pair
     out = rows[picked].reset_index(drop=True)
-    return out.rename(columns={column: str(column)[len(prefix) :] for column in own})
+    added = {ROW_COLUMN, KEY_COLUMN, *pair}
+    names = {}
+    for column in own:  # "L: Row no." can't become a second "Row no.": it is "Row no. (Left)"
+        name = str(column)[len(prefix) :]
+        names[column] = f"{name} ({side})" if name in added else name
+    return out.rename(columns=names)
 
 
 def _sheet_name(label: str, suffix: str) -> str:
