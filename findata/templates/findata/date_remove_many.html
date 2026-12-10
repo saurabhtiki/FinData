@@ -1,0 +1,25 @@
+{% extends base_template %}
+{% load humanize %}
+{% block title %}Remove {{ days|length }} date{{ days|length|pluralize }} · {{ dataset.name }}{% endblock %}
+{% block content %}
+<a href="{{ back }}" class="btn btn-ghost btn-sm mb-3">← Dates</a>
+<div class="mx-auto max-w-xl">
+  <h1 class="text-2xl font-semibold tracking-tight">Remove {{ days|length }} date{{ days|length|pluralize }} from {{ dataset.name }}?</h1>
+  {% if empty %}
+    <div role="alert" class="alert alert-warning alert-soft my-4"><span>{{ dataset.name }} has no rows for {% for day in empty %}{{ day|date:"d-m-Y" }}{% if not forloop.last %}, {% endif %}{% endfor %}. Go back and tick only loaded dates.</span></div>
+  {% else %}
+    <p class="mb-4 text-sm text-base-content/70">All <strong>{{ total|intcomma }}</strong> row{{ total|pluralize }} of these As-of dates {{ total|pluralize:"is,are" }} removed, all together or none at all. Other dates stay as they are. History shows it as one line, and one Undo puts every date back.</p>
+  {% endif %}
+  <ul class="mb-4 max-h-80 divide-y divide-base-300 overflow-y-auto rounded-box border border-base-300 text-sm">
+    {% for row in days %}<li class="flex justify-between px-3 py-1.5"><span>{{ row.day|date:"d-m-Y" }}</span><span class="tabular-nums text-base-content/70">{{ row.rows|intcomma }} row{{ row.rows|pluralize }}</span></li>{% endfor %}
+  </ul>
+  {% if not empty %}
+    <form method="post" x-data="{ busy: false }" @submit="busy = true">{% csrf_token %}
+      <input type="hidden" name="confirmed" value="yes">
+      {% for row in days %}<input type="hidden" name="day" value="{{ row.iso }}">{% endfor %}
+      <a href="{{ back }}" class="btn btn-ghost" title="Go back without removing anything">Keep them</a>
+      <button class="btn btn-error" :disabled="busy" title="Remove every row of the {{ days|length }} date{{ days|length|pluralize }} listed above"><span x-show="busy" class="loading loading-spinner loading-sm"></span>Remove {{ total|intcomma }} row{{ total|pluralize }}</button>
+    </form>
+  {% endif %}
+</div>
+{% endblock %}

@@ -214,7 +214,7 @@
     <li>Uploading a date that already exists <strong>replaces</strong> that date. Other dates are left alone.</li>
   </ol>
   <p class="ex">Example: you uploaded receivables for 31-03. On 1-04 you notice an error and upload 31-03 again. The old 31-03 is replaced; 28-02 and 31-01 stay untouched.</p>
-  <p>Press <strong>See the dates loaded</strong> to open a calendar of the dates you have. From there you can <strong>remove one date</strong>.</p>
+  <p>Press <strong>See the dates loaded</strong> to open a calendar of the dates you have. From there you can <strong>remove one date</strong>, or tick several (or <b>Tick all on this page</b>) and press <b class="btn">Delete ticked</b>. You see the dates and row counts first; all of them go together, or none. History shows one line, e.g. “Removed 3 dates (12-01-2026, 13-01-2026, 14-01-2026)”, and one <b>Undo</b> puts every date back.</p>
   <h3>Expected dates</h3>
   <p>Tell FinData when a report should come, so missing dates turn red and the upload screen suggests the next date. Set it when you create the dataset (pick Kind = Periodic report), in the editor later, or with the <b class="btn">Expected: …</b> button on the dates page. It never changes data.</p>
   <table>
@@ -322,7 +322,8 @@
   <ol class="steps">
     <li>Tick the datasets, e.g. <code>☑ Payments · Transaction · 120 rows</code>, then <b class="btn">Load</b>. Each loads as a table with the same name and the column names you know (“Invoice No”, “Amount”).</li>
     <li>A dataset marked <b>0 rows yet</b> loads as an empty table with all its columns: build a recipe now, it reads the rows when it runs later.</li>
-    <li>A periodic report loads every as-of date, with an <b>As of</b> column. Add a Filter step to keep one date.</li>
+    <li>A periodic report loads with an <b>As of</b> column. Its <b>Dates to bring</b> box picks which dates: <b>All dates</b>, <b>Month-ends</b>, <b>Month-ends + latest</b> or <b>Latest date only</b>. A month-end is the last loaded date of each month (28-03 if 31-03 isn't loaded); a month still running is left out of Month-ends. Example, daily data up to 10-12: Month-ends = Jan…Nov (11 dates), + latest = 12 dates. The choice is kept with the table, so ⟳ Update data and recipes use it again, and “latest” moves on by itself. Only the rows read count towards the row limit.</li>
+    <li>If a dataset has its own column called “As of” (or two columns with one name), the second is called <b>As of 2</b> (<b>Amount 2</b>, …).</li>
     <li>Advanced: <b>write your own SELECT</b> over the datasets by name, e.g. <code>SELECT "Invoice No", Amount FROM Payments WHERE Amount &gt; 1000</code>. Put names with spaces in double quotes. The result loads as a table called <code>query</code>. Only one SELECT on this company's datasets is allowed (nothing can be changed, no files).</li>
   </ol>
   <p class="ex">Tick Payments, upload the bank statement, then Reconcile two tables: Payments ↔ bank.</p>

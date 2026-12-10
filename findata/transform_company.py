@@ -9,7 +9,9 @@ TRANSFORM_DATA = {
 
 Company data is read-only, from the current company's schema only, over Django's own
 database connection (nothing to type). Columns are the dataset's own, named by their labels;
-a periodic report also gives "As of" (every date), a dataset with Row ID gives "Row ID".
+a periodic report also gives "As of" (every date, or only month-ends / the latest date:
+read(..., dates=...)), a dataset with Row ID gives "Row ID". A dataset's own column whose
+name is taken (a column called "As of", a second "Amount") becomes "As of 2", "Amount 2".
 The user's own SELECT reads the datasets by name, checked by the rules' SQL guard (one SELECT,
 only this company's datasets, no files) and stopped after DB_QUERY_SECONDS.
 """
@@ -23,11 +25,13 @@ import pandas as pd
 from findata.core.loading import UploadRejected
 from findata.transform.company_data import DatasetGone
 
+from . import periods
 from .company import current_company
 from .models import ROW_ID, Dataset
 from .rules import sources, sqlguard
 from .schema_builder import AS_OF, row_count
 from .transform import conf as transform_conf
+from .upload import loaded_dates
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +46,8 @@ def scope(request) -> str:
 
 
 def datasets(request) -> list[dict]:
-    """The current company's datasets to tick: [{"name", "kind", "rows"}]."""
+    """The current company's datasets to tick: [{"name", "kind", "rows", "has_dates"}]
+    (has_dates: a periodic report, so read() can bring only some of its As-of dates)."""
     company = current_company(request)
     if company is None:
         return []
@@ -51,6 +56,7 @@ def datasets(request) -> list[dict]:
             "name": dataset.name,
             "kind": dataset.get_kind_display(),
             "rows": row_count(dataset) or 0,
+            "has_dates": dataset.is_snapshot,
         }
         for dataset in Dataset.objects.filter(company_key=company.key).order_by("name")
     ]
@@ -64,8 +70,9 @@ def _company(request):
     return company
 
 
-def _checked_count(dataset: Dataset, max_rows: int) -> int:
-    count = row_count(dataset) or 0
+def _checked_count(dataset: Dataset, max_rows: int, count: int | None = None) -> int:
+    """The rows that will be read (`count`, or the whole dataset); refused past max_rows."""
+    count = (row_count(dataset) or 0) if count is None else count
     if count > max_rows:
         logger.info("Company data refused: %s has %s rows", dataset.name, count)
         raise UploadRejected(
@@ -77,18 +84,16 @@ def _checked_count(dataset: Dataset, max_rows: int) -> int:
 
 def _labels(dataset: Dataset) -> dict[str, str]:
     """{stored column name: the label the user knows}, e.g. {"invoice_no": "Invoice No"}.
-    Each name is used once: a second "Amount" (or a column called "As of" beside the as-of
-    date) keeps its stored name, e.g. "amount_2"."""
+    Each name is used once, capitals ignored: a second "Amount" is "Amount 2", a column
+    called "As of" beside the as-of date is "As of 2", then "As of 3" …"""
     wanted = {ROW_ID: ROW_ID_LABEL, AS_OF: AS_OF_LABEL}
     wanted.update({column.name: column.label for column in dataset.columns.all()})
     labels, taken = {}, set()
     for stored, _ in sources.own_columns(dataset):
-        label = wanted.get(stored) or stored
-        if label.casefold() in taken:
-            label = stored
-        base, number = label, 2
-        while label.casefold() in taken:  # the stored name is taken too: "total_2", "total_3" …
-            label, number = f"{base}_{number}", number + 1
+        base = wanted.get(stored) or stored
+        label, number = base, 2
+        while label.casefold() in taken:  # "Amount 2", "Amount 3" …
+            label, number = f"{base} {number}", number + 1
         labels[stored] = label
         taken.add(label.casefold())
     return labels
@@ -102,8 +107,29 @@ def _connect(rows: int):
     return duck
 
 
-def read(request, name: str, max_rows: int) -> pd.DataFrame:
-    """The rows of the current company's dataset `name` (an empty one gives its columns)."""
+def _days(dataset: Dataset, dates: str) -> tuple[list | None, int | None]:
+    """(the As-of dates to read, their rows) for a periodic report and a `dates` choice;
+    (None, None) = every row. Raises UploadRejected for a choice that isn't one."""
+    if dates not in periods.DATE_PICKS:
+        logger.info("Company data refused: dates choice %r", str(dates)[:30])
+        raise UploadRejected(f"“{dataset.name}”: pick which dates to bring again.")
+    if dates == periods.ALL_DATES or not dataset.is_snapshot:
+        return None, None
+    counts = dict(loaded_dates(dataset))
+    days = periods.pick_dates(counts, dates)
+    if counts and not days:  # e.g. Month-ends while only the running month is loaded
+        logger.info("Company data refused: no %s in %s", dates, dataset.name)
+        raise UploadRejected(
+            f"“{dataset.name}” has no finished month yet, so no month-end to bring. "
+            "Pick “Month-ends + latest” or “Latest date only”."
+        )
+    return days, sum(counts[day] for day in days)
+
+
+def read(request, name: str, max_rows: int, dates: str = periods.ALL_DATES) -> pd.DataFrame:
+    """The rows of the current company's dataset `name` (an empty one gives its columns).
+    `dates` (a periodic report): "all", "month_ends", "month_ends_latest" or "latest"
+    (periods.pick_dates); only those rows are read and counted against max_rows."""
     company = _company(request)
     dataset = Dataset.objects.filter(company_key=company.key, name__iexact=name).first()
     if dataset is None:
@@ -111,10 +137,11 @@ def read(request, name: str, max_rows: int) -> pd.DataFrame:
         raise DatasetGone(
             f"“{name}” is no longer a dataset in {company.name} — pick another table for it."
         )
-    count = _checked_count(dataset, max_rows)
+    days, wanted = _days(dataset, dates)
+    count = _checked_count(dataset, max_rows, wanted)
     duck = _connect(count)
     try:
-        sources._load_table(duck, dataset, required=False)
+        sources._load_table(duck, dataset, required=False, days=days)
         frame = duck.execute(f"SELECT * FROM t{dataset.pk}").df()
     except sources.RuleError as error:
         raise UploadRejected(str(error)) from error

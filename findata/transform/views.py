@@ -799,6 +799,7 @@ def company_list(request):
         "datasets": found,
         "as_name": request.GET.get("as_name", "").strip(),
         "can_query": company_data.can_query(),
+        "date_picks": company_data.DATE_PICKS.items(),
     }
     return render(request, "transform_data/partials/company_tables.html", context)
 
@@ -807,7 +808,8 @@ def company_list(request):
 def company_load(request):
     """Load the ticked datasets, and the result of the user's own SELECT (`query`, a table
     called "query"). `as_name` (one dataset): load it under that name, to stand in for a
-    recipe's table that is gone."""
+    recipe's table that is gone. `dates:<name>` (a periodic report): which As-of dates to
+    bring, e.g. "month_ends" (default "all")."""
     switched_off = _source_switched_off(request, "company")
     if switched_off:
         return switched_off
@@ -824,9 +826,18 @@ def company_load(request):
     if as_name and len(picked) > 1:
         logger.info("Company data load refused: several datasets for %s", as_name)
         return _source_error(request, f"Pick one dataset to use as “{as_name}”.")
+    dates = {name: request.POST.get(f"dates:{name}") or company_data.ALL_DATES for name in picked}
+    odd = [name for name, choice in dates.items() if choice not in company_data.DATE_PICKS]
+    if odd:
+        logger.info("Company data load refused: dates choice for %s", odd[0])
+        return _source_error(request, f"Pick which dates of “{odd[0]}” to bring again.")
     try:
         frames = [
-            (as_name or name, company_data.source_of(name), company_data.read(request, name))
+            (
+                as_name or name,
+                company_data.source_of(name, dates[name]),
+                company_data.read(request, name, dates[name]),
+            )
             for name in picked
         ]
         if select:

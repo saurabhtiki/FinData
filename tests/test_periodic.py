@@ -310,7 +310,7 @@ def test_remove_a_date_and_undo_it(acme, report):
         Upload.REMOVE_DATE, 3, "Removed 31-03-2026",
     )  # fmt: skip
     history = acme.get(f"/findata/{report.id}/history/").content.decode()
-    assert "Removed 31-03-2026" in history and "Remove a date" in history
+    assert "Removed 31-03-2026" in history and "Remove dates" in history
     acme.post(f"/findata/uploads/{removal.id}/undo/")
     assert len(saved()) == 5
 

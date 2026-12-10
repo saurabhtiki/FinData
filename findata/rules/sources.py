@@ -131,8 +131,11 @@ def key_expression(dataset: Dataset, alias: str = "") -> str:
     return f"concat_ws('{KEY_SEPARATOR}', {parts})"
 
 
-def _read_rows(dataset: Dataset, names: list[str], required: bool = True) -> list[tuple]:
-    """The saved rows. A linked dataset (required=False) with nothing saved yet has no rows."""
+def _read_rows(
+    dataset: Dataset, names: list[str], required: bool = True, days: list | None = None
+) -> list[tuple]:
+    """The saved rows. A linked dataset (required=False) with nothing saved yet has no rows.
+    `days` (a periodic report): only the rows of these As-of dates."""
     if not table_exists(dataset.schema, dataset.table_name):
         if not required:
             logger.info("Rule data: linked %s has no rows yet, read as empty", dataset.name)
@@ -144,9 +147,13 @@ def _read_rows(dataset: Dataset, names: list[str], required: bool = True) -> lis
         sql.SQL(", ").join(sql.Identifier(name) for name in names),
         sql.Identifier(dataset.schema, dataset.table_name),
     )
+    params = None
+    if days is not None:
+        query = sql.SQL("{} WHERE {} = ANY(%s)").format(query, sql.Identifier(AS_OF))
+        params = (list(days),)
     pg_connection.ensure_connection()
     with pg_connection.cursor() as cursor:
-        cursor.execute(query.as_string(pg_connection.connection))
+        cursor.execute(query.as_string(pg_connection.connection), params)
         rows = cursor.fetchmany(limit + 1)
     if len(rows) > limit:
         logger.warning("Rule data: %s has more than %s rows", dataset.name, limit)
@@ -156,9 +163,11 @@ def _read_rows(dataset: Dataset, names: list[str], required: bool = True) -> lis
     return rows
 
 
-def _load_table(duck: duckdb.DuckDBPyConnection, dataset: Dataset, required: bool = True) -> int:
+def _load_table(
+    duck: duckdb.DuckDBPyConnection, dataset: Dataset, required: bool = True, days=None
+) -> int:
     columns = own_columns(dataset)
-    rows = _read_rows(dataset, [name for name, _ in columns], required)
+    rows = _read_rows(dataset, [name for name, _ in columns], required, days)
     table = f"t{dataset.pk}"
     ddl = ", ".join(f"{quote(name)} {kind}" for name, kind in columns)
     duck.execute(f"CREATE TABLE {table} ({ddl})")

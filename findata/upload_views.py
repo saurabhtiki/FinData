@@ -1045,6 +1045,56 @@ def how_often(request, pk: int):
 
 @require_http_methods(["GET", "POST"])
 @company_required(upload=True)
+def remove_dates(request, pk: int):
+    """The dates ticked on the Dates page (POST day=…&day=…): a confirm page, then, with
+    confirmed=yes, all of them removed at once, kept as one upload so one Undo puts them all
+    back. POST both times: hundreds of ticked dates don't fit in a web address."""
+    dataset = _own_dataset(request, pk)
+    if not dataset.is_snapshot:
+        raise Http404("Only periodic reports have As-of dates.")
+    back = reverse("findata:dates", args=[dataset.id])
+    picked = request.POST.getlist("day") or request.GET.getlist("day")
+    try:
+        days = sorted({date.fromisoformat(text) for text in picked})
+    except ValueError:
+        logger.warning("Remove dates refused for %s: a bad date in %r", dataset.name, picked[:5])
+        messages.error(request, "One of the ticked dates could not be read. Tick them again.")
+        return redirect(back)
+    if not days:
+        logger.info("Remove dates refused for %s: none ticked", dataset.name)
+        messages.error(request, "Tick at least one date to remove.")
+        return redirect(back)
+    if request.POST.get("confirmed") == "yes":
+        started = timezone.now()
+        try:
+            upload = uploads.remove_dates(dataset, days, _user(request))
+        except uploads.UploadProblems as error:
+            for item in error.problems:
+                messages.error(request, item["text"])
+            return redirect(back)
+        what = f"{days[0]:%d-%m-%Y}" if len(days) == 1 else f"{len(days)} dates"
+        messages.success(
+            request,
+            f"Removed {what} from {dataset.name} ({upload.deleted:,} rows). "
+            "Undo it from History if this was a mistake (one Undo puts every date back).",
+        )
+        _rules_message(request, upload, started)
+        return redirect(back)
+    counts = dict(uploads.loaded_dates(dataset))
+    rows = [{"day": day, "iso": day.isoformat(), "rows": counts.get(day, 0)} for day in days]
+    context = {
+        "company": request.findata_company,
+        "dataset": dataset,
+        "days": rows,
+        "total": sum(row["rows"] for row in rows),
+        "empty": [row["day"] for row in rows if not row["rows"]],
+        "back": back,
+    }
+    return _page(request, "findata/date_remove_many.html", context)
+
+
+@require_http_methods(["GET", "POST"])
+@company_required(upload=True)
 def remove_date(request, pk: int, day: str):
     dataset = _own_dataset(request, pk)
     try:

@@ -173,3 +173,42 @@ def describe(schedule: dict) -> str:
     if every > 1:
         text += f" (from {_start(schedule):%d-%m-%Y})"
     return text
+
+
+# ---------- which loaded dates to bring into Transform (company data) ----------
+
+ALL_DATES, MONTH_ENDS, MONTH_ENDS_LATEST, LATEST = (
+    "all", "month_ends", "month_ends_latest", "latest",
+)  # fmt: skip
+DATE_PICKS = {
+    ALL_DATES: "All dates",
+    MONTH_ENDS: "Month-ends",
+    MONTH_ENDS_LATEST: "Month-ends + latest",
+    LATEST: "Latest date only",
+}
+
+
+def pick_dates(loaded, mode: str) -> list[date]:
+    """The loaded As-of dates to bring, oldest first. A month-end is the LAST LOADED date of
+    each month (28-03 when 31-03 isn't loaded). The latest month counts only when it is
+    finished: its latest date is the calendar month-end (else it is still running).
+    Daily data up to 10-12-2026: month_ends = 31-01 … 30-11 (11 dates),
+    month_ends_latest = those + 10-12 (12), latest = [10-12]. Raises ValueError for a mode
+    that isn't one of DATE_PICKS."""
+    if mode not in DATE_PICKS:
+        raise ValueError(f"Unknown dates choice: {mode!r}")
+    days = sorted(set(loaded))
+    if mode == ALL_DATES or not days:
+        return days
+    newest = days[-1]
+    if mode == LATEST:
+        return [newest]
+    last_of_month = {}
+    for day in days:
+        last_of_month[(day.year, day.month)] = day  # sorted: the last one wins
+    picked = list(last_of_month.values())
+    if picked[-1] != _month_end(picked[-1]):
+        picked.pop()  # the newest month is still running
+    if mode == MONTH_ENDS_LATEST and newest not in picked:
+        picked.append(newest)
+    return picked

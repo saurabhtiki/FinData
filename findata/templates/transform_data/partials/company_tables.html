@@ -15,7 +15,7 @@
   <ul class="max-h-56 space-y-1 overflow-y-auto">
     {% for dataset in datasets %}
     <li>
-      <label class="flex cursor-pointer items-center gap-2 rounded-field px-1 py-0.5 text-sm hover:bg-base-200" title="{{ dataset.kind }}: {{ dataset.rows|intcomma }} row{{ dataset.rows|pluralize }}{% if dataset.kind == 'Periodic report' %}, every as-of date (an “As of” column tells them apart){% endif %}">
+      <label class="flex cursor-pointer items-center gap-2 rounded-field px-1 py-0.5 text-sm hover:bg-base-200" title="{{ dataset.kind }}: {{ dataset.rows|intcomma }} row{{ dataset.rows|pluralize }}{% if dataset.has_dates %}, the As-of dates picked below (an “As of” column tells them apart){% endif %}">
         <input type="{% if as_name %}radio{% else %}checkbox{% endif %}" name="datasets" value="{{ dataset.name }}" class="{% if as_name %}radio radio-xs{% else %}checkbox checkbox-xs{% endif %}">
         <span class="truncate">{{ dataset.name }}</span>
         <span class="badge badge-ghost badge-xs shrink-0">{{ dataset.kind }}</span>
@@ -25,6 +25,14 @@
         <span class="ml-auto shrink-0 text-xs text-warning" title="Nothing saved yet. It loads as an empty table with all its columns: useful to build a recipe now; the recipe reads the rows when it runs later.">0 rows yet</span>
         {% endif %}
       </label>
+      {% if dataset.has_dates %}
+      <label class="ml-6 flex items-center gap-2 text-xs text-base-content/70">Dates to bring
+        <select name="dates:{{ dataset.name }}" class="select select-xs w-auto"
+                title="Which As-of dates of {{ dataset.name }} to read. Month-end = the last loaded date of each month; a month still running is left out. Latest = the newest loaded date, worked out again on every ⟳ Update data or recipe run.">
+          {% for value, text in date_picks %}<option value="{{ value }}">{{ text }}</option>{% endfor %}
+        </select>
+      </label>
+      {% endif %}
     </li>
     {% endfor %}
   </ul>

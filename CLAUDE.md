@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 22 done: Transform tabs (Load & transform · Column descriptions · Relationships · Errors & flags); descriptions and parent → child links kept in workspace + recipe, company data fills them. Next: Phase 23 plan.
+Phase 23 done: report dates (Delete ticked dates, one Undo; Dates to bring: all / month-ends / + latest / latest; clashing names "As of 2"). Next: Phase 24 plan (AI assistant).

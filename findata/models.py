@@ -222,7 +222,7 @@ class Upload(models.Model):
         (ADD_UPDATE, "Add / update"),
         (FULL_REFRESH, "Full refresh"),
         (DATES, "Replace dates"),
-        (REMOVE_DATE, "Remove a date"),
+        (REMOVE_DATE, "Remove dates"),
         (EDITS, "Screen edits"),
     ]
     MODE_HELP = {
@@ -232,7 +232,7 @@ class Upload(models.Model):
         "deleted. Use it when the file has everything, e.g. a full ledger list.",
         DATES: "Each As-of date in the upload is replaced: rows of that date not in your file are "
         "removed. Other dates are not touched.",
-        REMOVE_DATE: "Every row of one As-of date was removed.",
+        REMOVE_DATE: "Every row of the chosen As-of date(s) was removed.",
         EDITS: "Rows added, changed or deleted on the Data screen. Only those rows change.",
     }
 

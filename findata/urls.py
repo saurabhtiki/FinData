@@ -63,6 +63,7 @@ urlpatterns = [
     path("<int:pk>/history/", upload_views.history, name="history"),
     path("<int:pk>/dates/", upload_views.dates, name="dates"),
     path("<int:pk>/dates/how-often/", upload_views.how_often, name="dates_how_often"),
+    path("<int:pk>/dates/remove/", upload_views.remove_dates, name="dates_remove"),
     path("<int:pk>/dates/<str:day>/remove/", upload_views.remove_date, name="date_remove"),
     path("<int:pk>/upload/database/", db_views.pull, name="upload_pull"),
     path("<int:pk>/upload/database/tables/", db_views.server_tables, name="upload_tables"),

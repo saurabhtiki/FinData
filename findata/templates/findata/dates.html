@@ -60,5 +60,20 @@
 </div>
 
 <h2 class="mb-2 text-lg font-semibold">All dates</h2>
-<div x-data>{% include "findata/partials/dates_table.html" %}</div>
+<div x-data="{ ticked: [], onPage() { return [...$root.querySelectorAll('input[name=day_tick]')].map(box => box.value) } }">
+  {% if can_upload %}
+    <form method="post" action="{% url 'findata:dates_remove' dataset.id %}" class="mb-2 flex min-h-8 flex-wrap items-center gap-2">{% csrf_token %}
+      <button type="button" class="btn btn-ghost btn-xs" title="Tick every date shown on this page" @click="ticked = [...new Set([...ticked, ...onPage()])]">Tick all on this page</button>
+      <template x-if="ticked.length">
+        <span class="flex items-center gap-2">
+          <span class="text-sm font-medium" x-text="ticked.length + ' date' + (ticked.length === 1 ? '' : 's') + ' ticked'"></span>
+          <template x-for="day in ticked" :key="day"><input type="hidden" name="day" :value="day"></template>
+          <button class="btn btn-error btn-soft btn-xs" title="Remove every row of the ticked dates (you see the list and confirm first; one Undo in History puts them all back)">Delete ticked</button>
+          <button type="button" class="btn btn-ghost btn-xs" title="Untick every date" @click="ticked = []">Clear</button>
+        </span>
+      </template>
+    </form>
+  {% endif %}
+  {% include "findata/partials/dates_table.html" %}
+</div>
 {% endblock %}

@@ -1376,37 +1376,66 @@ def picked_date(text: str | None) -> date | None:
 
 
 def remove_date(dataset: Dataset, day: date, user: str) -> Upload:
-    """Remove every row of one As-of date. It is kept as an upload (mode "Remove a date") with
-    a change log, so the history shows it and Undo puts the rows back."""
+    """Remove every row of one As-of date (see remove_dates)."""
+    return remove_dates(dataset, [day], user)
+
+
+def removed_name(days: list[date]) -> str:
+    """The History name of a removal: "Removed 31-03-2026", or
+    "Removed 3 dates (12-01-2026, 13-01-2026, 14-01-2026)"; past 5 dates, "… and 7 more"."""
+    shown = [day.strftime("%d-%m-%Y") for day in days]
+    if len(shown) == 1:
+        return f"Removed {shown[0]}"
+    listed = ", ".join(shown[:5]) + (f" … and {len(shown) - 5} more" if len(shown) > 5 else "")
+    return f"Removed {len(shown)} dates ({listed})"
+
+
+def remove_dates(dataset: Dataset, days: list[date], user: str) -> Upload:
+    """Remove every row of the given As-of dates, all or nothing. It is kept as ONE upload
+    (mode "Remove dates") with a change log, so History shows one line and one Undo puts
+    every date back."""
+    days = sorted(set(days))
+    if not days:
+        logger.warning("Removing dates from %s refused: none ticked", dataset.name)
+        raise UploadProblems([problem("Tick at least one date to remove.")])
     state = TableState.of(dataset)
     keys = [AS_OF_SPEC] + state.match_keys
-    shown = day.strftime("%d-%m-%Y")
-    same_day = sql.SQL("{} = %s").format(sql.Identifier("t", AS_OF))
+    name = removed_name(days)
+    on_days = sql.SQL("{} = ANY(%s)").format(sql.Identifier("t", AS_OF))
     try:
         with transaction.atomic():
             _lock(dataset)
             _ensure_changes_table(dataset)
-            rows = rows_on(dataset, day)
-            if not rows:
-                logger.warning("Removing %s from %s refused: no rows", shown, dataset.name)
-                raise UploadProblems([problem(f"{dataset.name} has no rows for {shown}.")])
+            counts = dict(loaded_dates(dataset))
+            empty = [day.strftime("%d-%m-%Y") for day in days if not counts.get(day)]
+            if empty:
+                logger.warning("Removing dates from %s refused: no rows on %s", dataset.name, empty)
+                raise UploadProblems(
+                    [
+                        problem(
+                            f"{dataset.name} has no rows for {', '.join(empty)}. Nothing was removed."
+                        )
+                    ]
+                )
+            rows = sum(counts[day] for day in days)
             previous = latest_done(dataset)
             upload = Upload.objects.create(
                 dataset=dataset,
                 user=user,
-                file_name=f"Removed {shown}",
+                file_name=name[:255],
                 mode=Upload.REMOVE_DATE,
                 status=Upload.DONE,
-                as_of_date=day,
+                as_of_date=days[0] if len(days) == 1 else None,
                 deleted=rows,
                 existing=rows,
                 dates=[
                     {
                         **dict.fromkeys(("added", "changed"), 0),
                         "date": day.isoformat(),
-                        "deleted": rows,
-                        "existing": rows,
+                        "deleted": counts[day],
+                        "existing": counts[day],
                     }
+                    for day in days
                 ],
                 base_upload_id=previous.id if previous else None,
                 definition_at=dataset.updated_at,
@@ -1415,22 +1444,24 @@ def remove_date(dataset: Dataset, day: date, user: str) -> Upload:
             _run(
                 sql.SQL(
                     "INSERT INTO {changes} (upload_id, dataset_id, action, key, old, new) "
-                    "SELECT %s, %s, 'deleted', {key}, to_jsonb(t), NULL FROM {target} t WHERE {day}"
+                    "SELECT %s, %s, 'deleted', {key}, to_jsonb(t), NULL FROM {target} t "
+                    "WHERE {days}"
                 ).format(
                     changes=_ident(dataset, CHANGES),
                     key=_json(keys, "t"),
                     target=state.ident,
-                    day=same_day,
+                    days=on_days,
                 ),
-                (upload.id, dataset.id, day),
+                (upload.id, dataset.id, days),
             )
-            _run(sql.SQL("DELETE FROM {} t WHERE {}").format(state.ident, same_day), (day,))
+            _run(sql.SQL("DELETE FROM {} t WHERE {}").format(state.ident, on_days), (days,))
     except IntegrityError as error:
-        logger.warning("Removing %s from %s refused: %s", shown, dataset.name, error)
+        logger.warning("%s from %s refused: %s", name, dataset.name, error)
+        which = "These dates" if len(days) > 1 else days[0].strftime("%d-%m-%Y")
         raise UploadProblems(
-            [problem(f"{shown} can't be removed: other data still uses these rows.")]
+            [problem(f"{which} can't be removed: other data still uses these rows.")]
         ) from error
-    logger.info("Removed %s (%s rows) from %s by %s", shown, rows, dataset.name, user)
+    logger.info("%s (%s rows) from %s by %s", name, rows, dataset.name, user)
     run_after_change(dataset, upload)
     return upload
 

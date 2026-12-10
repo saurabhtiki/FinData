@@ -158,7 +158,7 @@ def test_company_column_names_are_never_the_same(monkeypatch):
         "own_columns",
         lambda _: [("amount", "decimal"), ("total", "decimal")],
     )
-    assert transform_company._labels(dataset) == {"amount": "Total", "total": "total_2"}
+    assert transform_company._labels(dataset) == {"amount": "Total", "total": "Total 2"}
 
 
 def test_company_data_too_big_for_the_user_is_refused():

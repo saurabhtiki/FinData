@@ -12,6 +12,7 @@ Every uploaded table keeps an `input_source` (a plain dict, saved in the recipe'
     api:      {"type": "api", "url": "https://…", "method": "GET", "headers": "Name: value",
                "body": "", "rows_at": "", "part": "", "odd_values": {}}
     company:  {"type": "company", "dataset": "Payments", "odd_values": {}}  (company_data.py)
+              ("dates": "month_ends" when only some As-of dates of a periodic report are read)
               or {"type": "company", "select": "SELECT … FROM Payments", "odd_values": {}}
 
 `part` is the Excel sheet or the JSON list ("" for a CSV or a single list). `odd_values` holds
@@ -48,6 +49,7 @@ from findata.core.loading import (
     load_rows,
     preview_file,
 )
+from findata.periods import DATE_PICKS
 
 from . import conf
 
@@ -174,7 +176,9 @@ def describe(source: dict) -> str:
     if kind == "company":
         if source.get("select"):
             return "a SELECT over company data"
-        return f"{source['dataset']} (company data)"
+        dates = source.get("dates")
+        which = f", {DATE_PICKS.get(dates, dates).lower()}" if dates else ""
+        return f"{source['dataset']} (company data{which})"
     return "unknown source"
 
 

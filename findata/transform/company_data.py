@@ -7,9 +7,13 @@ A host turns it on with a module path, and "company" in SOURCES:
 The module gives two functions:
 
     datasets(request) -> [{"name": "Payments", "kind": "Transaction", "rows": 120}, …]
+        Add "has_dates": True for a dataset with As-of dates (a periodic report): the page
+        then asks which dates to bring (DATE_PICKS).
     read(request, name: str, max_rows: int) -> pandas DataFrame
         The rows, column names as the user knows them ("Invoice No"). Raises DatasetGone when
         there is no such dataset now, or UploadRejected with a message shown as it is.
+        It is also called with dates="month_ends" (or another DATE_PICKS key but "all") when
+        the user picked some dates only; "all" is never passed, so an older read() still works.
     query(request, select: str, max_rows: int) -> pandas DataFrame      (optional)
         The result of the user's own SELECT over the datasets by name, e.g.
         SELECT "Invoice No", Amount FROM Payments WHERE Amount > 1000. Same errors.
@@ -21,13 +25,15 @@ The module gives two functions:
         dataset's rows. When both tables are loaded, the link is added on the Relationships tab.
 
 A table read this way remembers {"type": "company", "dataset": "Payments"} (or "select": the
-SQL) for its recipe; a replay reads it again, in whatever company is open then.
+SQL; "dates": "month_ends" when not all dates) for its recipe; a replay reads it again, in
+whatever company is open then, with the same dates choice ("latest" moves on by itself).
 """
 
 import logging
 from importlib import import_module
 
 from findata.core.loading import UploadRejected
+from findata.periods import ALL_DATES, DATE_PICKS
 
 from . import conf
 
@@ -61,9 +67,13 @@ def can_query() -> bool:
     return hasattr(provider(), "query")
 
 
-def source_of(name: str) -> dict:
-    """What a recipe keeps for a table read from the dataset `name`."""
-    return {"type": SOURCE_TYPE, "dataset": name, "odd_values": {}}
+def source_of(name: str, dates: str = ALL_DATES) -> dict:
+    """What a recipe keeps for a table read from the dataset `name` ("dates": which As-of
+    dates, kept only when not all of them)."""
+    source = {"type": SOURCE_TYPE, "dataset": name, "odd_values": {}}
+    if dates != ALL_DATES:
+        source["dates"] = dates
+    return source
 
 
 def query_source(select: str) -> dict:
@@ -72,8 +82,13 @@ def query_source(select: str) -> dict:
 
 
 def label_of(source: dict) -> str:
-    """The table's source label: "company: Payments", or "company: SQL" for a SELECT."""
-    return f"{LABEL_PREFIX} {'SQL' if source.get('select') else source['dataset']}"
+    """The table's source label: "company: Payments", "company: Stock (month-ends)", or
+    "company: SQL" for a SELECT."""
+    if source.get("select"):
+        return f"{LABEL_PREFIX} SQL"
+    dates = source.get("dates") or ALL_DATES
+    shown = f" ({DATE_PICKS.get(dates, dates).lower()})" if dates != ALL_DATES else ""
+    return f"{LABEL_PREFIX} {source['dataset']}{shown}"
 
 
 def _host():
@@ -84,9 +99,13 @@ def _host():
     return host
 
 
-def read(request, name: str):
-    """The dataset's rows, at most DB_MAX_ROWS. Raises DatasetGone / UploadRejected."""
-    return _host().read(request, name, conf.get("DB_MAX_ROWS"))
+def read(request, name: str, dates: str = ALL_DATES):
+    """The dataset's rows, at most DB_MAX_ROWS (`dates`: which As-of dates, see DATE_PICKS).
+    Raises DatasetGone / UploadRejected."""
+    host = _host()
+    if dates == ALL_DATES:
+        return host.read(request, name, conf.get("DB_MAX_ROWS"))
+    return host.read(request, name, conf.get("DB_MAX_ROWS"), dates=dates)
 
 
 def query(request, select: str):
@@ -136,4 +155,4 @@ def read_source(request, source: dict):
     """Read a recipe's company table again: the dataset by name, or the SELECT."""
     if source.get("select"):
         return query(request, source["select"])
-    return read(request, source["dataset"])
+    return read(request, source["dataset"], source.get("dates") or ALL_DATES)

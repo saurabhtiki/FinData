@@ -5,6 +5,7 @@
   <td {% dt_cell row "when" "whitespace-nowrap" %}>{{ row.when|date:"d-m-Y H:i"|default:"—" }}</td>
   <td class="whitespace-nowrap text-right">
     {% if can_upload %}
+      <input type="checkbox" name="day_tick" value="{{ row.iso }}" x-model="ticked" class="checkbox checkbox-xs align-middle" aria-label="Tick {{ row.date|date:'d-m-Y' }}" title="Tick {{ row.date|date:'d-m-Y' }} to delete it together with other ticked dates">
       <a class="btn btn-ghost btn-xs" href="{% url 'findata:upload' dataset.id %}?as_of={{ row.iso }}" title="Upload a corrected file for {{ row.date|date:'d-m-Y' }}: it replaces this date">Replace</a>
       <a class="btn btn-ghost btn-xs text-error" href="{% url 'findata:date_remove' dataset.id row.iso %}" title="Remove every row of {{ row.date|date:'d-m-Y' }} (you can undo it from History)">Remove</a>
     {% endif %}
