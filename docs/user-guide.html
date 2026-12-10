@@ -375,6 +375,11 @@
     <li><b>How was this calculated?</b>: the query, so you can check it.</li>
   </ul>
   <p>Follow-ups build on the answer before: “Sales by region” → “only for April” → “make it a pie”.</p>
+  <p>Not sure what to ask? An empty chat suggests questions made from the workspace's own columns, e.g. “Top 5 Customer by total Amount”. Click one to put it in the box.</p>
+  <h3>📝 Notes for the AI</h3>
+  <p>Tell the AI what it should know about this workspace. Press <b class="btn">📝 Notes for the AI</b>, type, and <b>Save</b>. The notes are saved with the workspace, so everyone who asks about it uses them; the button shows <b>on</b> when there are notes, and the box shows who last changed them.</p>
+  <p class="ex">“Amounts are in ₹ lakhs. The financial year starts on 1 April. ‘Sales’ means the Net Amount column. Leave out rows where Status is Cancelled.”</p>
+  <p>Up to 2,000 characters. The AI's own rules come first: notes can't make it change anything.</p>
   <h3>What the AI sees, and what it can't do</h3>
   <ul>
     <li>It sees the table and column names, your <b>column descriptions</b> and <b>relationships</b>, the last 10 messages, and up to 50 rows of each answer. Never the whole tables.</li>
@@ -400,6 +405,7 @@
     <tr><td>"🧊 Frozen"</td><td>An older version. Go to the current version, or press Make current to change this one.</td></tr>
     <tr><td>"The AI could not write a query that works"</td><td>Ask in another way, or name the columns, e.g. “total of Sales by Region”. Adding column descriptions helps.</td></tr>
     <tr><td>"Set up the AI first" / the key is wrong</td><td>Click ⚙ Settings on the Ask AI page, paste the key again and pick a model.</td></tr>
+    <tr><td>"Keep the notes under 2,000 characters"</td><td>Shorten the 📝 Notes for the AI: keep only what the AI needs, e.g. units, the financial year, which column means what.</td></tr>
     <tr><td>"Too many points for a chart"</td><td>Ask for fewer groups, e.g. by month instead of by day. The rows are shown as a table.</td></tr>
     <tr><td>"Workspaces are not set up"</td><td>Ask your administrator to set FINDATA["WORKSPACE_DIR"].</td></tr>
   </table>

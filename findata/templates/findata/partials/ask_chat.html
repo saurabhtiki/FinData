@@ -58,12 +58,14 @@ folded), a problem if the last question failed, and the question box. Redrawn wh
   {% if has_tables and ai_settings and not problem %}
   <div class="rounded-box border border-dashed border-base-300 p-6 text-center text-sm text-base-content/70">
     <p class="font-medium text-base-content">Ask a question about {{ workspace.name }}'s tables.</p>
+    {% if suggestions %}
     <p class="mt-1">For example:</p>
-    <div class="mt-2 flex flex-wrap justify-center gap-2">
-      <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box" @click="$dispatch('ask-example', 'Which customer had the highest sales?')">Which customer had the highest sales?</button>
-      <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box" @click="$dispatch('ask-example', 'Chart of the total amount by month')">Chart of the total amount by month</button>
-      <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box" @click="$dispatch('ask-example', 'How many rows have a blank date?')">How many rows have a blank date?</button>
+    <div class="mt-2 flex flex-wrap justify-center gap-2" data-suggestions>
+      {% for suggestion in suggestions %}
+      <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box (made from this workspace's columns)" data-question="{{ suggestion }}" @click="$dispatch('ask-example', $el.dataset.question)">{{ suggestion }}</button>
+      {% endfor %}
     </div>
+    {% endif %}
   </div>
   {% endif %}
   {% endfor %}
@@ -93,7 +95,7 @@ folded), a problem if the last question failed, and the question box. Redrawn wh
     <div class="card-body gap-2 p-3">
       <label for="ask-question" class="sr-only">Your question</label>
       <textarea id="ask-question" x-ref="question" name="question" rows="2" maxlength="{{ max_question }}" class="textarea w-full"
-        placeholder="e.g. Which customer had the highest sales in March?"
+        placeholder="{% if suggestions %}e.g. {{ suggestions.0 }}{% else %}Ask a question in plain words{% endif %}"
         title="Ask in plain words. Enter sends; Shift+Enter starts a new line."
         @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); if (!busy) $el.form.requestSubmit() }"
         {% if not ai_settings or not has_tables %}disabled{% endif %}>{{ question }}</textarea>

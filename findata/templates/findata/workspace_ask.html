@@ -12,8 +12,12 @@ New chat; ⚙ Settings is the one AI setup shared with Transform and Errors & fl
       <h1 class="text-2xl font-semibold tracking-tight">✨ Ask AI</h1>
       <p class="mt-1 text-sm text-base-content/70">Asking about: <span class="font-medium text-base-content">{{ workspace.name }}</span>{% if version %} · <span title="The current version: its tables as Transform shows them, after your steps">{{ version }}</span>{% endif %}</p>
     </div>
-    <button type="button" class="btn btn-ghost btn-sm" onclick="ask_settings_dialog.showModal()"
-      title="Pick the AI provider, paste the key, test the connection and pick a model">⚙ Settings</button>
+    <div class="flex gap-1">
+      <button type="button" class="btn btn-ghost btn-sm" onclick="ask_notes_dialog.showModal()"
+        title="Notes the AI reads before every question about this workspace, e.g. 'Amounts are in lakhs'">📝 Notes for the AI {% include "findata/partials/ask_notes_on.html" with on=workspace.ai_notes %}</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="ask_settings_dialog.showModal()"
+        title="Pick the AI provider, paste the key, test the connection and pick a model">⚙ Settings</button>
+    </div>
   </div>
 
   <p class="mb-4 rounded-box bg-base-200 px-3 py-2 text-xs text-base-content/70">
@@ -33,6 +37,14 @@ New chat; ⚙ Settings is the one AI setup shared with Transform and Errors & fl
   <script src="{% static 'findata/ask_chart.js' %}"></script>
   {% include "findata/partials/ask_chat.html" %}
 </div>
+
+<dialog id="ask_notes_dialog" class="modal">
+  <div class="modal-box max-w-xl">
+    <form method="dialog" class="absolute right-3 top-3"><button class="btn btn-ghost btn-sm btn-square" title="Close" aria-label="Close">✕</button></form>
+    {% include "findata/partials/ask_notes.html" with notes=workspace.ai_notes changed_by=workspace.ai_notes_by %}
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
 
 <dialog id="ask_settings_dialog" class="modal"{% if not ai_settings %} x-data x-init="$el.showModal()"{% endif %}>
   <div class="modal-box max-w-xl">

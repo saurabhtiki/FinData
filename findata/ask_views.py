@@ -1,6 +1,7 @@
 """Ask AI about a workspace (Phase 24): the chat page, Ask, New chat, and each answer's table
 (sort, search, pages, CSV) or chart (drawn in the browser by static/findata/ask_chart.js). Anyone who can open the company's workspaces may ask: asking never
-changes data and never takes the edit lock. The logic is in findata.ask."""
+changes data and never takes the edit lock. The logic is in findata.ask.
+Phase 25: 📝 Notes for the AI, saved with the workspace; anyone who may ask may edit them."""
 
 import logging
 from datetime import date, datetime
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 PAGE = "findata/workspace_ask.html"
 CHAT = "findata/partials/ask_chat.html"
 TABLE = "findata/partials/ask_table.html"
+NOTES = "findata/partials/ask_notes.html"
 
 
 def _own(request, pk: int) -> Workspace:
@@ -70,6 +72,9 @@ def _context(request, workspace: Workspace, **extra) -> dict:
         "rows_to_ai": ask.ROWS_TO_AI,
         "max_rows": ask.MAX_ROWS,
         "max_question": ask.MAX_QUESTION,
+        "suggestions": getattr(store, "ask_suggestions", []),
+        "notes_url": reverse("findata:workspace_ask_notes", args=[workspace.pk]),
+        "max_notes": ask.MAX_NOTES,
         **extra,
     }
 
@@ -89,7 +94,7 @@ def workspace_ask_question(request, pk: int):
     question = " ".join(request.POST.get("question", "").split())
     settings, store, problem, sql = _ai_settings(request), None, "", ""
     if not question:
-        problem = "Type a question, e.g. “Which customer had the highest sales in March?”"
+        problem = "Type a question in the box first."
     elif len(question) > ask.MAX_QUESTION:
         problem = f"Keep the question under {ask.MAX_QUESTION:,} characters."
     elif settings is None:
@@ -103,6 +108,7 @@ def workspace_ask_question(request, pk: int):
                 question,
                 transform_conf.get("AI_TIMEOUT"),
                 transform_conf.get("AI_CHAT_MESSAGES"),
+                workspace.ai_notes,
             )
             question = ""  # answered: the box is empty again
         except ask.AskProblem as error:
@@ -131,6 +137,28 @@ def workspace_ask_new(request, pk: int):
         return render(request, CHAT, _context(request, workspace, problem=str(error)))
     ask.new_chat(store)
     return render(request, CHAT, _context(request, workspace, store=store))
+
+
+@require_POST
+@company_required()
+def workspace_ask_notes(request, pk: int):
+    """Save the workspace's notes for the AI. Answers the notes box, saying it was saved."""
+    workspace = _own(request, pk)
+    # The browser sends a line break as two characters; its counter and maxlength count one
+    notes = request.POST.get("notes", "").replace("\r\n", "\n").strip()
+    context = {"workspace": workspace, "max_notes": ask.MAX_NOTES}
+    if len(notes) > ask.MAX_NOTES:
+        problem = f"Keep the notes under {ask.MAX_NOTES:,} characters (they have {len(notes):,})."
+        logger.info("Ask AI notes of workspace %s refused: too long", workspace.pk)
+        return render(request, NOTES, {**context, "notes": notes, "problem": problem})
+    workspace.ai_notes, workspace.ai_notes_by = notes, str(request.user)
+    workspace.save(update_fields=["ai_notes", "ai_notes_by"])
+    logger.info("Ask AI notes of workspace %s saved by %s", workspace.pk, request.user)
+    return render(
+        request,
+        NOTES,
+        {**context, "notes": notes, "saved": True, "changed_by": workspace.ai_notes_by},
+    )
 
 
 @require_GET

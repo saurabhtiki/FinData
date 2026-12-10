@@ -536,6 +536,9 @@ class Workspace(models.Model):
     lock_by = models.CharField(max_length=150, blank=True)
     lock_session = models.CharField(max_length=64, blank=True)
     lock_at = models.DateTimeField(null=True, blank=True)
+    # Ask AI (Phase 25): the users' notes for the AI, added after its built-in rules.
+    ai_notes = models.TextField(blank=True)
+    ai_notes_by = models.CharField(max_length=150, blank=True)  # who last changed them
 
     class Meta:
         ordering = ["name"]

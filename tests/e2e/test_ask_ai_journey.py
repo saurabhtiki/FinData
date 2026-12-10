@@ -75,6 +75,21 @@ def test_ask_for_a_chart_then_a_table(acme_page, site, tmp_path, monkeypatch):
     expect(page.get_by_text("Asking about:")).to_contain_text("Sales")
     expect(page.locator("#ask_settings_dialog")).not_to_be_visible()  # set up: no auto-open
 
+    # Phase 25: suggestions made from this workspace's columns fill the box
+    page.get_by_role("button", name="How many rows are in sales?").click()
+    expect(page.get_by_label("Your question")).to_have_value("How many rows are in sales?")
+
+    # Phase 25: notes for the AI, saved with the workspace
+    page.get_by_role("button", name="📝 Notes for the AI").click()
+    notes = page.get_by_label("Notes for the AI")
+    notes.fill("Sales are in lakhs.")
+    expect(page.locator("#ask-notes")).to_contain_text("19 / 2000")
+    page.locator("#ask-notes").get_by_role("button", name="Save").click()
+    expect(page.get_by_text("Saved. The next question uses these notes.")).to_be_visible()
+    shot(page, "25-ask-notes")
+    expect(page.locator("#ask-notes-on")).to_have_text("on")  # shown without a reload
+    page.get_by_role("button", name="Close").first.click()
+
     # A chart answer: drawn, with the rows a click away
     box = page.get_by_label("Your question")
     box.fill("Sales by month")

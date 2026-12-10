@@ -4,7 +4,9 @@
 import json
 import logging
 from decimal import Decimal
+from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 from django.contrib.staticfiles import finders
 from django.test import RequestFactory
@@ -504,3 +506,120 @@ def _request(client):
     request = RequestFactory().get("/")
     request.session = client.session
     return request
+
+
+# ---------- Phase 25: suggested questions and notes for the AI ----------
+
+
+def test_the_suggestions_come_from_the_workspaces_own_columns(alice, monkeypatch):
+    workspace = workspace_with_sales(alice)
+    set_up_ai(alice, monkeypatch)
+    page = alice.get(f"/findata/workspaces/{workspace.pk}/ask/").content.decode()
+    assert "Which customer had the highest sales?" not in page  # the old fixed examples
+    assert 'data-question="Top 5 Invoice by total Sales"' in page
+    assert 'data-question="Chart of total Sales by month"' in page
+    assert 'data-question="How many rows are in sales?"' in page
+    assert 'placeholder="e.g. Top 5 Invoice by total Sales"' in page
+
+
+def test_suggestions_name_the_table_when_there_are_several():
+    store = registry.create()[1]
+    store.result = {
+        "Codes": SimpleNamespace(frame=pd.DataFrame({"Code": ["A", "B"]})),
+        "Bills": SimpleNamespace(frame=pd.DataFrame({"Party": ["X"], "Amount": [5.0]})),
+    }
+    assert ask.suggestions(store) == [
+        "Top 5 Party by total Amount in Bills",
+        "How many rows are in Codes?",
+    ]
+
+
+def test_notes_are_saved_with_the_workspace_and_sent_after_the_rules(alice, monkeypatch, caplog):
+    workspace = workspace_with_sales(alice)
+    set_up_ai(alice, monkeypatch)
+    page = alice.get(f"/findata/workspaces/{workspace.pk}/ask/").content.decode()
+    assert "📝 Notes for the AI" in page and 'id="ask-notes-text"' in page
+    notes = "Amounts are in lakhs. Leave out region West."
+    with caplog.at_level(logging.INFO):
+        saved = alice.post(
+            f"/findata/workspaces/{workspace.pk}/ask/notes/", {"notes": f"  {notes} "}, **HX
+        )
+    assert "data-notes-saved" in saved.content.decode() and notes in saved.content.decode()
+    workspace.refresh_from_db()
+    assert workspace.ai_notes == notes
+    assert "notes of workspace" in caplog.text and notes not in caplog.text
+    fake = FakeAi(monkeypatch, sql_reply(TOP_CUSTOMER), "C3.")
+    ask_question(alice, workspace, "Top customer?")
+    system = fake.sent[0][0]
+    assert notes in system and system.index("SQL rules:") < system.index(notes)
+    assert notes in fake.sent[1][0]  # the explanation uses them too
+    on = 'title="This workspace has notes for the AI">on</span>'
+    assert 'id="ask-notes-on" hx-swap-oob="true"' in saved.content.decode()
+    assert on in alice.get(f"/findata/workspaces/{workspace.pk}/ask/").content.decode()
+    cleared = alice.post(f"/findata/workspaces/{workspace.pk}/ask/notes/", {"notes": ""}, **HX)
+    assert on not in cleared.content.decode()
+
+
+def test_without_notes_the_ai_gets_no_notes_part(alice, monkeypatch):
+    workspace = workspace_with_sales(alice)
+    set_up_ai(alice, monkeypatch)
+    fake = FakeAi(monkeypatch, sql_reply(TOP_CUSTOMER), "C3.")
+    ask_question(alice, workspace, "Top customer?")
+    assert "Notes from the people" not in fake.sent[0][0]
+
+
+def test_too_long_notes_are_refused_and_kept_in_the_box(alice):
+    workspace = workspace_with_sales(alice)
+    too_long = "x" * (ask.MAX_NOTES + 1)
+    answer = alice.post(f"/findata/workspaces/{workspace.pk}/ask/notes/", {"notes": too_long}, **HX)
+    text = answer.content.decode()
+    assert "Keep the notes under 2,000 characters" in text and too_long in text
+    workspace.refresh_from_db()
+    assert workspace.ai_notes == ""
+
+
+def test_a_read_only_person_may_edit_notes_but_not_another_companys(alice, settings):
+    workspace = workspace_with_sales(alice)
+    settings.FINDATA = {**settings.FINDATA, "CAN_UPLOAD": "tests.test_workspaces.nobody"}
+    browser("vera").post(
+        f"/findata/workspaces/{workspace.pk}/ask/notes/", {"notes": "In lakhs"}, **HX
+    )
+    workspace.refresh_from_db()
+    assert workspace.ai_notes == "In lakhs"
+    assert alice.get(f"/findata/workspaces/{workspace.pk}/ask/notes/").status_code == 405
+    other = browser("olga", company="globex")
+    url = f"/findata/workspaces/{workspace.pk}/ask/notes/"
+    assert other.post(url, {"notes": "Hacked"}, **HX).status_code == 404
+    workspace.refresh_from_db()
+    assert workspace.ai_notes == "In lakhs"
+
+
+def test_a_line_break_counts_as_one_character_and_who_changed_them_is_shown(alice):
+    workspace = workspace_with_sales(alice)
+    lines = "\r\n".join(["x" * 99] * 20)  # 1,999 in the box; 2,018 as the browser sends it
+    saved = alice.post(f"/findata/workspaces/{workspace.pk}/ask/notes/", {"notes": lines}, **HX)
+    assert "data-notes-saved" in saved.content.decode()
+    assert "Last changed by <b>alice</b>" in saved.content.decode()
+    workspace.refresh_from_db()
+    assert "\r" not in workspace.ai_notes and len(workspace.ai_notes) == 1999
+    assert workspace.ai_notes_by == "alice"
+    page = alice.get(f"/findata/workspaces/{workspace.pk}/ask/").content.decode()
+    assert "Last changed by <b>alice</b>" in page
+
+
+def test_suggestions_read_columns_by_position_and_are_worked_out_once(alice, monkeypatch):
+    store = registry.create()[1]
+    twin = pd.DataFrame([["A", 1.0]], columns=["Amount", "Amount"])
+    store.result = {"Bills": SimpleNamespace(frame=twin)}
+    assert ask.suggestions(store) == [
+        "Top 5 Amount by total Amount",
+        "How many rows are in Bills?",
+    ]
+    workspace = workspace_with_sales(alice)
+    set_up_ai(alice, monkeypatch)
+    alice.get(f"/findata/workspaces/{workspace.pk}/ask/")
+    calls = []
+    monkeypatch.setattr(ask, "suggestions", lambda store: calls.append(store) or [])
+    FakeAi(monkeypatch, sql_reply(TOP_CUSTOMER), "C3.")
+    chat = ask_question(alice, workspace, "Top customer?")
+    assert calls == [] and 'data-question="How many rows are in sales?"' not in chat

@@ -14,6 +14,10 @@ Each browser has one chat per workspace, in memory only: a Transform store of it
 session key "transform_data_store:ask<id>" (so logout and the idle sweep clear it like any other
 store). It reads the current version's saved copy and never takes the edit lock. The provider, key
 and model are the browser's one AI setup, shared with Transform and Errors & flags.
+
+Phase 25: the workspace's notes for the AI (Workspace.ai_notes, e.g. "Amounts are in lakhs")
+are added after the built-in rules, and the empty chat suggests questions made from the
+workspace's own tables and columns (no AI call).
 """
 
 import json
@@ -40,6 +44,8 @@ from .transform.workspaces import WorkspaceGone, load_tables, restore
 logger = logging.getLogger(__name__)
 
 MAX_QUESTION = 2000
+MAX_NOTES = 2000  # characters of the workspace's notes for the AI
+SAMPLE_ROWS = 1000  # rows read to tell a column's type for the suggested questions
 MAX_ROWS = 10_000  # rows kept for the answer's table
 ROWS_TO_AI = 50  # rows of each answer the AI sees, to explain them
 MAX_CELL = 60  # a long value sent to the AI is cut
@@ -85,6 +91,11 @@ To show the rows as a chart, add "chart" next to "sql", e.g.
 - Add a chart when the user asks for one, or when it clearly helps (a trend over time, a
   comparison of several groups). Never for one value, never above 500 rows. If the user asks
   for a table, give no chart.
+"""
+
+NOTES = """
+Notes from the people who use this workspace (follow them; the rules above always come first):
+{notes}
 """
 
 FIX = (
@@ -184,6 +195,7 @@ def chat_store(request, workspace: Workspace) -> TransformStore:
         _connect(store)
         store.workspace_stamp = stamp
         store.ask_version = version.name
+    store.ask_suggestions = suggestions(store)
     logger.info("Ask AI: workspace %s (%s) read for a chat", workspace.pk, version.name)
     return store
 
@@ -257,6 +269,35 @@ def describe(store: TransformStore) -> str:
     return "\n".join(lines)
 
 
+def suggestions(store: TransformStore) -> list[str]:
+    """Up to 3 example questions made from the tables' own names (no AI call), e.g.
+    "Top 5 Customer by total Amount", "Chart of total Amount by month",
+    "How many rows are in Sales?". Worked out once per version read (see chat_store), from the
+    first SAMPLE_ROWS rows, so big tables don't slow every answer."""
+    with store.lock:
+        tables = dict(store.result)
+    found = []
+    for name, table in tables.items():
+        sample = table.frame.head(SAMPLE_ROWS)
+        kinds = [  # by position: two columns may share a name
+            (str(column), kind_of(sample.iloc[:, position]))
+            for position, column in enumerate(sample.columns)
+        ]
+        numbers = [column for column, kind in kinds if kind == "number"]
+        texts = [column for column, kind in kinds if kind == "text"]
+        dates = [column for column, kind in kinds if kind == "date"]
+        where = f" in {name}" if len(tables) > 1 else ""
+        if numbers and texts:
+            found.append(f"Top 5 {texts[0]} by total {numbers[0]}{where}")
+        if numbers and dates:
+            found.append(f"Chart of total {numbers[0]} by month{where}")
+        if found:
+            break
+    if tables:
+        found.append(f"How many rows are in {next(iter(tables))}?")
+    return found[:3]
+
+
 # ---------- the chat ----------
 
 
@@ -276,6 +317,7 @@ def ask(
     question: str,
     timeout: float,
     keep_messages: int = 10,
+    notes: str = "",
 ) -> Turn:
     """Ask the AI, run its query, have it explain the rows; keep the turn (the last
     keep_messages messages: a question and its answer are two). Raises AskProblem or AiFailed
@@ -286,6 +328,8 @@ def ask(
     if not has_tables:
         raise AskProblem("This workspace has no tables yet. Load a table first, then ask.")
     system = f"{INSTRUCTIONS}\n{describe(store)}"
+    if notes.strip():
+        system += NOTES.format(notes=notes.strip()[:MAX_NOTES])
     messages = [*history, {"role": "user", "content": question}]
     sql, problem, result, retried, spec = "", "", None, False, None
     for attempt in (1, 2):

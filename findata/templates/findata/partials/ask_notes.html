@@ -1,0 +1,24 @@
+{% comment %}📝 Notes for the AI (Phase 25): saved with the workspace, added after the AI's built-in
+rules. Save answers this box again, saying it was saved or why not.{% endcomment %}
+<form id="ask-notes" hx-post="{% url 'findata:workspace_ask_notes' workspace.pk %}" hx-target="this" hx-swap="outerHTML"
+  x-data="{ count: 0, edited: false }" x-init="count = $refs.notes.value.length">
+  {% csrf_token %}
+  <h3 class="text-lg font-semibold">📝 Notes for the AI</h3>
+  <p class="mt-1 text-sm text-base-content/70">Tell the AI what it should know about {{ workspace.name }}. Everyone who asks about this workspace uses these notes.</p>
+  <fieldset class="fieldset mt-2">
+    <label for="ask-notes-text" class="sr-only">Notes for the AI</label>
+    <textarea id="ask-notes-text" x-ref="notes" name="notes" rows="7" class="textarea w-full"
+      maxlength="{{ max_notes }}" @input="count = $el.value.length; edited = true"
+      placeholder="e.g. Amounts are in ₹ lakhs. The financial year starts on 1 April. 'Sales' means the Net Amount column. Leave out rows where Status is Cancelled."
+      title="Plain words. The AI's own rules come first: it can still only read.">{{ notes }}</textarea>
+    <p class="label justify-between">
+      <span>The AI can still only read: notes can't make it change anything.{% if notes and changed_by %} Last changed by <b>{{ changed_by }}</b>.{% endif %}</span>
+      <span x-text="count.toLocaleString() + ' / {{ max_notes }}'"></span>
+    </p>
+  </fieldset>
+  {% if problem %}<div role="alert" class="alert alert-soft alert-error mt-2 text-sm">{{ problem }}</div>{% endif %}
+  {% if saved %}{% include "findata/partials/ask_notes_on.html" with on=notes oob=True %}<div role="status" class="alert alert-soft alert-success mt-2 text-sm" data-notes-saved x-show="!edited">Saved. The next question uses these notes.</div>{% endif %}
+  <div class="modal-action mt-3">
+    <button class="btn btn-primary btn-sm" title="Save the notes with this workspace">Save</button>
+  </div>
+</form>

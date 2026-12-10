@@ -56,6 +56,9 @@ urlpatterns = [
     ),
     path("workspaces/<int:pk>/ask/new/", ask_views.workspace_ask_new, name="workspace_ask_new"),
     path(
+        "workspaces/<int:pk>/ask/notes/", ask_views.workspace_ask_notes, name="workspace_ask_notes"
+    ),
+    path(
         "workspaces/<int:pk>/ask/rows/<str:turn_id>/",
         ask_views.workspace_ask_rows,
         name="workspace_ask_rows",
