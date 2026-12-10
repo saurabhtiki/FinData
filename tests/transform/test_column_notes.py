@@ -22,7 +22,7 @@ def describe(client, column="Invoice", note="Invoice number, one per bill", tabl
 # ---------- the tabs ----------
 
 
-def test_the_page_has_three_tabs_and_opens_on_load_and_transform(loaded):
+def test_the_page_opens_on_the_load_and_transform_tab(loaded):
     page = loaded.get("/transform/?table=sales").content.decode()
     assert 'role="tablist"' in page
     for label in ("Load &amp; transform", "Column descriptions", "Errors &amp; flags"):

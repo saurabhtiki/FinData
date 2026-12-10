@@ -1,8 +1,9 @@
 # Phase 22 plan: Workspace tabs, column descriptions and relationships
 
-**Status: step 1 done (tabs + column descriptions). Step 2 (relationships) next.** Grill-me: Q1–Q13 all "yes".
-Step 1 note: the Relationships tab is added in step 2, so step 1 shows three tabs. The Errors &
-flags tab has a small "New rule on: <table>" picker (the table used to come from tab 1). Phase 21 plan: `docs/plan-phase-21.md`.
+**Status: done (step 1 tabs + column descriptions, step 2 relationships).** Grill-me: Q1–Q13 all "yes".
+Notes: the Errors & flags tab has a small "New rule on: <table>" picker (the table used to come
+from tab 1). Company links are added when a 🏢 table is loaded (not again on a recipe load), so a
+removed link stays removed. Phase 21 plan: `docs/plan-phase-21.md`.
 
 ## Context
 A Transform workspace shows everything on one page: tables, steps, the data preview, and

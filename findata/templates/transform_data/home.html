@@ -156,6 +156,10 @@
       Column descriptions
       {% if note_counts %}<span class="badge badge-sm {% if note_counts.0 == note_counts.1 %}badge-success badge-soft{% else %}badge-ghost{% endif %}" title="{{ note_counts.0 }} of {{ note_counts.1 }} columns have a description">{{ note_counts.0 }}/{{ note_counts.1 }}</span>{% endif %}
     </a>
+    <a role="tab" href="?tab=links{% if current %}&table={{ current.name|urlencode }}{% endif %}" class="tab gap-2 {% if tab == 'links' %}tab-active{% endif %}" {% if tab == 'links' %}aria-selected="true"{% endif %} title="Say how the tables link (parent → child), e.g. Invoices.Inv_No → Invoice_Lines.Inv_No. For people and, later, the AI assistant.">
+      Relationships
+      {% if store.relationships %}<span class="badge badge-sm badge-ghost" title="{{ store.relationships|length }} relationship{{ store.relationships|length|pluralize }} kept">{{ store.relationships|length }}</span>{% endif %}
+    </a>
     <a role="tab" href="?tab=rules{% if current %}&table={{ current.name|urlencode }}{% endif %}" class="tab gap-2 {% if tab == 'rules' %}tab-active{% endif %}" {% if tab == 'rules' %}aria-selected="true"{% endif %} title="Rules that check the tables: errors (must hold) and flags (possible mistakes)">
       Errors &amp; flags
       {% if tab == 'rules' %}<span id="rules-tab-badge"></span>{% else %}<span id="rules-tab-badge" hx-get="{% url 'transform_data:rules_panel' %}?badge=1" hx-trigger="load" hx-swap="outerHTML"></span>{% endif %}
@@ -164,6 +168,8 @@
 
   {% if tab == "columns" %}
   {% include "transform_data/partials/column_notes.html" %}
+  {% elif tab == "links" %}
+  {% include "transform_data/partials/relationships.html" %}
   {% elif tab == "rules" %}
   {# ---------- errors & flags on the result ---------- #}
   <section id="transform-rules" class="card min-w-0 border border-base-300 bg-base-100" aria-labelledby="transform-rules-title">

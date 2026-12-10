@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 21 done: saved Transform workspaces per company (auto-save, one per browser tab, edit lock), versions (+ New version, frozen, Make current), ⟳ Update data with before → after, ↶ Undo. Review fixes done. 2,146 normal + 23 e2e tests pass. Next: Phase 22 plan.
+Phase 22 done: Transform tabs (Load & transform · Column descriptions · Relationships · Errors & flags); descriptions and parent → child links kept in workspace + recipe, company data fills them. Next: Phase 23 plan.

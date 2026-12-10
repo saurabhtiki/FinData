@@ -1,0 +1,89 @@
+{% load humanize %}{% comment %} The Relationships tab: parent → child links between columns (one column on each side),
+e.g. Invoices.Inv_No → Invoice_Lines.Inv_No, or inside one table (Accounts.Account →
+Accounts.Parent). Each link shows how the tables as they are now fit it (counts only).
+The column lists follow the picked table (Alpine, from link_columns). {% endcomment %}
+{{ link_columns|json_script:"link-columns" }}
+<section class="card min-w-0 border border-base-300 bg-base-100" aria-labelledby="links-title">
+  <div class="card-body gap-4 p-4">
+    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <h2 id="links-title" class="font-semibold">Relationships</h2>
+      <span class="text-sm text-base-content/60">{{ link_rows|length }} of at most {{ max_links }}</span>
+      {% if read_only %}<span class="badge badge-ghost badge-sm" title="You can read the relationships, not change them">read-only</span>{% endif %}
+    </div>
+    <p class="text-sm text-base-content/70">Say how the tables link: each <b>child</b> value should be a <b>parent</b> value, e.g. every <i>Invoice_Lines.Inv_No</i> is an <i>Invoices.Inv_No</i>. Inside one table works too, e.g. <i>Accounts.Account</i> → <i>Accounts.Parent_Account</i>. Kept with the workspace and the recipe, for people and, later, the AI assistant.</p>
+
+    {% if link_rows %}
+    <ul class="divide-y divide-base-200 rounded-box border border-base-300">
+      {% for link in link_rows %}
+      <li class="flex flex-wrap items-center gap-x-4 gap-y-2 p-3">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-2 font-medium">
+            <span title="Parent: each value should appear once">{{ link.parent_table }}.<span class="text-primary">{{ link.parent_column }}</span></span>
+            <span aria-label="is the parent of" class="text-base-content/50">→</span>
+            <span title="Child: each filled value should be a parent value">{{ link.child_table }}.<span class="text-primary">{{ link.child_column }}</span></span>
+          </div>
+          <div class="mt-1 flex flex-wrap gap-2 text-xs">
+            {% if link.missing %}
+            <span class="badge badge-warning badge-sm" title="A step may have renamed or removed it. The relationship is kept until you remove it.">⚠ {{ link.missing }}</span>
+            {% else %}
+            {% if link.repeats %}<span class="badge badge-warning badge-soft badge-sm" title="These parent values appear more than once, so a child can't tell which parent row is meant">⚠ {{ link.repeats|intcomma }} parent value{{ link.repeats|pluralize:" repeats,s repeat" }}</span>
+            {% else %}<span class="badge badge-success badge-soft badge-sm" title="Every parent value appears once">✓ Parent column is unique</span>{% endif %}
+            {% if link.orphans %}<span class="badge badge-warning badge-soft badge-sm" title="Child rows whose value is not a parent value (blank values are not counted)">⚠ {{ link.orphans|intcomma }} child row{{ link.orphans|pluralize:" has,s have" }} no parent</span>
+            {% else %}<span class="badge badge-success badge-soft badge-sm" title="Every filled child value is a parent value (blank values are not counted)">✓ Every child row has a parent</span>{% endif %}
+            {% endif %}
+          </div>
+        </div>
+        {% if not read_only %}
+        <form method="post" action="{% url 'transform_data:relationship_remove' %}" onsubmit="return confirm('Remove this relationship?')">
+          {% csrf_token %}
+          <input type="hidden" name="parent_table" value="{{ link.parent_table }}">
+          <input type="hidden" name="parent_column" value="{{ link.parent_column }}">
+          <input type="hidden" name="child_table" value="{{ link.child_table }}">
+          <input type="hidden" name="child_column" value="{{ link.child_column }}">
+          <button class="btn btn-ghost btn-xs text-error" aria-label="Remove the relationship {{ link.parent_table }}.{{ link.parent_column }} → {{ link.child_table }}.{{ link.child_column }}" title="Remove this relationship (from the page and from the next recipe you save)">✕ Remove</button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="rounded-box bg-base-200 p-3 text-sm text-base-content/70">No relationships yet.{% if not read_only %} Add one below.{% endif %}</p>
+    {% endif %}
+
+    {% if not read_only %}{% if link_rows|length < max_links %}
+    <form method="post" action="{% url 'transform_data:relationship_add' %}" class="rounded-box border border-base-300 p-3"
+      x-data="{ columns: JSON.parse(document.getElementById('link-columns').textContent), parent: '', child: '' }">
+      {% csrf_token %}
+      <h3 class="mb-2 text-sm font-medium">+ Add relationship</h3>
+      <div class="grid items-end gap-3 md:grid-cols-[1fr_auto_1fr_auto]">
+        <fieldset class="fieldset grid grid-cols-2 gap-2 p-0">
+          <legend class="fieldset-legend col-span-2 py-1">Parent (each value once)</legend>
+          <select name="parent_table" x-model="parent" class="select select-sm" required aria-label="Parent table" title="The table that holds each value once, e.g. Invoices">
+            <option value="">Table…</option>
+            {% for table in tables %}<option value="{{ table.name }}">{{ table.name }}</option>{% endfor %}
+          </select>
+          <select name="parent_column" class="select select-sm" required aria-label="Parent column" title="The column with the values, e.g. Inv_No" :disabled="!parent">
+            <option value="">Column…</option>
+            <template x-for="column in (columns[parent] || [])" :key="column"><option :value="column" x-text="column"></option></template>
+          </select>
+        </fieldset>
+        <span class="hidden pb-2 text-base-content/50 md:block" aria-hidden="true">→</span>
+        <fieldset class="fieldset grid grid-cols-2 gap-2 p-0">
+          <legend class="fieldset-legend col-span-2 py-1">Child (points to a parent)</legend>
+          <select name="child_table" x-model="child" class="select select-sm" required aria-label="Child table" title="The table whose rows point to a parent, e.g. Invoice_Lines (it can be the same table)">
+            <option value="">Table…</option>
+            {% for table in tables %}<option value="{{ table.name }}">{{ table.name }}</option>{% endfor %}
+          </select>
+          <select name="child_column" class="select select-sm" required aria-label="Child column" title="The column that holds the parent's value, e.g. Inv_No" :disabled="!child">
+            <option value="">Column…</option>
+            <template x-for="column in (columns[child] || [])" :key="column"><option :value="column" x-text="column"></option></template>
+          </select>
+        </fieldset>
+        <button class="btn btn-primary btn-sm" title="Keep this relationship and check it on the tables">Add</button>
+      </div>
+    </form>
+    {% else %}
+    <p class="text-sm text-base-content/70">You have {{ max_links }} relationships, the most kept. Remove one to add another.</p>
+    {% endif %}{% endif %}
+  </div>
+</section>

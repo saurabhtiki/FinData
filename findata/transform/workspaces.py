@@ -33,7 +33,7 @@ from django.http import HttpResponse
 from django.shortcuts import redirect
 
 from . import conf
-from .downloads import recipe_column_notes, recipe_dict
+from .downloads import recipe_column_notes, recipe_dict, recipe_relationships
 from .engine.workspace import NamedFrame, name_key
 from .inputs import blank_source
 from .recipes import RecipeFailed, read
@@ -61,6 +61,8 @@ CHANGES = frozenset(
         "rule_save",
         "rule_remove",
         "column_note_save",
+        "relationship_add",
+        "relationship_remove",
     }
 )
 SAVED_ONLY = frozenset({"rule_ask"})  # keeps the Notes for AI; fine to try while read-only
@@ -216,6 +218,7 @@ def restore(store: TransformStore, frames: dict[str, pd.DataFrame], state: dict)
         store.rules = [dict(rule) for rule in state.get("rules", []) if isinstance(rule, dict)]
         store.rule_notes = dict(state.get("rule_notes", {}))
         store.column_notes = recipe_column_notes(state.get("recipe"))
+        store.relationships = recipe_relationships(state.get("recipe"))
         store.recipe_tables, store.host = list(expected), None
         store.workspace_waiting = waiting
         store.ai_proposal = None

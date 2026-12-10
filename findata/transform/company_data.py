@@ -16,6 +16,9 @@ The module gives two functions:
     column_descriptions(request, name: str) -> {"Invoice No": "Invoice number, one per bill"}
         (optional) What each column means, keyed as read() names them. They fill the empty
         boxes of the Column descriptions tab when the dataset is loaded.
+    column_links(request, name: str) -> [{"column": "Customer", "parent": "Customers",
+        "parent_column": "Code"}]      (optional) The dataset's columns that point to another
+        dataset's rows. When both tables are loaded, the link is added on the Relationships tab.
 
 A table read this way remembers {"type": "company", "dataset": "Payments"} (or "select": the
 SQL) for its recipe; a replay reads it again, in whatever company is open then.
@@ -108,6 +111,25 @@ def column_descriptions(request, name: str) -> dict[str, str]:
         logger.exception("Company data: column descriptions of %s could not be read", name)
         return {}
     return {str(column): str(text) for column, text in found.items() if text}
+
+
+def column_links(request, name: str) -> list[dict[str, str]]:
+    """The dataset's links to its parents, [{"column", "parent", "parent_column"}], from the
+    host's optional `column_links(request, name)`. [] when the host has none or it fails."""
+    host = provider()
+    if host is None or not hasattr(host, "column_links"):
+        return []
+    try:
+        found = host.column_links(request, name) or []
+    except Exception:  # the host's own code: the table is loaded; just no links
+        logger.exception("Company data: column links of %s could not be read", name)
+        return []
+    wanted = ("column", "parent", "parent_column")
+    return [
+        {key: str(item[key]) for key in wanted}
+        for item in found
+        if isinstance(item, dict) and all(item.get(key) for key in wanted)
+    ]
 
 
 def read_source(request, source: dict):

@@ -158,6 +158,8 @@ def recipe_dict(
         recipe["rules"] = rules.for_recipe(store)
     if store.column_notes:  # what each column means, for people and (later) the AI
         recipe["column_notes"] = data_notes.for_recipe(store)
+    if store.relationships:  # parent → child links between the tables, likewise
+        recipe["relationships"] = data_notes.links_for_recipe(store)
     keep = conf.get("RECIPE_KEEP_SECRETS") if keep_secrets is None else keep_secrets
     return recipe if keep else blank_secrets(recipe)
 
@@ -191,6 +193,16 @@ def recipe_column_notes(recipe: dict | str | None) -> dict[str, dict[str, str]]:
         except ValueError:
             return {}
     return data_notes.clean(recipe.get("column_notes")) if isinstance(recipe, dict) else {}
+
+
+def recipe_relationships(recipe: dict | str | None) -> list[dict[str, str]]:
+    """The relationships a recipe carries (checked), [] for none or an older recipe."""
+    if isinstance(recipe, str):
+        try:
+            recipe = json.loads(recipe)
+        except ValueError:
+            return []
+    return data_notes.clean_links(recipe.get("relationships")) if isinstance(recipe, dict) else []
 
 
 def missing_tables(store: TransformStore, pipeline: SavedPipeline) -> list[str]:

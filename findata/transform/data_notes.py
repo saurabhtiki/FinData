@@ -1,10 +1,15 @@
-"""Column descriptions (Phase 22): what each column of a Transform table means, e.g.
-"Inv_No" = "Invoice number, one per bill". Typed on the "Column descriptions" tab, kept on the
-store as {table: {column: text}} and in the recipe (so workspaces, versions and recipe files
-keep them). Later an AI assistant reads them.
+"""Column descriptions and relationships (Phase 22).
 
+Descriptions: what each column of a Transform table means, e.g. "Inv_No" = "Invoice number,
+one per bill". Typed on the "Column descriptions" tab, kept on the store as
+{table: {column: text}} and in the recipe (so workspaces, versions and recipe files keep them).
 A description whose column (or table) is gone stays, shown as "column not found", until the
 user removes it: nothing is lost quietly.
+
+Relationships: parent → child links between columns, e.g. Invoices.Inv_No →
+Invoice_Lines.Inv_No (or inside one table: Accounts.Account → Accounts.Parent). Kept on the
+store as a list and in the recipe the same way, and checked on the tables as they are now.
+Later an AI assistant reads both.
 """
 
 import logging
@@ -176,3 +181,142 @@ def clean(raw) -> dict[str, dict[str, str]]:
         if good:
             kept[table] = good
     return kept
+
+
+# ---------- relationships (parent → child) ----------
+
+MAX_LINKS = 50
+LINK_FIELDS = ("parent_table", "parent_column", "child_table", "child_column")
+
+
+def _link_key(link: dict) -> tuple:
+    """Two links are the same whatever the case of their table names."""
+    return (
+        name_key(link["parent_table"]),
+        link["parent_column"],
+        name_key(link["child_table"]),
+        link["child_column"],
+    )
+
+
+def _has_column(store: TransformStore, table: str, column: str) -> bool:
+    found = store.table(table)
+    return found is not None and column in {str(each) for each in found.frame.columns}
+
+
+def add_link(store: TransformStore, link: dict) -> dict:
+    """Keep one relationship {parent_table, parent_column, child_table, child_column}.
+    Returns it. Raises NoteRefused with a plain message."""
+    link = {field: str(link.get(field, "") or "").strip() for field in LINK_FIELDS}
+    if not all(link.values()):
+        logger.info("Relationship refused: a box is empty")
+        raise NoteRefused("Pick the parent table and column, and the child table and column.")
+    for side in ("parent", "child"):
+        table, column = link[f"{side}_table"], link[f"{side}_column"]
+        if not _has_column(store, table, column):
+            logger.info("Relationship refused: %s.%s not found", table, column)
+            raise NoteRefused(f"“{table}” has no column “{column}” now. Reload the page.")
+    if name_key(link["parent_table"]) == name_key(link["child_table"]) and (
+        link["parent_column"] == link["child_column"]
+    ):
+        logger.info("Relationship refused: a column linked to itself")
+        raise NoteRefused("A column can't be its own parent. Pick another child column.")
+    with store.lock:
+        if any(_link_key(each) == _link_key(link) for each in store.relationships):
+            logger.info("Relationship refused: already there")
+            raise NoteRefused("This relationship is already there.")
+        if len(store.relationships) >= MAX_LINKS:
+            logger.info("Relationship refused: %s already", MAX_LINKS)
+            raise NoteRefused(f"You can keep at most {MAX_LINKS} relationships. Remove one first.")
+        store.relationships = [*store.relationships, link]
+    return link
+
+
+def remove_link(store: TransformStore, link: dict) -> dict | None:
+    """Take one relationship away. Returns it, or None when it is already gone."""
+    wanted = {field: str(link.get(field, "") or "") for field in LINK_FIELDS}
+    with store.lock:
+        for each in store.relationships:
+            if _link_key(each) == _link_key(wanted):
+                store.relationships = [kept for kept in store.relationships if kept is not each]
+                return each
+    return None
+
+
+def _as_text(series: pd.Series) -> pd.Series:
+    """Values as trimmed text, so 1001, 1001.0 and "1001 " match; blanks are dropped."""
+
+    def whole(value):  # also in a mixed column, e.g. an Excel sheet with 1001.0 and "N/A"
+        return f"{value:.0f}" if isinstance(value, float) and value.is_integer() else value
+
+    text = series.dropna().map(whole).astype(str).str.strip()
+    return text[text != ""]
+
+
+def check_link(store: TransformStore, link: dict) -> dict:
+    """How the tables as they are now fit the relationship:
+    {"missing": "" or why it can't be checked, "repeats": parent values seen more than once,
+    "orphans": child rows whose value isn't a parent value}. Blank child values are fine
+    (blank = "no parent", e.g. a top account)."""
+    for side in ("parent", "child"):
+        table, column = link[f"{side}_table"], link[f"{side}_column"]
+        found = store.table(table)
+        if found is None:
+            return {"missing": f"table “{table}” not found"}
+        if column not in {str(each) for each in found.frame.columns}:
+            return {"missing": f"column “{column}” not found in “{table}”"}
+    parent = store.table(link["parent_table"]).frame[link["parent_column"]]
+    child = store.table(link["child_table"]).frame[link["child_column"]]
+    if not isinstance(parent, pd.Series) or not isinstance(child, pd.Series):
+        return {"missing": "the column name is used twice in its table"}
+    parents = _as_text(parent)
+    counted = parents.value_counts()
+    children = _as_text(child)
+    return {
+        "missing": "",
+        "repeats": int((counted > 1).sum()),
+        "orphans": int((~children.isin(counted.index)).sum()),
+    }
+
+
+def link_rows(store: TransformStore) -> list[dict]:
+    """The Relationships tab's list: each link with its check."""
+    return [{**link, **check_link(store, link)} for link in store.relationships]
+
+
+def add_company_links(store: TransformStore, links: list[dict]) -> int:
+    """Add the company's own links between tables on the page (e.g. Invoices.Customer →
+    Customers.Code), skipping any already there or not fitting. Returns how many were added."""
+    added = 0
+    for link in links:
+        try:
+            add_link(store, link)
+        except NoteRefused:
+            continue
+        added += 1
+    return added
+
+
+def links_for_recipe(store: TransformStore) -> list[dict]:
+    return [dict(link) for link in store.relationships]
+
+
+def clean_links(raw) -> list[dict]:
+    """A recipe's "relationships", checked: four text names each, at most MAX_LINKS.
+    Anything else (an older recipe, a hand-edited file) is left out."""
+    if not isinstance(raw, list):
+        return []
+    kept, seen = [], set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        link = {field: item.get(field) for field in LINK_FIELDS}
+        if not all(isinstance(value, str) and value.strip() for value in link.values()):
+            continue
+        link = {field: value.strip() for field, value in link.items()}
+        key = _link_key(link)
+        if key in seen or (key[0] == key[2] and key[1] == key[3]):  # a repeat, or to itself
+            continue
+        seen.add(key)
+        kept.append(link)
+    return kept[:MAX_LINKS]

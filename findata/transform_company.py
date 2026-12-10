@@ -140,6 +140,37 @@ def column_descriptions(request, name: str) -> dict[str, str]:
     }
 
 
+def column_links(request, name: str) -> list[dict[str, str]]:
+    """The dataset's columns that point to another dataset (Link to), with that dataset's key
+    column, named as read() names them: [{"column": "Customer", "parent": "Customers",
+    "parent_column": "Code"}]. A parent found by two or more key columns is left out."""
+    company = current_company(request)
+    if company is None:
+        return []
+    dataset = Dataset.objects.filter(company_key=company.key, name__iexact=name).first()
+    if dataset is None:
+        return []
+    labels, links, parent_keys = _labels(dataset), [], {}
+    for column in dataset.columns.select_related("references"):
+        parent = column.references
+        if parent is None:
+            continue
+        if parent.pk not in parent_keys:  # read each parent once
+            keys = parent.key_columns()
+            parent_keys[parent.pk] = (
+                _labels(parent).get(keys[0].name, keys[0].name) if len(keys) == 1 else ""
+            )
+        if parent_keys[parent.pk]:
+            links.append(
+                {
+                    "column": labels.get(column.name, column.name),
+                    "parent": parent.name,
+                    "parent_column": parent_keys[parent.pk],
+                }
+            )
+    return links
+
+
 def query(request, select: str, max_rows: int) -> pd.DataFrame:
     """The result of the user's SELECT over the current company's datasets, by name, with the
     columns by their labels: SELECT "Invoice No", Amount FROM Payments WHERE Amount > 1000."""

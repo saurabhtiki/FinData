@@ -132,6 +132,16 @@ def home(request):
     if context["tab"] == "columns" and store:
         context.update(_columns_tab(store, selected, current))
         return render(request, "transform_data/home.html", context)
+    if context["tab"] == "links" and store:
+        context.update(
+            link_rows=data_notes.link_rows(store),
+            link_columns={
+                table.name: [str(column) for column in table.frame.columns]
+                for table in tables.values()
+            },
+            max_links=data_notes.MAX_LINKS,
+        )
+        return render(request, "transform_data/home.html", context)
     if context["tab"] != "load":
         return render(request, "transform_data/home.html", context)
     if current is not None:
@@ -145,7 +155,8 @@ def home(request):
     return render(request, "transform_data/home.html", context)
 
 
-TABS = ("load", "columns", "rules")  # Load & transform · Column descriptions · Errors & flags
+# Load & transform · Column descriptions · Relationships · Errors & flags
+TABS = ("load", "columns", "links", "rules")
 
 
 def _tab_of(request) -> str:
@@ -194,6 +205,48 @@ def column_note_save(request):
         return HttpResponse("")  # the row goes away
     return render(
         request, "transform_data/partials/note_status.html", {"saved": True, "kept": kept}
+    )
+
+
+@require_POST
+def relationship_add(request):
+    """Keep one parent → child relationship, e.g. Invoices.Inv_No → Invoice_Lines.Inv_No."""
+    store = _store(request)
+    if store is None:
+        logger.info("Relationship refused: the tables are gone")
+        messages.error(request, "Your tables are gone (not used for a while). Add them again.")
+        return redirect(home_url(request, tab="links"))
+    try:
+        link = data_notes.add_link(store, request.POST)
+    except data_notes.NoteRefused as error:
+        messages.error(request, str(error))
+        return redirect(home_url(request, tab="links"))
+    logger.info("Relationship %s added", _link_text(link))
+    messages.success(request, f"Added the relationship {_link_text(link)}.")
+    return redirect(home_url(request, tab="links"))
+
+
+@require_POST
+def relationship_remove(request):
+    store = _store(request)
+    if store is None:
+        logger.info("Relationship remove refused: the tables are gone")
+        messages.error(request, "Your tables are gone (not used for a while). Add them again.")
+        return redirect(home_url(request, tab="links"))
+    gone = data_notes.remove_link(store, request.POST)
+    if gone is None:
+        logger.info("Relationship remove refused: no such relationship")
+        messages.error(request, "That relationship is already gone.")
+    else:
+        logger.info("Relationship %s removed", _link_text(gone))
+        messages.success(request, f"Removed the relationship {_link_text(gone)}.")
+    return redirect(home_url(request, tab="links"))
+
+
+def _link_text(link: dict) -> str:
+    return (
+        f"{link['parent_table']}.{link['parent_column']} → "
+        f"{link['child_table']}.{link['child_column']}"
     )
 
 
@@ -797,6 +850,7 @@ def company_load(request):
     except UploadRejected as error:  # logged where it is raised
         return _source_error(request, str(error))
     _fill_company_notes(request, store, names)
+    _add_company_links(request, store, names)
     messages.success(request, _loaded_message(store, "Company data", names))
     return _hx_home(request, names[-1])
 
@@ -815,6 +869,36 @@ def _fill_company_notes(request, store: TransformStore, names=None) -> None:
         found = company_data.column_descriptions(request, source["dataset"])
         if data_notes.fill_empty(store, name, found):
             logger.info("Column descriptions of %s filled from company data", name)
+
+
+def _add_company_links(request, store: TransformStore, names: list[str]) -> None:
+    """Add the company's own links (a column that points to another dataset) between the
+    company tables on the page, when one end is a table just loaded (`names`). Once: a link
+    the user removed comes back only if one of its tables is loaded again."""
+    if company_data.provider() is None:
+        return
+    by_dataset = {}  # "customers" → the page's tables read from that dataset
+    for name, table in list(store.uploads.items()):
+        source = table.input_source or {}
+        if source.get("type") == company_data.SOURCE_TYPE and source.get("dataset"):
+            by_dataset.setdefault(source["dataset"].casefold(), []).append(name)
+    links = []
+    for dataset, children in by_dataset.items():
+        for found in company_data.column_links(request, dataset):
+            for parent in by_dataset.get(found["parent"].casefold(), []):
+                links.extend(
+                    {
+                        "parent_table": parent,
+                        "parent_column": found["parent_column"],
+                        "child_table": child,
+                        "child_column": found["column"],
+                    }
+                    for child in children
+                    if parent in names or child in names
+                )
+    added = data_notes.add_company_links(store, links)
+    if added:
+        logger.info("%s relationship(s) added from company data", added)
 
 
 def _load_company_tables(request, store: TransformStore, pipeline) -> list[str]:
@@ -1669,6 +1753,7 @@ def _apply_recipe(request, store: TransformStore, text: str):
     store.recipe_tables = list(pipeline.tables)  # after load_steps: shown until all are here
     store.rules = downloads.recipe_rules(text)  # the recipe's errors & flags replace these
     store.column_notes = downloads.recipe_column_notes(text)  # and its column descriptions
+    store.relationships = downloads.recipe_relationships(text)  # and its relationships
     _fill_company_notes(request, store)
     if missing:
         count = len(missing)
