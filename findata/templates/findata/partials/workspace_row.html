@@ -8,6 +8,11 @@
   <td {% dt_cell row "changed_by" %}>{{ row.changed_by|default:"—" }}</td>
   <td {% dt_cell row "editor" %}>{% if row.editor %}<span class="badge badge-warning badge-soft badge-sm" title="{{ row.editing }}. Others can open it read-only; it frees itself after {{ lock_minutes }} minutes without a click.">🔒 {{ row.editor }}</span>{% else %}—{% endif %}</td>
   <td class="whitespace-nowrap text-right">
+    {% if row.has_tables %}
+    <a class="btn btn-ghost btn-xs" href="{{ row.ask_url }}" title="Ask questions about its tables in plain words, e.g. “Which customer had the highest sales in March?”. Reading only: nothing is changed.">✨ Ask AI</a>
+    {% else %}
+    <span class="inline-block" title="Load a table first, then ask questions about it."><button type="button" class="btn btn-ghost btn-xs" disabled>✨ Ask AI</button></span>
+    {% endif %}
     <a class="btn btn-primary btn-soft btn-xs" href="{{ row.url }}" title="{% if row.editor %}Open read-only: {{ row.editing }}{% else %}Open and work on it{% endif %}">Open</a>
     {% if can_upload %}
     <button type="button" class="btn btn-ghost btn-xs" title="Give it another name"

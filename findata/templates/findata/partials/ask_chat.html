@@ -1,0 +1,92 @@
+{% comment %}The chat of Ask AI: questions and answers (text, the rows as a table, the query
+folded), a problem if the last question failed, and the question box. Redrawn whole.{% endcomment %}
+<div id="ask-chat" class="space-y-4"
+  x-data x-init="$nextTick(() => $el.querySelector('[data-latest]')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))">
+  {% if items %}
+  <div class="flex justify-end">
+    <form hx-post="{{ new_chat_url }}" hx-target="#ask-chat" hx-swap="outerHTML">
+      {% csrf_token %}
+      <button class="btn btn-ghost btn-xs" title="Forget these questions and answers and start again (the AI setup stays)">↺ New chat</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {% for item in items %}
+  <section class="space-y-2" aria-label="Question {{ forloop.counter }}"{% if forloop.last and not problem %} data-latest{% endif %}>
+    <div class="chat chat-end">
+      <div class="chat-bubble chat-bubble-primary whitespace-pre-line">{{ item.turn.question }}</div>
+    </div>
+    <div class="chat chat-start">
+      <div class="chat-header text-xs text-base-content/60">✨ AI</div>
+      <div class="chat-bubble bg-base-200 text-base-content whitespace-pre-line">{{ item.turn.answer }}</div>
+    </div>
+    {% if item.table %}
+    <div class="pl-2">
+      {% if item.turn.cut %}
+      <p class="mb-1 text-xs text-base-content/70"><span class="badge badge-warning badge-soft badge-sm">Showing the first {{ item.turn.rows|length|floatformat:"0g" }} of {{ item.turn.total|floatformat:"0g" }} rows.</span> Ask a narrower question to see them all.</p>
+      {% endif %}
+      {% include "findata/partials/ask_table.html" with table=item.table %}
+    </div>
+    {% endif %}
+    {% if item.turn.sql %}
+    <details class="collapse collapse-arrow ml-2 bg-base-100 text-sm" title="The query the AI wrote and the app ran on your tables">
+      <summary class="collapse-title min-h-0 py-2 text-xs text-base-content/70">How was this calculated?</summary>
+      <div class="collapse-content">
+        <pre class="overflow-x-auto rounded-box bg-base-200 p-3 font-mono text-xs leading-relaxed">{{ item.turn.sql }}</pre>
+        <p class="mt-1 text-xs text-base-content/60">Found {{ item.turn.total|floatformat:"0g" }} row{{ item.turn.total|pluralize }}.{% if item.turn.retried %} The AI's first query did not work, so it was given the error and tried once more.{% endif %}</p>
+      </div>
+    </details>
+    {% endif %}
+  </section>
+  {% empty %}
+  {% if has_tables and ai_settings and not problem %}
+  <div class="rounded-box border border-dashed border-base-300 p-6 text-center text-sm text-base-content/70">
+    <p class="font-medium text-base-content">Ask a question about {{ workspace.name }}'s tables.</p>
+    <p class="mt-1">For example:</p>
+    <div class="mt-2 flex flex-wrap justify-center gap-2">
+      <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box" @click="$dispatch('ask-example', 'Which customer had the highest sales?')">Which customer had the highest sales?</button>
+      <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box" @click="$dispatch('ask-example', 'Total amount by month')">Total amount by month</button>
+      <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box" @click="$dispatch('ask-example', 'How many rows have a blank date?')">How many rows have a blank date?</button>
+    </div>
+  </div>
+  {% endif %}
+  {% endfor %}
+
+  {% if problem %}
+  <div role="alert" class="alert alert-soft alert-error items-start text-sm" data-latest>
+    <div class="w-full">
+      <p>{{ problem }}</p>
+      {% if problem_sql %}
+      <details class="mt-2">
+        <summary class="cursor-pointer text-xs" title="The last query the AI wrote">The query that did not work</summary>
+        <pre class="mt-1 overflow-x-auto rounded-box bg-base-100 p-2 font-mono text-xs">{{ problem_sql }}</pre>
+      </details>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if not has_tables and not problem %}
+  <div role="alert" class="alert alert-soft alert-warning text-sm">This workspace has no tables yet. Load a table first, then ask questions about it.</div>
+  {% endif %}
+
+  <form class="card card-border bg-base-100" hx-post="{{ ask_url }}" hx-target="#ask-chat" hx-swap="outerHTML"
+    x-data="{ busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false"
+    @ask-example.window="$refs.question.value = $event.detail; $refs.question.focus()">
+    {% csrf_token %}
+    <div class="card-body gap-2 p-3">
+      <label for="ask-question" class="sr-only">Your question</label>
+      <textarea id="ask-question" x-ref="question" name="question" rows="2" maxlength="{{ max_question }}" class="textarea w-full"
+        placeholder="e.g. Which customer had the highest sales in March?"
+        title="Ask in plain words. Enter sends; Shift+Enter starts a new line."
+        @keydown.enter.exact.prevent="if (!busy) $el.form.requestSubmit()"
+        {% if not ai_settings or not has_tables %}disabled{% endif %}>{{ question }}</textarea>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs text-base-content/60" x-show="!busy">Enter to ask · Shift+Enter for a new line</span>
+        <span class="text-xs text-base-content/70" x-show="busy" x-cloak><span class="loading loading-dots loading-xs"></span> The AI is writing a query, running it and reading the result…</span>
+        <button class="btn btn-primary btn-sm" :disabled="busy || {% if ai_settings and has_tables %}false{% else %}true{% endif %}"
+          title="Send the question to the AI"{% if not ai_settings or not has_tables %} disabled{% endif %}>Ask</button>
+      </div>
+    </div>
+  </form>
+</div>

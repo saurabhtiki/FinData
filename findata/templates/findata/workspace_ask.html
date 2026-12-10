@@ -1,0 +1,43 @@
+{% extends base_template %}
+{% comment %}Ask AI about a workspace (Phase 24). The chat part (#ask-chat) is redrawn by Ask and
+New chat; ⚙ Settings is the one AI setup shared with Transform and Errors & flags.{% endcomment %}
+{% block title %}Ask AI · {{ workspace.name }}{% endblock %}
+{% block content %}
+{% include "findata/partials/company_tabs.html" %}
+<div class="mx-auto max-w-5xl">
+  <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <div>
+      <a class="link link-hover text-sm text-base-content/60" href="{% url 'findata:workspaces' %}" title="Back to the list of workspaces">← Workspaces</a>
+      <h1 class="text-2xl font-semibold tracking-tight">✨ Ask AI</h1>
+      <p class="mt-1 text-sm text-base-content/70">Asking about: <span class="font-medium text-base-content">{{ workspace.name }}</span>{% if version %} · <span title="The current version: its tables as Transform shows them, after your steps">{{ version }}</span>{% endif %}</p>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="ask_settings_dialog.showModal()"
+      title="Pick the AI provider, paste the key, test the connection and pick a model">⚙ Settings</button>
+  </div>
+
+  <p class="mb-4 rounded-box bg-base-200 px-3 py-2 text-xs text-base-content/70">
+    The AI sees your table and column names, column descriptions and relationships, and up to {{ rows_to_ai }} rows of each answer — never the whole tables.
+    It can only read: nothing is changed. The last {{ keep_messages }} messages are kept until you log out or click New chat.
+  </p>
+
+  {% if not ai_settings %}
+  <div role="alert" class="alert alert-soft alert-info mb-4 text-sm">
+    <span>Pick your AI and paste its key to start. The key stays in memory only and is never saved.</span>
+    <button type="button" class="btn btn-sm btn-primary" onclick="ask_settings_dialog.showModal()" title="Set up the AI">⚙ Settings</button>
+  </div>
+  {% endif %}
+
+  {% include "findata/partials/ask_chat.html" %}
+</div>
+
+<dialog id="ask_settings_dialog" class="modal"{% if not ai_settings %} x-data x-init="$el.showModal()"{% endif %}>
+  <div class="modal-box max-w-xl">
+    <form method="dialog" class="absolute right-3 top-3"><button class="btn btn-ghost btn-sm btn-square" title="Close" aria-label="Close">✕</button></form>
+    {# The AI in use (Change / Forget key), or the Set up AI form; Save reloads this page #}
+    <div id="ai-dialog-body" hx-get="{{ ai_setup_url }}" hx-trigger="load">
+      <span class="loading loading-spinner loading-sm" aria-label="Loading the AI setup"></span>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endblock %}

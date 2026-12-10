@@ -44,6 +44,11 @@ class SqlResult:
     columns: list[str]
     rows: list[tuple]
     seconds: float
+    total: int | None = None  # all the rows found; more than len(rows) when cut at max_rows
+
+    def __post_init__(self):
+        if self.total is None:
+            self.total = len(self.rows)
 
 
 def _walk(node, found: dict) -> None:
@@ -166,8 +171,16 @@ def wrap(sql: str, sources: dict[str, str]) -> str:
     return f"WITH {blocks}\nSELECT * FROM (\n{sql.strip().rstrip(';')}\n) AS result"
 
 
-def run(connection, sql: str, sources: dict[str, str], settings: dict, timeout: float):
-    """Check, then run the SQL on these datasets. Returns SqlResult. Raises SqlRefused."""
+def run(
+    connection,
+    sql: str,
+    sources: dict[str, str],
+    settings: dict,
+    timeout: float,
+    max_rows: int | None = None,
+):
+    """Check, then run the SQL on these datasets. Returns SqlResult. Raises SqlRefused.
+    max_rows: keep only the first rows; SqlResult.total still counts them all."""
     lock(connection)
     check(connection, sql, sources)
     used = parameters(sql)
@@ -180,10 +193,19 @@ def run(connection, sql: str, sources: dict[str, str], settings: dict, timeout: 
     timer = threading.Timer(timeout, connection.interrupt)
     started = time.monotonic()
     timer.start()
+    wrapped = wrap(sql, sources)
+    total = None
     try:
-        cursor = connection.execute(wrap(sql, sources), params or None)
-        rows = cursor.fetchall()
+        cursor = connection.execute(wrapped, params or None)
         columns = [column[0] for column in cursor.description]
+        if max_rows is None:
+            rows = cursor.fetchall()
+        else:
+            rows = cursor.fetchmany(max_rows + 1)
+            if len(rows) > max_rows:
+                rows = rows[:max_rows]
+                counted = f"SELECT count(*) FROM (\n{wrapped}\n) AS counted"
+                total = connection.execute(counted, params or None).fetchone()[0]
     except duckdb.InterruptException as error:
         logger.info("Rule SQL stopped after %s seconds", timeout)
         raise SqlRefused(
@@ -195,4 +217,4 @@ def run(connection, sql: str, sources: dict[str, str], settings: dict, timeout: 
         raise SqlRefused(f"The SQL did not run: {message}") from error
     finally:
         timer.cancel()
-    return SqlResult(columns, rows, time.monotonic() - started)
+    return SqlResult(columns, rows, time.monotonic() - started, total)

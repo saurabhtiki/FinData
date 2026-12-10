@@ -291,7 +291,7 @@ def delete(request, workspace: Workspace) -> None:
         shutil.rmtree(place, ignore_errors=True)
     from .transform.state import SESSION_KEY, registry
 
-    spaces = re.compile(rf"^{SESSION_KEY}:w{pk}(v\d+)?$")
+    spaces = re.compile(rf"^{SESSION_KEY}:(w{pk}(v\d+)?|ask{pk})$")  # its tabs and Ask AI chat
     for key in [key for key in list(request.session.keys()) if spaces.match(key)]:
         registry.discard(request.session.pop(key, None))
     logger.info("Workspace %s %r deleted by %s", pk, name, user_name(request))

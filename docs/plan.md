@@ -1,86 +1,79 @@
-# Phase 23 plan: Report dates (delete many, pick which dates, no duplicate "As of")
+# Phase 24 plan: Ask AI about a workspace (chat)
 
-**Status: done.** Grill-me Q1–Q6 all "yes". All 3 improvements in ONE step (one commit).
-Build notes: the Dates page sends ticked dates by POST (hundreds don't fit in a web address);
-the confirm page's button adds `confirmed=yes`. "Month-ends" on a report with no finished month
-yet says so ("pick Month-ends + latest or Latest date only") instead of loading an empty table.
-Review: the "Amount 2" rename (Q4) and the month-end rule (Q3) kept as agreed.
-The AI assistant (what Phase 22 prepared for) is a later phase. Phase 22 plan: `docs/plan-phase-22.md`.
+**Status: step 1 done** (button, chat page, settings, text + table answers, "How was this calculated?", one retry; 22 tests in `tests/test_ask_ai.py`). Step 2 (charts) next. Grill-me Q1–Q12 agreed (Q11: no, keep it simple).
+Build notes (step 1): the chat has its own in-memory store per browser and workspace (session key `transform_data_store:ask<id>`), read from the current version's saved copy; the tables are DuckDB views over the frames, locked by the SQL guard. Two AI calls per question: write the query, then explain up to 50 rows (if the second fails, a plain row count is shown). `sqlguard.run` got `max_rows` (keeps 10,000, still counts all). Phase 23 plan: `docs/plan-phase-23.md`.
 
-## What the user asked for (agreed in the suggestions round)
-1. Periodic report: delete the data of **many selected dates** at once.
-2. Workspace → Company data → a report: bring only **every month-end**, **month-end + latest date**,
-   or **latest date only** (default stays "all dates").
-3. If the dataset already has a column called "As of", that column becomes **"As of 2"**
-   (the date column added by the report stays "As of").
+## What the user asked for
+An **Ask AI** button on each workspace row (before Open / Rename / Delete). It opens a chat page
+for that workspace. You type a question in plain words, the AI writes a read-only query, the app
+runs it, and you get an answer as **text**, a **table** or a **chart**, with a
+"How was this calculated?" link that shows the query.
+
+Example: "Which customer had the highest sales in March?" →
+*"Acme Ltd, ₹4,20,000 (18% of March sales)."* + a 1-row table + "How was this calculated?".
 
 ## What already exists (so we do not rebuild it)
-- The **Dates** page already lists loaded dates, and each row has a **Remove** button for ONE date
-  (`upload_views.remove_date` → `upload.remove_date`). It is saved as an upload ("Remove a date"),
-  so **History → Undo** puts the rows back. Improvement 1 = the same thing for many dates.
-- `transform_company._labels()` already keeps names unique. Improvement 3 only changes the
-  fallback name (today the stored name such as `as_of`; new: "As of 2").
+- **AI providers** (`transform/ai/providers.py`): Claude, Gemini, OpenAI-compatible; list models
+  (= "Test connection"); `chat()`; the key is never logged or shown in an error.
+- **AI setup in memory** (`SharedAi`, one per browser): Transform and Errors & flags already share it.
+- **SQL guard** (`rules/sqlguard.py`): one SELECT only, only the named tables, no files, time limit.
+- **"Retry once"** pattern: `rules/ai.py` gives the AI the error and one more try.
+- **10-message chat**: `AI_CHAT_MESSAGES = 10` in Transform.
+- **Column descriptions + relationships** (Phase 22) are kept in each workspace version.
+- **Opening a workspace read-only** (`open_workspace`), for people who can't edit.
+- **django-datatable `RowsTable`** for rows held in memory (sort, search, pages, CSV).
+- Not there yet: **Chart.js** (will be added as a local file in `static/vendor`, like htmx / Alpine).
 
-## Decisions
-- **Improvement 1 – same rules as today's Remove**: needs upload permission; asks to confirm;
-  **can be undone**: **one history line for the whole delete**, so **one Undo** brings every date back
-  (Undo only works on the newest line, so one line per date would need several Undos).
-  Example: tick 12 Jan, 13 Jan, 14 Jan → "Delete 3 dates (about 1,800 rows)?" → Delete →
-  1 history line "Removed 3 dates (12-01-2026, 13-01-2026, 14-01-2026)" → Undo → all 3 back.
-  Whole thing is **all-or-nothing**: if one date fails, none are deleted. Ticking one date = today's Remove.
-- **Improvement 2 – month-end** = the **last loaded date of each month** (28 Mar if 31 Mar is not loaded).
-  An unfinished current month is **left out** of option 2, but **latest date** adds it in option 3.
-  **The latest month counts as finished only if its latest date is the real calendar month-end.**
-  Examples: daily data up to 10 Dec → Dec left out; data up to 30 Nov → Nov in;
-  weekday data up to Fri 28 Nov → Nov left out until a December date is loaded.
-  Example (daily data up to 10 Dec): month-ends = Jan…Nov (11 dates); +latest = 12 dates; latest = 1 date.
-- The choice is **saved with the table** (like the dataset name), so ⟳ Update data and recipe replays use it,
-  and "latest" is worked out again each time (it moves forward by itself).
-- **Row limit**: the "too many rows" check counts only the rows that will be read, so a big daily
-  report is not refused when only month-ends are asked for.
-- The dropdown shows only for periodic reports; other datasets are unchanged.
-- **Improvement 3 – space separator** ("As of 2", "As of 3"), for every clash, so a second "Amount" is
-  "Amount 2" (old workspaces that showed `amount_2` show "Amount 2" after the next refresh; a step
-  that named `amount_2` shows the usual "column not found" message and the column is picked again once.
-  Rare: only when a dataset has two columns with the same label).
-  Capital letters are ignored when comparing ("as of" = "As of").
+## How it works (short)
+1. Ask AI button → `workspaces/<id>/ask/` chat page (read access is enough).
+2. The page opens the workspace's **current version** read-only, so the tables are the ones you see
+   in Transform (after your steps).
+3. What the AI is sent: table names, column names + types, your column descriptions, the
+   relationships, and the last 10 chat messages. **No data rows** (see Q3 for the answer rows).
+4. AI answers with one JSON: `{"sql", "show": "text" | "table" | "chart", "chart": {...}}`
+   or `{"question": "..."}` if your question is unclear.
+5. The app checks the SQL with the guard and runs it on DuckDB (time limit). If it fails, the AI
+   gets the error once and tries again; a second failure shows a plain message.
+6. The answer appears: text, table (django-datatable), or chart (bar, horizontal bar, line, pie,
+   scatter, combo bar + line), plus "How was this calculated?" (the SQL, folded).
+7. ⚙ Settings on the page: provider, key, Test connection, model list. Key in memory only.
 
-## How it is built (short)
-**Improvement 1**
-- `upload.py`: `remove_dates(dataset, days, user)`, one transaction, **one Upload** ("Remove dates")
-  whose change log holds every removed row; `remove_date` becomes a one-date call of it. Check that
-  Undo (which today reads `as_of_date`, one date) puts back the rows of every date, and that the
-  History line names the dates.
-- `upload_views.py` + `urls.py`: `dates/remove/` (GET = confirm page, POST = delete) for the ticked dates.
-- `partials/date_row.html` / `dates_table.html`: a tick box per row, "Select all", and a
-  **Delete selected** button (tooltips on both). Existing single **Remove** stays.
-- Confirm page: `date_remove_many.html`, listing the dates and row totals.
+## Safety
+- Read-only: only one SELECT, only this workspace's tables, through the SQL guard.
+- The key is never saved, logged or shown. Plain messages, e.g. "Claude said the key is wrong.
+  Click ⚙ Settings and paste it again." / "The query took longer than 30 seconds and was stopped."
+- Errors are logged (without the key) before they are shown.
 
-**Improvement 2**
-- `periods.py`: `pick_dates(loaded_dates, mode)` → the dates to keep (pure function, easy to test).
-- `transform_company.py`: `read(request, name, max_rows, dates="all")`; keeps only those dates
-  and counts only those rows. `company_data.py`: `source_of(name, dates)`, `read(...)`,
-  `read_source(...)` pass `dates` on (only when not "all", so a host module without it still works).
-- `company_tables.html` + `company_load` view: the "Dates to bring" dropdown per report; the
-  table label shows it, e.g. "company: Stock (month-ends)".
-
-**Improvement 3**
-- `transform_company._labels()`: when a name is taken, use "<name> 2", "<name> 3"… (space), not the stored name.
+## Steps (one commit each)
+- **Step 1**: button, chat page, settings, text + table answers, "How was this calculated?", retry once.
+- **Step 2**: charts (Chart.js, 6 types), docs, browser test, review fixes.
 
 ## Tests (written and run with the build)
-- 1: delete 3 of 5 dates → 3 gone, 2 stay; one history line naming the 3 dates; one Undo brings all 3 back;
-  single-date Remove still works as before (old history lines still undo);
-  no permission → refused; a date with no rows → nothing deleted; not a periodic report → 404;
-  confirm page shows counts.
-- 2: `pick_dates` for all four modes (daily data, a month with no 31st loaded, only one date,
-  empty report, latest = month-end, latest = 30 Nov / weekday 28 Nov); `read` returns only those dates; row limit counts only them;
-  saved choice used by ⟳ Update data and by a recipe replay; old source without "dates" = all dates.
-- 3: dataset with its own "As of" → "As of 2"; two clashes → "As of 2", "As of 3"; a second "Amount" →
-  "Amount 2"; SELECT over the dataset sees the same names; no clash → names unchanged.
-- Whole existing suite (2,146 normal + 23 e2e) must still pass.
-
-## End of phase
-Update "Current phase" in `FinData/CLAUDE.md`, run `/code-review`.
+- Button shows for read-only people too; a user of another company → refused.
+- Only names, types, descriptions and relationships go to the AI (fake provider records the prompt).
+- Guard refuses UPDATE / DELETE / reading files / other tables; the AI's bad SQL → one retry → plain message.
+- Text, table and chart answers; a chart naming a column that isn't in the result → shown as a table.
+- 11th message drops the oldest; "New chat" clears it; key never in logs or the page HTML.
+- Whole existing suite must still pass.
 
 ## Not in this phase
-"Keep 1 per week" quick button; filtering inside the user's own SELECT; changing the Dates calendar.
+Saved chats per workspace; asking across several workspaces; the AI changing data or steps.
+
+## Decisions (grill-me)
+- **Q1 Tables**: the tables **after your steps** (as seen in Transform), not the raw loaded ones.
+- **Q2 Version**: the **current version** only; page shows "Asking about: Bank recon · April".
+- **Q3 Rows to AI**: never the tables; **up to 50 rows of each answer** so it can explain them.
+  Small print on the page says so. No "Send sample rows" tick.
+- **Q4 AI setup**: shared with Transform and Errors & flags (one per browser, memory only).
+- **Q5 Chat life**: refresh keeps it; **New chat** clears it; gone on logout / restart / session
+  timeout; one chat per workspace.
+- **Q6 Limits**: table up to 10,000 rows (says "first 10,000 of 52,300"); chart up to 500 points
+  (else a table + "try 'by month'"); query stops after 30 seconds.
+- **Q7 Answer look**: always a short text line; then a table (more than 1 row or column) or a chart
+  (AI's pick or when asked) with a "See the rows" link; "How was this calculated?" (folded SQL) on every answer.
+- **Q8 Someone editing**: chat reads the last saved state; never takes the edit lock.
+- **Q9 Steps**: as above.
+- **Q10 No tables**: button greyed out, tooltip "Load a table first, then ask questions about it."
+- **Q11 AI switched off by host**: no special handling; the button is always shown (keep it simple).
+- **Q12 First visit, no AI set up**: ⚙ Settings opens by itself with "Pick your AI and paste its key
+  to start. The key stays in memory only and is never saved."; question box disabled until a model is picked.

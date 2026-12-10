@@ -65,24 +65,27 @@ def workspaces(request):
     listed = Workspace.objects.filter(company_key=current.key).annotate(
         version_count=Count("versions"),
     )
-    names = dict(
-        WorkspaceVersion.objects.filter(
+    currents = {
+        workspace_id: (name, bool((state or {}).get("tables")))
+        for workspace_id, name, state in WorkspaceVersion.objects.filter(
             workspace__company_key=current.key, is_current=True
-        ).values_list("workspace_id", "name")
-    )
+        ).values_list("workspace_id", "name", "state")
+    }
     for workspace in listed:
         editing = saved.lock_fresh(workspace, now)
         rows.append(
             {
                 "id": workspace.pk,
                 "name": workspace.name,
-                "version": names.get(workspace.pk, ""),
+                "version": currents.get(workspace.pk, ("", False))[0],
+                "has_tables": currents.get(workspace.pk, ("", False))[1],
                 "versions": workspace.version_count,
                 "changed": timezone.localtime(workspace.changed_at or workspace.created_at),
                 "changed_by": workspace.changed_by or workspace.created_by,
                 "editing": saved.editing_text(workspace) if editing else "",
                 "editor": workspace.lock_by if editing else "",
                 "url": open_url(workspace),
+                "ask_url": reverse("findata:workspace_ask", args=[workspace.pk]),
             }
         )
     table = RowsTable(

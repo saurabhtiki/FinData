@@ -2,6 +2,7 @@ from django.urls import path
 
 from . import (
     api_views,
+    ask_views,
     browse_views,
     db_views,
     edit_views,
@@ -47,6 +48,18 @@ urlpatterns = [
     ),
     path("workspaces/<int:pk>/update/", workspace_views.workspace_update, name="workspace_update"),
     path("workspaces/<int:pk>/undo/", workspace_views.workspace_undo, name="workspace_undo"),
+    path("workspaces/<int:pk>/ask/", ask_views.workspace_ask, name="workspace_ask"),
+    path(
+        "workspaces/<int:pk>/ask/question/",
+        ask_views.workspace_ask_question,
+        name="workspace_ask_question",
+    ),
+    path("workspaces/<int:pk>/ask/new/", ask_views.workspace_ask_new, name="workspace_ask_new"),
+    path(
+        "workspaces/<int:pk>/ask/rows/<str:turn_id>/",
+        ask_views.workspace_ask_rows,
+        name="workspace_ask_rows",
+    ),
     path("<int:pk>/edits/row/", edit_views.row_form, name="edit_row"),
     path("<int:pk>/edits/delete/", edit_views.delete_rows, name="edit_delete"),
     path("<int:pk>/edits/set/", edit_views.set_column, name="edit_set"),

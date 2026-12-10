@@ -1,0 +1,6 @@
+{% comment %}One Ask AI answer's rows (sort, search, pages, CSV), or why they are gone.{% endcomment %}
+{% if gone %}
+<div role="alert" class="alert alert-soft alert-warning text-sm">{{ gone }}</div>
+{% else %}
+{% include "django_datatable/list_table.html" with empty_text="The query found no rows." %}
+{% endif %}
