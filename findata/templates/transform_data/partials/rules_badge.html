@@ -1,0 +1,2 @@
+{% load humanize %}{# The count on the Errors & flags tab. `oob`: sent with the panel itself. #}
+<span id="rules-tab-badge" {% if oob %}hx-swap-oob="true"{% endif %}>{% if rules %}<span class="badge badge-sm {% if total %}badge-warning{% else %}badge-success badge-soft{% endif %}" title="Rows your {{ rules }} rule{{ rules|pluralize }} found on the tables as they are now">{% if total %}{{ total|intcomma }} found{% else %}✓ 0{% endif %}</span>{% endif %}</span>

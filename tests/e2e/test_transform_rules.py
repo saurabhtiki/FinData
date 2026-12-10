@@ -26,6 +26,7 @@ def test_a_check_rule_on_a_table_shows_its_rows_and_downloads_a_flags_sheet(page
     )
     page.get_by_role("button", name="Upload").first.click()
     page.get_by_title("Read the files with these rows into tables").click()
+    page.get_by_role("tab", name="Errors & flags").click()  # the rules have their own tab
     expect(page.get_by_text("No rules yet.")).to_be_visible()
     shot(page, "t1-card-empty")
 

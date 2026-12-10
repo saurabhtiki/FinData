@@ -1,0 +1,104 @@
+{% load humanize %}{% comment %} The Column descriptions tab: pick a table on the left; one row per column (name · type ·
+examples · description). Each description is kept as you type (htmx), so there is no Save button.
+Descriptions whose column (or table) is gone stay, marked, until removed with ✕. {% endcomment %}
+<div class="grid gap-5 lg:grid-cols-[22rem_minmax(0,1fr)]">
+  <aside>
+    <section class="card border border-base-300 bg-base-100">
+      <div class="card-body gap-3 p-4">
+        <h2 class="font-semibold">Tables</h2>
+        <ul class="space-y-1">
+          {% for table in tables %}
+          <li>
+            <a href="?tab=columns&table={{ table.name|urlencode }}" class="flex min-w-0 items-center gap-2 rounded-field px-2 py-1.5 hover:bg-base-200 {% if table.name == note_table %}bg-primary/10 font-medium{% endif %}" title="Describe the columns of “{{ table.name }}”">
+              <span class="truncate">{{ table.name }}</span>
+              <span class="ml-auto shrink-0 text-xs text-base-content/60">{{ table.frame.columns|length }} column{{ table.frame.columns|length|pluralize }}</span>
+            </a>
+          </li>
+          {% endfor %}
+          {% for name in gone_tables %}
+          <li>
+            <a href="?tab=columns&table={{ name|urlencode }}" class="flex min-w-0 items-center gap-2 rounded-field px-2 py-1.5 text-warning hover:bg-base-200 {% if name == note_table %}bg-warning/10 font-medium{% endif %}" title="“{{ name }}” is not on the page now (removed or renamed), but has descriptions">
+              <span aria-hidden="true">⚠</span><span class="truncate">{{ name }}</span>
+              <span class="ml-auto shrink-0 text-xs">not found</span>
+            </a>
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="text-xs text-base-content/60">Say what each column means, e.g. <i>Inv_No</i> = “Invoice number, one per bill”. Kept with the workspace and the recipe, for people and, later, the AI assistant.</p>
+      </div>
+    </section>
+  </aside>
+
+  <section class="card min-w-0 border border-base-300 bg-base-100" aria-labelledby="column-notes-title">
+    <div class="card-body gap-3 p-4">
+      <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 id="column-notes-title" class="font-semibold">{{ note_table }}</h2>
+        {% if note_table_gone %}<span class="badge badge-warning badge-sm" title="This table is not on the page now">table not found</span>
+        {% else %}<span class="text-sm text-base-content/60">{{ note_rows|length }} column{{ note_rows|length|pluralize }}</span>{% endif %}
+        {% if read_only %}<span class="badge badge-ghost badge-sm" title="You can read the descriptions, not change them">read-only</span>{% endif %}
+      </div>
+
+      {% if note_rows %}
+      <ul class="divide-y divide-base-200">
+        {% for row in note_rows %}
+        <li class="grid gap-2 py-3 md:grid-cols-[14rem_minmax(0,1fr)]">
+          <div class="min-w-0">
+            <div class="truncate font-medium" title="{{ row.column }}">{{ row.column }}</div>
+            <div class="text-xs text-base-content/60" title="What the values look like">{{ row.type }}</div>
+            {% if row.samples %}
+            <div class="mt-1 flex flex-wrap gap-1" title="Example values from this column">
+              {% for sample in row.samples %}<span class="badge badge-ghost badge-xs max-w-full truncate">{{ sample }}</span>{% endfor %}
+            </div>
+            {% endif %}
+          </div>
+          <form class="min-w-0" onsubmit="return false">
+            {% csrf_token %}
+            <input type="hidden" name="table" value="{{ note_table }}">
+            <input type="hidden" name="column" value="{{ row.column }}">
+            <textarea name="note" rows="2" maxlength="{{ max_note }}" class="textarea textarea-sm w-full"
+              aria-label="Description of {{ row.column }}"
+              placeholder="What does “{{ row.column }}” mean?"
+              title="Describe “{{ row.column }}” in plain words (at most {{ max_note }} characters). Kept by itself as you type."
+              {% if read_only %}disabled{% else %}hx-post="{% url 'transform_data:column_note_save' %}"
+              hx-trigger="input changed delay:800ms, change"
+              hx-target="next .note-status" hx-swap="innerHTML"{% endif %}>{{ row.note }}</textarea>
+            <span class="note-status block min-h-4" aria-live="polite"></span>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% elif not note_gone %}
+      <p class="rounded-box bg-base-200 p-3 text-sm text-base-content/70">This table has no columns.</p>
+      {% endif %}
+
+      {% if note_gone %}
+      <div class="rounded-box border border-warning/40 bg-warning/5 p-3">
+        <h3 class="text-sm font-medium">⚠ Descriptions of columns not found in this table</h3>
+        <p class="text-xs text-base-content/70">A step may have renamed or removed these columns. They are kept until you remove them.</p>
+        <ul class="mt-2 space-y-2">
+          {% for item in note_gone %}
+          <li class="flex items-start gap-2 rounded-field border border-base-300 bg-base-100 p-2">
+            <div class="min-w-0 flex-1">
+              <div class="font-medium">{{ item.column }} <span class="badge badge-warning badge-xs" title="“{{ note_table }}” has no column “{{ item.column }}” now">column not found</span></div>
+              <p class="text-sm text-base-content/70">{{ item.note }}</p>
+            </div>
+            {% if not read_only %}
+            <form onsubmit="return false">
+              {% csrf_token %}
+              <input type="hidden" name="table" value="{{ note_table }}">
+              <input type="hidden" name="column" value="{{ item.column }}">
+              <input type="hidden" name="remove" value="1">
+              <button type="button" class="btn btn-ghost btn-xs" aria-label="Remove the description of {{ item.column }}"
+                title="Remove this description (its column is gone)"
+                hx-post="{% url 'transform_data:column_note_save' %}" hx-target="closest li" hx-swap="outerHTML"
+                hx-confirm="Remove the description of “{{ item.column }}”?">✕</button>
+            </form>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+</div>

@@ -149,7 +149,41 @@
   </div>
   {% else %}
 
+  {# ---------- tabs (the address keeps the open one: ?tab=…) ---------- #}
+  <div role="tablist" class="tabs tabs-border" aria-label="Parts of this work">
+    <a role="tab" href="?{% if current %}table={{ current.name|urlencode }}{% endif %}" class="tab gap-2 {% if tab == 'load' %}tab-active{% endif %}" {% if tab == 'load' %}aria-selected="true"{% endif %} title="Add data, clean and reshape it with steps, and look at the tables">Load &amp; transform</a>
+    <a role="tab" href="?tab=columns{% if current %}&table={{ current.name|urlencode }}{% endif %}" class="tab gap-2 {% if tab == 'columns' %}tab-active{% endif %}" {% if tab == 'columns' %}aria-selected="true"{% endif %} title="Say what each column means, e.g. Inv_No = invoice number. For people and, later, the AI assistant.">
+      Column descriptions
+      {% if note_counts %}<span class="badge badge-sm {% if note_counts.0 == note_counts.1 %}badge-success badge-soft{% else %}badge-ghost{% endif %}" title="{{ note_counts.0 }} of {{ note_counts.1 }} columns have a description">{{ note_counts.0 }}/{{ note_counts.1 }}</span>{% endif %}
+    </a>
+    <a role="tab" href="?tab=rules{% if current %}&table={{ current.name|urlencode }}{% endif %}" class="tab gap-2 {% if tab == 'rules' %}tab-active{% endif %}" {% if tab == 'rules' %}aria-selected="true"{% endif %} title="Rules that check the tables: errors (must hold) and flags (possible mistakes)">
+      Errors &amp; flags
+      {% if tab == 'rules' %}<span id="rules-tab-badge"></span>{% else %}<span id="rules-tab-badge" hx-get="{% url 'transform_data:rules_panel' %}?badge=1" hx-trigger="load" hx-swap="outerHTML"></span>{% endif %}
+    </a>
+  </div>
 
+  {% if tab == "columns" %}
+  {% include "transform_data/partials/column_notes.html" %}
+  {% elif tab == "rules" %}
+  {# ---------- errors & flags on the result ---------- #}
+  <section id="transform-rules" class="card min-w-0 border border-base-300 bg-base-100" aria-labelledby="transform-rules-title">
+    <div class="card-body gap-3 p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="transform-rules-title" class="font-semibold">Errors &amp; flags</h2>
+        {% if not read_only %}<a class="btn btn-soft btn-sm" href="{% url 'transform_data:rule_new' %}?table={{ current.name|urlencode }}" title="Check “{{ current.name }}” with a ready-made check or a rule the AI writes, e.g. Amount below 0">+ New rule on {{ current.name }}</a>{% endif %}
+      </div>
+      {% if tables|length > 1 %}
+      <div class="flex flex-wrap items-center gap-1 text-sm" aria-label="Table for a new rule">
+        <span class="text-base-content/60">New rule on:</span>
+        {% for table in tables %}<a href="?tab=rules&table={{ table.name|urlencode }}" class="badge badge-sm {% if table.name == current.name %}badge-primary{% else %}badge-ghost{% endif %}" title="Pick “{{ table.name }}” for + New rule">{{ table.name }}</a>{% endfor %}
+      </div>
+      {% endif %}
+      <div hx-get="{% url 'transform_data:rules_panel' %}" hx-trigger="load" aria-live="polite">
+        <span class="loading loading-spinner loading-sm" aria-label="Running the rules"></span>
+      </div>
+    </div>
+  </section>
+  {% else %}
   <div class="grid gap-5 lg:grid-cols-[22rem_minmax(0,1fr)]">
     <aside class="space-y-5">
       {# ---------- 1 · tables ---------- #}
@@ -258,21 +292,9 @@
         {% include "transform_data/partials/preview_table.html" %}
       </div>
     </section>
-
-    {# ---------- 4 · errors & flags on the result ---------- #}
-    <section id="transform-rules" class="card min-w-0 border border-base-300 bg-base-100" aria-labelledby="transform-rules-title">
-      <div class="card-body gap-3 p-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="transform-rules-title" class="flex items-center gap-2 font-semibold"><span class="badge badge-primary badge-sm">4</span> Errors &amp; flags</h2>
-          {% if not read_only %}<a class="btn btn-soft btn-sm" href="{% url 'transform_data:rule_new' %}?table={{ current.name|urlencode }}" title="Check “{{ current.name }}” with a ready-made check or a rule the AI writes, e.g. Amount below 0">+ New rule on {{ current.name }}</a>{% endif %}
-        </div>
-        <div hx-get="{% url 'transform_data:rules_panel' %}" hx-trigger="load" aria-live="polite">
-          <span class="loading loading-spinner loading-sm" aria-label="Running the rules"></span>
-        </div>
-      </div>
-    </section>
     </div>
   </div>
+  {% endif %}
   {% endif %}
 </div>
 

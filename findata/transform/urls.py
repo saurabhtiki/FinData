@@ -17,6 +17,7 @@ urlpatterns = [
     path("source/company/load/", views.company_load, name="company_load"),
     path("table/remove/", views.remove_table, name="remove_table"),
     path("table/profile/", views.table_profile, name="table_profile"),
+    path("columns/note/", views.column_note_save, name="column_note_save"),
     path("start-over/", views.start_over, name="start_over"),
     path("step/pick/", views.step_picker, name="step_picker"),
     path("step/form/", views.step_form, name="step_form"),

@@ -25,7 +25,7 @@ from findata.core.loading import UploadRejected, display_value
 from findata.core.store import MB, ServerBusy
 from findata.core.uploads import MemoryOnlyUploadHandler
 
-from . import company_data, conf, downloads, workspaces
+from . import company_data, conf, data_notes, downloads, workspaces
 from .ai.proposal import headline
 from .ai.providers import PROVIDERS, AiFailed
 from .engine.exceptions import PipelineStorageError, TransformError, TransformExportError
@@ -125,7 +125,15 @@ def home(request):
         "space": space_of(request),
         "workspace": workspaces.opened(request),
         "read_only": bool(getattr(workspaces.opened(request), "read_only", "")),
+        "tab": _tab_of(request),
     }
+    if store and tables:
+        context["note_counts"] = data_notes.counts(store)
+    if context["tab"] == "columns" and store:
+        context.update(_columns_tab(store, selected, current))
+        return render(request, "transform_data/home.html", context)
+    if context["tab"] != "load":
+        return render(request, "transform_data/home.html", context)
     if current is not None:
         table = _preview_table(request, current)
         context.update(table=table, preview_rows=conf.get("PREVIEW_ROWS"))
@@ -135,6 +143,58 @@ def home(request):
             return render(request, "transform_data/partials/preview_table.html", context)
         context["reconcile"] = downloads.reconcile_cards(store, current.name)
     return render(request, "transform_data/home.html", context)
+
+
+TABS = ("load", "columns", "rules")  # Load & transform · Column descriptions · Errors & flags
+
+
+def _tab_of(request) -> str:
+    tab = request.GET.get("tab", "")
+    return tab if tab in TABS else "load"
+
+
+def _columns_tab(store: TransformStore, selected: str, current) -> dict:
+    """The Column descriptions tab: the picked table's columns with their descriptions. A
+    table that is gone but still has descriptions can be picked too (to remove them)."""
+    gone_tables = data_notes.tables_with_gone_notes(store)
+    name = selected if selected in gone_tables else (current.name if current else "")
+    rows, gone = data_notes.column_rows(store, name) if name else ([], [])
+    return {
+        "note_table": name,
+        "note_table_gone": name in gone_tables,
+        "note_rows": rows,
+        "note_gone": gone,
+        "gone_tables": gone_tables,
+        "max_note": data_notes.MAX_NOTE,
+    }
+
+
+@require_POST
+def column_note_save(request):
+    """Keep one column description (htmx, as the user types). `remove=1` takes away one whose
+    column is gone: the row disappears."""
+    store = _store(request)
+    table, column = request.POST.get("table", ""), request.POST.get("column", "")
+    removing = request.POST.get("remove") == "1"
+    if store is None:
+        logger.info("Column description refused: the tables are gone")
+        return render(
+            request,
+            "transform_data/partials/note_status.html",
+            {"problem": "Your tables are gone (not used for a while). Reload the page."},
+        )
+    try:
+        kept = data_notes.set_note(
+            store, table, column, "" if removing else request.POST.get("note", "")
+        )
+    except data_notes.NoteRefused as error:
+        return render(request, "transform_data/partials/note_status.html", {"problem": str(error)})
+    logger.info("Column description of %s.%s %s", table, column, "set" if kept else "removed")
+    if removing:
+        return HttpResponse("")  # the row goes away
+    return render(
+        request, "transform_data/partials/note_status.html", {"saved": True, "kept": kept}
+    )
 
 
 def _step_rows(store: TransformStore) -> list[dict]:
@@ -736,8 +796,25 @@ def company_load(request):
         names = store.add_company(frames)
     except UploadRejected as error:  # logged where it is raised
         return _source_error(request, str(error))
+    _fill_company_notes(request, store, names)
     messages.success(request, _loaded_message(store, "Company data", names))
     return _hx_home(request, names[-1])
+
+
+def _fill_company_notes(request, store: TransformStore, names=None) -> None:
+    """Put each company dataset's own column descriptions into the empty boxes of its table
+    (`names`: just these tables; None: every company table). Typed text is never changed."""
+    if company_data.provider() is None:
+        return
+    for name, table in list(store.uploads.items()):
+        source = table.input_source or {}
+        if names is not None and name not in names:
+            continue
+        if source.get("type") != company_data.SOURCE_TYPE or not source.get("dataset"):
+            continue
+        found = company_data.column_descriptions(request, source["dataset"])
+        if data_notes.fill_empty(store, name, found):
+            logger.info("Column descriptions of %s filled from company data", name)
 
 
 def _load_company_tables(request, store: TransformStore, pipeline) -> list[str]:
@@ -1591,6 +1668,8 @@ def _apply_recipe(request, store: TransformStore, text: str):
         return _home(request)
     store.recipe_tables = list(pipeline.tables)  # after load_steps: shown until all are here
     store.rules = downloads.recipe_rules(text)  # the recipe's errors & flags replace these
+    store.column_notes = downloads.recipe_column_notes(text)  # and its column descriptions
+    _fill_company_notes(request, store)
     if missing:
         count = len(missing)
         messages.warning(

@@ -13,6 +13,9 @@ The module gives two functions:
     query(request, select: str, max_rows: int) -> pandas DataFrame      (optional)
         The result of the user's own SELECT over the datasets by name, e.g.
         SELECT "Invoice No", Amount FROM Payments WHERE Amount > 1000. Same errors.
+    column_descriptions(request, name: str) -> {"Invoice No": "Invoice number, one per bill"}
+        (optional) What each column means, keyed as read() names them. They fill the empty
+        boxes of the Column descriptions tab when the dataset is loaded.
 
 A table read this way remembers {"type": "company", "dataset": "Payments"} (or "select": the
 SQL) for its recipe; a replay reads it again, in whatever company is open then.
@@ -90,6 +93,21 @@ def query(request, select: str):
         logger.info("Company data SELECT refused: the host has no query()")
         raise UploadRejected("Writing your own SELECT over company data is not possible here.")
     return host.query(request, select, conf.get("DB_MAX_ROWS"))
+
+
+def column_descriptions(request, name: str) -> dict[str, str]:
+    """The dataset's own column descriptions, {column as read: text}, from the host's optional
+    `column_descriptions(request, name)`. {} when the host has none or it fails: they only
+    fill empty boxes on the Column descriptions tab, so nothing stops for them."""
+    host = provider()
+    if host is None or not hasattr(host, "column_descriptions"):
+        return {}
+    try:
+        found = host.column_descriptions(request, name) or {}
+    except Exception:  # the host's own code: the table is loaded; just no descriptions
+        logger.exception("Company data: column descriptions of %s could not be read", name)
+        return {}
+    return {str(column): str(text) for column, text in found.items() if text}
 
 
 def read_source(request, source: dict):

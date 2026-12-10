@@ -40,7 +40,7 @@ import pandas as pd
 from django.contrib import messages
 from django.urls import reverse
 
-from .downloads import recipe_rules
+from .downloads import recipe_column_notes, recipe_rules
 from .recipes import read
 from .state import SPACE_FIELD, SPACE_KEY, HostLink, new_run_space, registry
 
@@ -98,6 +98,7 @@ def open_for_host(
             sources=sources,
         )
         store.rules = recipe_rules(recipe)  # the recipe's errors & flags
+        store.column_notes = recipe_column_notes(recipe)  # and its column descriptions
     except Exception:  # leave no empty run behind: plain /transform/ opens own work again
         registry.clear(request)
         request.session.pop(SPACE_KEY, None)

@@ -7,7 +7,7 @@ import logging
 
 import pandas as pd
 
-from . import conf, rules
+from . import conf, data_notes, rules
 from .engine.exceptions import (
     InvalidStepParamsError,
     PipelineStorageError,
@@ -156,6 +156,8 @@ def recipe_dict(
     recipe = {"kind": RECIPE_KIND, "name": pipeline.display_name(), **payload}
     if store.rules:  # errors & flags on the result tables travel with the steps
         recipe["rules"] = rules.for_recipe(store)
+    if store.column_notes:  # what each column means, for people and (later) the AI
+        recipe["column_notes"] = data_notes.for_recipe(store)
     keep = conf.get("RECIPE_KEEP_SECRETS") if keep_secrets is None else keep_secrets
     return recipe if keep else blank_secrets(recipe)
 
@@ -179,6 +181,16 @@ def recipe_rules(recipe: dict | str | None) -> list[dict]:
         except ValueError:
             return []
     return rules.clean(recipe.get("rules")) if isinstance(recipe, dict) else []
+
+
+def recipe_column_notes(recipe: dict | str | None) -> dict[str, dict[str, str]]:
+    """The column descriptions a recipe carries (checked), {} for none or an older recipe."""
+    if isinstance(recipe, str):
+        try:
+            recipe = json.loads(recipe)
+        except ValueError:
+            return {}
+    return data_notes.clean(recipe.get("column_notes")) if isinstance(recipe, dict) else {}
 
 
 def missing_tables(store: TransformStore, pipeline: SavedPipeline) -> list[str]:

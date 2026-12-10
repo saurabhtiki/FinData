@@ -63,7 +63,12 @@ def rules_panel(request):
         item["total"] = sum(result.count for result in item["results"])
     for result in results:
         result.shown_rows = result.shown(ROWS_SHOWN)
+    if request.GET.get("badge"):  # the count on the Errors & flags tab
+        context = {"total": sum(item["total"] for item in lists), "rules": len(results)}
+        return render(request, "transform_data/partials/rules_badge.html", context)
     context = {"lists": lists, "has_rules": bool(results), "rows_shown": ROWS_SHOWN}
+    # the Errors & flags tab's count, updated with the panel (htmx out-of-band)
+    context.update(total=sum(item["total"] for item in lists), rules=len(results), oob=True)
     return render(request, "transform_data/partials/rules_panel.html", context)
 
 
@@ -79,7 +84,7 @@ def rule_new(request):
         "base_template": conf.get("BASE_TEMPLATE"),
         "dataset": target,
         **shared.editor_context(request, target),
-        "back_url": home_url(request, target.name),
+        "back_url": home_url(request, target.name, tab="rules"),
         "space": space_of(request),
     }
     return render(request, "transform_data/rule_new.html", context)
@@ -143,7 +148,7 @@ def rule_save(request):
         f"Added the {kept['kind']} rule “{kept['name']}”. It runs on every change, and is kept "
         "in the recipe when you save one.",
     )
-    url = home_url(request, target.name, "#transform-rules")
+    url = home_url(request, target.name, tab="rules")
     return shared.hx_redirect(url)
 
 
@@ -157,4 +162,4 @@ def rule_remove(request):
         return _home(request)
     logger.info("Transform rule %r removed", gone["name"])
     messages.success(request, f"Removed the rule “{gone['name']}”.")
-    return _home(request, gone["table"])
+    return redirect(home_url(request, gone["table"], tab="rules"))

@@ -239,6 +239,8 @@ class TransformStore(DataStore):
         # newest first) and Notes for AI of Transform tables (a dataset's are saved with it).
         self.rule_questions: dict[str, list[str]] = {}
         self.rule_notes: dict[str, str] = {}
+        # Column descriptions ({table: {column: text}}), kept with the recipe (data_notes.py).
+        self.column_notes: dict[str, dict[str, str]] = {}
         # Transform with AI: provider, key and model. In memory only (never the session
         # database, never logged). One setup for the browser: its stores (one per company)
         # share the holder (TransformRegistry.for_request).
@@ -1018,6 +1020,7 @@ class TransformStore(DataStore):
             self._pending = self._pending_files = self._staged = None
             self.recipe_tables, self.host, self.rules = [], None, []
             self.rule_notes, self.workspace_waiting = {}, []  # "Start over" clears them too
+            self.column_notes = {}
             self._ai_candidate = self.ai_proposal = None
             self.ai_shared = SharedAi()  # let go of the shared setup; the other stores keep it
             self.ai_chat, self.ai_ask_options = [], {}
@@ -1113,14 +1116,19 @@ def space_of(request) -> str:
     return request.session.get(SPACE_KEY) or OWN_SPACE
 
 
-def home_url(request, table: str = "", anchor: str = "", space: str = "") -> str:
-    """The page's address in this request's space, e.g. /transform/?space=w12&table=Sales."""
+def home_url(request, table: str = "", anchor: str = "", space: str = "", tab: str = "") -> str:
+    """The page's address in this request's space, e.g. /transform/?space=w12&table=Sales.
+    `tab`: one of the page's tabs ("columns", "rules" …); "" = the first (Load & transform)."""
     from django.urls import reverse
 
     space = space or space_of(request)
     # "own" needs no mark unless a recipe run would catch a plain address (as before)
     marked = space != OWN_SPACE or bool(request.session.get(SPACE_KEY))
-    query = {**({SPACE_FIELD: space} if marked else {}), **({"table": table} if table else {})}
+    query = {
+        **({SPACE_FIELD: space} if marked else {}),
+        **({"table": table} if table else {}),
+        **({"tab": tab} if tab else {}),
+    }
     url = reverse("transform_data:home")
     return f"{url}?{urlencode(query)}{anchor}" if query else f"{url}{anchor}"
 

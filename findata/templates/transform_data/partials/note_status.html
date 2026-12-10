@@ -1,0 +1,3 @@
+{# The answer to typing a column description: "Saved ✓" or why it was not kept. #}
+{% if problem %}<span class="text-xs text-error" role="alert">{{ problem }}</span>
+{% elif saved %}<span class="text-xs text-success" title="Kept by itself: no Save button">Saved ✓</span>{% endif %}

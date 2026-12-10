@@ -176,7 +176,7 @@ def test_ask_ai_without_an_ai_says_how_to_connect(loaded):
 
 
 def test_the_page_shows_the_rules_card_and_the_sheet_ticks(loaded):
-    page = loaded.get("/transform/?table=sales").content.decode()
+    page = loaded.get("/transform/?table=sales&tab=rules").content.decode()  # its own tab
     assert "Errors &amp; flags" in page and "+ New rule on sales" in page
     assert 'name="sheets"' not in page  # no rules yet: no sheet ticks
     keep_rule(loaded)

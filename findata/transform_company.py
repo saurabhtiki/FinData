@@ -123,6 +123,23 @@ def read(request, name: str, max_rows: int) -> pd.DataFrame:
     return frame.rename(columns=_labels(dataset))
 
 
+def column_descriptions(request, name: str) -> dict[str, str]:
+    """Each column's own description (its help text), named as read() names the columns:
+    {"Invoice No": "Invoice number, one per bill"}. {} for a dataset that isn't there."""
+    company = current_company(request)
+    if company is None:
+        return {}
+    dataset = Dataset.objects.filter(company_key=company.key, name__iexact=name).first()
+    if dataset is None:
+        return {}
+    labels = _labels(dataset)
+    return {
+        labels.get(column.name, column.name): column.help_text
+        for column in dataset.columns.all()
+        if column.help_text
+    }
+
+
 def query(request, select: str, max_rows: int) -> pd.DataFrame:
     """The result of the user's SELECT over the current company's datasets, by name, with the
     columns by their labels: SELECT "Invoice No", Amount FROM Payments WHERE Amount > 1000."""
