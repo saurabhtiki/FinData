@@ -1,5 +1,5 @@
 """Ask AI about a workspace (Phase 24): the chat page, Ask, New chat, and each answer's table
-(sort, search, pages, CSV). Anyone who can open the company's workspaces may ask: asking never
+(sort, search, pages, CSV) or chart (drawn in the browser by static/findata/ask_chart.js). Anyone who can open the company's workspaces may ask: asking never
 changes data and never takes the edit lock. The logic is in findata.ask."""
 
 import logging
@@ -47,7 +47,11 @@ def _context(request, workspace: Workspace, **extra) -> dict:
             logger.info("Ask AI page for workspace %s: %s", workspace.pk, error)
             problem = str(error)
     items = [
-        {"turn": turn, "table": _answer_table(request, workspace, turn)}
+        {
+            "turn": turn,
+            "table": _answer_table(request, workspace, turn),
+            "chart_id": f"ask-chart-{turn.turn_id}",
+        }
         for turn in (ask.turns(store) if store else [])
     ]
     return {

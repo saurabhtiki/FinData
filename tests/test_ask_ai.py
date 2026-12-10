@@ -1,10 +1,12 @@
-"""Phase 24 step 1: Ask AI about a workspace — the button, the chat page, text and table answers,
+"""Phase 24: Ask AI about a workspace — the button, the chat page, text, table and chart answers,
 "How was this calculated?", one retry, the 10-message chat, safety. Fake AI replies only."""
 
 import json
 import logging
+from decimal import Decimal
 
 import pytest
+from django.contrib.staticfiles import finders
 from django.test import RequestFactory
 
 from findata import ask
@@ -253,6 +255,144 @@ def test_at_most_50_answer_rows_go_to_the_ai(alice, monkeypatch):
     assert turn.total == 120 and len(turn.rows) == 120
     explain = fake.sent[1][1][-1]["content"]
     assert "The first 50 are below." in explain and "\n49\n" in explain and "\n50\n" not in explain
+
+
+# ---------- charts ----------
+
+
+def chart_reply(sql, chart):
+    return json.dumps({"sql": sql, "chart": chart})
+
+
+def test_a_chart_answer_draws_with_the_rows_a_click_away(alice, monkeypatch):
+    workspace = workspace_with_sales(alice)
+    set_up_ai(alice, monkeypatch)
+    bar = {"type": "bar", "x": "Region", "y": ["Total sales"]}
+    FakeAi(monkeypatch, chart_reply(BY_REGION, bar), "East sold the most.")
+    chat = ask_question(alice, workspace, "Chart of sales by region")
+    turn = ask.turns(registry.get(alice.session[ask.session_key(workspace.pk)]))[0]
+    assert turn.chart == {
+        "type": "bar",
+        "x_name": "Region",
+        "series": [{"name": "Total sales", "values": [4100.0, 2600.0, 2500.0, None]}],
+        "labels": ["East", "North", "South", "West"],
+    }
+    assert f'id="ask-chart-{turn.turn_id}"' in chat and "askChart(" in chat
+    assert "See the rows" in chat and "Search this answer" in chat  # the table, folded
+    assert "How was this calculated?" in chat and "East sold the most." in chat
+
+
+def test_the_page_loads_chart_js_from_the_app_itself(alice):
+    workspace = workspace_with_sales(alice)
+    page = alice.get(f"/findata/workspaces/{workspace.pk}/ask/").content.decode()
+    assert '<script src="/static/findata/vendor/chart-4.6.3.umd.min.js">' in page
+    assert finders.find("findata/vendor/chart-4.6.3.umd.min.js")
+    assert finders.find("findata/ask_chart.js")
+
+
+@pytest.mark.parametrize(
+    "chart",
+    [
+        {"type": "bar", "x": "Area", "y": ["Total sales"]},  # no such column
+        {"type": "bar", "x": "Region", "y": ["Region"]},  # text, not numbers
+        {"type": "donut", "x": "Region", "y": ["Total sales"]},  # not a chart type
+        {"type": "combo", "x": "Region", "y": ["Total sales"]},  # combo needs 2 values
+        {"type": "scatter", "x": "Region", "y": ["Total sales"]},  # scatter x must be numbers
+        "bar",
+    ],
+)
+def test_a_chart_that_does_not_fit_shows_the_table(alice, monkeypatch, chart):
+    workspace = workspace_with_sales(alice)
+    set_up_ai(alice, monkeypatch)
+    FakeAi(monkeypatch, chart_reply(BY_REGION, chart), "East leads.")
+    chat = ask_question(alice, workspace, "Chart of sales by region")
+    assert "askChart(" not in chat and "Search this answer" in chat
+    if isinstance(chart, dict):
+        assert ask.CHART_MISFIT in chat.replace("&#x27;", "'")
+
+
+def test_too_many_points_shows_a_table_and_a_hint():
+    rows = [(number, number * 2) for number in range(501)]
+    chart, note = ask.chart_for(
+        {"type": "line", "x": "n", "y": ["double"]}, ["n", "double"], rows, 501
+    )
+    assert chart is None and "Too many points for a chart (501" in note and "by month" in note
+    chart, note = ask.chart_for(
+        {"type": "line", "x": "n", "y": ["double"]}, ["n", "double"], rows[:500], 500
+    )
+    assert chart["type"] == "line" and len(chart["labels"]) == 500 and note == ""
+
+
+def test_a_big_or_negative_pie_becomes_bars_and_a_scatter_keeps_numbers():
+    nine = [(f"P{number}", number + 1) for number in range(9)]
+    pie = {"type": "pie", "x": "Party", "y": ["Sales"]}
+    assert ask.chart_for(pie, ["Party", "Sales"], nine, 9)[0]["type"] == "hbar"
+    assert ask.chart_for(pie, ["Party", "Sales"], nine[:8], 8)[0]["type"] == "pie"
+    assert ask.chart_for(pie, ["Party", "Sales"], [("A", 5), ("B", -1)], 2)[0]["type"] == "hbar"
+    scatter, _ = ask.chart_for(
+        {"type": "scatter", "x": "Cost", "y": "Sales"},  # one y as text is fine
+        ["Cost", "Sales"],
+        [(Decimal("800.50"), 1200), (650, None)],
+        2,
+    )
+    assert scatter["x_values"] == [800.5, 650.0] and scatter["series"][0]["values"] == [
+        1200.0,
+        None,
+    ]
+
+
+def test_a_follow_up_sends_the_chart_back_to_the_ai(alice, monkeypatch):
+    workspace = workspace_with_sales(alice)
+    set_up_ai(alice, monkeypatch)
+    bar = {"type": "bar", "x": "Region", "y": ["Total sales"]}
+    pie = {**bar, "type": "pie"}
+    fake = FakeAi(
+        monkeypatch,
+        chart_reply(BY_REGION, bar),
+        "East leads.",
+        chart_reply(BY_REGION, pie),
+        "As a pie.",
+    )
+    ask_question(alice, workspace, "Chart of sales by region")
+    chat = ask_question(alice, workspace, "Make it a pie")
+    earlier = json.loads(fake.sent[2][1][1]["content"])
+    assert earlier["chart"] == bar
+    assert '"type": "pie"' in chat and chat.count("askChart(") == 2
+
+
+def test_a_retry_keeps_the_chart_and_a_misfit_is_not_sent_back(alice, monkeypatch):
+    workspace = workspace_with_sales(alice)
+    set_up_ai(alice, monkeypatch)
+    bar = {"type": "bar", "x": "Region", "y": ["Total sales"]}
+    bad = 'SELECT "Area", SUM("Sales") AS "Total sales" FROM "sales" GROUP BY 1'
+    misfit = {"type": "combo", "x": "Region", "y": ["Total sales"]}
+    fake = FakeAi(
+        monkeypatch,
+        chart_reply(bad, bar),
+        sql_reply(BY_REGION),  # fixed, chart left out
+        "East leads.",
+        chart_reply(BY_REGION, misfit),
+        "As a table.",
+        sql_reply(BY_REGION),
+        "Same again.",
+    )
+    assert "askChart(" in ask_question(alice, workspace, "Chart of sales by region")
+    ask_question(alice, workspace, "With cost on it")
+    ask_question(alice, workspace, "Again")
+    history = [json.loads(m["content"]) for m in fake.sent[5][1] if m["role"] == "assistant"]
+    assert history[0]["chart"] == bar and "chart" not in history[1]
+
+
+def test_a_chart_with_duplicate_names_or_too_many_bars_is_a_table():
+    columns = ["Region", "Total", "Total"]
+    assert ask.chart_for(
+        {"type": "bar", "x": "Region", "y": ["Total"]}, columns, [("East", 1, 2)], 1
+    ) == (None, ask.CHART_MISFIT)
+    rows = [(f"C{number}", number) for number in range(101)]
+    chart, note = ask.chart_for({"type": "pie", "x": "C", "y": ["S"]}, ["C", "S"], rows, 101)
+    assert chart is None and "Too many bars to read (101" in note
+    chart, _ = ask.chart_for({"type": "hbar", "x": "C", "y": ["S"]}, ["C", "S"], rows[:100], 100)
+    assert chart["type"] == "hbar"
 
 
 # ---------- retry and problems ----------

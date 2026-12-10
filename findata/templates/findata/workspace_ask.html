@@ -1,4 +1,5 @@
 {% extends base_template %}
+{% load static %}
 {% comment %}Ask AI about a workspace (Phase 24). The chat part (#ask-chat) is redrawn by Ask and
 New chat; ⚙ Settings is the one AI setup shared with Transform and Errors & flags.{% endcomment %}
 {% block title %}Ask AI · {{ workspace.name }}{% endblock %}
@@ -27,6 +28,9 @@ New chat; ⚙ Settings is the one AI setup shared with Transform and Errors & fl
   </div>
   {% endif %}
 
+  {# Chart.js (MIT) ships with FinData, so charts work without a CDN #}
+  <script src="{% static 'findata/vendor/chart-4.6.3.umd.min.js' %}"></script>
+  <script src="{% static 'findata/ask_chart.js' %}"></script>
   {% include "findata/partials/ask_chat.html" %}
 </div>
 

@@ -18,10 +18,26 @@ folded), a problem if the last question failed, and the question box. Redrawn wh
     </div>
     <div class="chat chat-start">
       <div class="chat-header text-xs text-base-content/60">✨ AI</div>
-      <div class="chat-bubble bg-base-200 text-base-content whitespace-pre-line">{{ item.turn.answer }}</div>
+      <div class="chat-bubble bg-base-100 text-base-content whitespace-pre-line">{{ item.turn.answer }}</div>
     </div>
-    {% if item.table %}
+    {% if item.turn.chart and item.table %}
+    <figure class="pl-2">
+      {{ item.turn.chart|json_script:item.chart_id }}
+      <div class="rounded-box border border-base-300 bg-base-100 p-3">
+        <div class="relative h-72" x-data="askChart('{{ item.chart_id }}')">
+          <canvas x-ref="canvas" role="img" aria-label="Chart of {% for series in item.turn.chart.series %}{{ series.name }}{% if not forloop.last %}, {% endif %}{% endfor %} by {{ item.turn.chart.x_name }}. The rows are under See the rows."></canvas>
+        </div>
+      </div>
+      <details class="mt-1">
+        <summary class="link link-hover w-fit text-xs text-base-content/70" title="The same answer as a table: sort, search, download as CSV">See the rows</summary>
+        <div class="mt-2">{% include "findata/partials/ask_table.html" with table=item.table %}</div>
+      </details>
+    </figure>
+    {% elif item.table %}
     <div class="pl-2">
+      {% if item.turn.chart_note %}
+      <p class="mb-1 text-xs text-base-content/70" data-chart-note>{{ item.turn.chart_note }}</p>
+      {% endif %}
       {% if item.turn.cut %}
       <p class="mb-1 text-xs text-base-content/70"><span class="badge badge-warning badge-soft badge-sm">Showing the first {{ item.turn.rows|length|floatformat:"0g" }} of {{ item.turn.total|floatformat:"0g" }} rows.</span> Ask a narrower question to see them all.</p>
       {% endif %}
@@ -45,7 +61,7 @@ folded), a problem if the last question failed, and the question box. Redrawn wh
     <p class="mt-1">For example:</p>
     <div class="mt-2 flex flex-wrap justify-center gap-2">
       <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box" @click="$dispatch('ask-example', 'Which customer had the highest sales?')">Which customer had the highest sales?</button>
-      <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box" @click="$dispatch('ask-example', 'Total amount by month')">Total amount by month</button>
+      <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box" @click="$dispatch('ask-example', 'Chart of the total amount by month')">Chart of the total amount by month</button>
       <button type="button" class="btn btn-soft btn-xs" title="Put this question in the box" @click="$dispatch('ask-example', 'How many rows have a blank date?')">How many rows have a blank date?</button>
     </div>
   </div>
@@ -79,7 +95,7 @@ folded), a problem if the last question failed, and the question box. Redrawn wh
       <textarea id="ask-question" x-ref="question" name="question" rows="2" maxlength="{{ max_question }}" class="textarea w-full"
         placeholder="e.g. Which customer had the highest sales in March?"
         title="Ask in plain words. Enter sends; Shift+Enter starts a new line."
-        @keydown.enter.exact.prevent="if (!busy) $el.form.requestSubmit()"
+        @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); if (!busy) $el.form.requestSubmit() }"
         {% if not ai_settings or not has_tables %}disabled{% endif %}>{{ question }}</textarea>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="text-xs text-base-content/60" x-show="!busy">Enter to ask · Shift+Enter for a new line</span>

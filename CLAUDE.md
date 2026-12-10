@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 24 step 1 done: Ask AI chat on a workspace (text + table answers, query shown, one retry). Next: step 2 (charts, docs, browser test).
+Phase 24 done: Ask AI chat on a workspace (text, table and chart answers, query shown, one retry).

@@ -62,6 +62,7 @@
     <li><a href="#reconcile">Reconcile two tables</a></li>
     <li><a href="#company-data">Transform Data tab &amp; Company data</a></li>
     <li><a href="#workspaces">Saved workspaces &amp; versions</a></li>
+    <li><a href="#ask-ai">✨ Ask AI about a workspace</a></li>
     <li><a href="#help">Common messages</a></li>
   </ol>
 </nav>
@@ -357,6 +358,33 @@
   <div class="tip">Passwords and API keys are never saved: type them each time you update. Deleting a workspace asks you to type its name, and deletes every version. The company's datasets are never touched.</div>
 </section>
 
+<section id="ask-ai">
+  <h2>✨ Ask AI about a workspace</h2>
+  <p>Ask questions about a workspace's tables in plain words. On the workspace list, press <b class="btn">✨ Ask AI</b> on its row (people who may only view can use it too). It is greyed out until the workspace has a table.</p>
+  <p class="ex">“Which customer had the highest sales in March?” → <i>“Acme Ltd, 4,20,000: 18% of March sales.”</i> + the rows + How was this calculated?</p>
+  <ol>
+    <li>The first time, <b class="btn">⚙ Settings</b> opens by itself: pick your AI (e.g. Claude), paste its key, <b>Test connection</b>, pick a model. This one setup is shared with Errors &amp; flags and Transform Data until you log out.</li>
+    <li>Type a question and press <b>Enter</b> (<b>Shift+Enter</b> starts a new line).</li>
+    <li>The AI writes a read-only query, FinData runs it on the tables, and the AI explains the result in 1–3 sentences.</li>
+  </ol>
+  <h3>What an answer shows</h3>
+  <ul>
+    <li><b>Words</b> always, e.g. “East sold the most: 4,100.”</li>
+    <li><b>A table</b> when there is more than one value (sort, search, download as CSV). Up to 10,000 rows; a bigger answer says “Showing the first 10,000 of 52,300 rows.”</li>
+    <li><b>A chart</b> when you ask for one or it helps, e.g. “Sales by month as a line”: bar, sideways bar, line, pie, scatter, or bars + a line. <b>See the rows</b> under it opens the same answer as a table. A chart shows up to 500 points: for more, you get the table and a hint such as “try ‘by month’ instead of ‘by day’”.</li>
+    <li><b>How was this calculated?</b>: the query, so you can check it.</li>
+  </ul>
+  <p>Follow-ups build on the answer before: “Sales by region” → “only for April” → “make it a pie”.</p>
+  <h3>What the AI sees, and what it can't do</h3>
+  <ul>
+    <li>It sees the table and column names, your <b>column descriptions</b> and <b>relationships</b>, the last 10 messages, and up to 50 rows of each answer. Never the whole tables.</li>
+    <li>It can only read: one query, only this workspace's tables, stopped after 30 seconds. Nothing is ever changed.</li>
+    <li>It reads the <b>current version</b> as last saved (after your steps), even while someone else is editing. It never takes the edit lock.</li>
+    <li>If its query fails, it is shown the error and tries once more.</li>
+  </ul>
+  <div class="tip">The key stays in memory only: never saved, logged or shown. The chat stays when you refresh the page, and is gone after <b class="btn">↺ New chat</b>, logging out, or a long break. Good column descriptions give better answers.</div>
+</section>
+
 <section id="help">
   <h2>Common messages and what to do</h2>
   <table>
@@ -370,6 +398,9 @@
     <tr><td>Database tab says no server is saved</td><td>Ask your administrator to add a Connection.</td></tr>
     <tr><td>"🔒 Read-only: … is editing"</td><td>Someone else has the workspace open. Wait for them to press Done editing (or 30 minutes), or look and download meanwhile.</td></tr>
     <tr><td>"🧊 Frozen"</td><td>An older version. Go to the current version, or press Make current to change this one.</td></tr>
+    <tr><td>"The AI could not write a query that works"</td><td>Ask in another way, or name the columns, e.g. “total of Sales by Region”. Adding column descriptions helps.</td></tr>
+    <tr><td>"Set up the AI first" / the key is wrong</td><td>Click ⚙ Settings on the Ask AI page, paste the key again and pick a model.</td></tr>
+    <tr><td>"Too many points for a chart"</td><td>Ask for fewer groups, e.g. by month instead of by day. The rows are shown as a table.</td></tr>
     <tr><td>"Workspaces are not set up"</td><td>Ask your administrator to set FINDATA["WORKSPACE_DIR"].</td></tr>
   </table>
 </section>

@@ -1,7 +1,7 @@
 # Phase 24 plan: Ask AI about a workspace (chat)
 
-**Status: step 1 done** (button, chat page, settings, text + table answers, "How was this calculated?", one retry; 22 tests in `tests/test_ask_ai.py`). Step 2 (charts) next. Grill-me Q1–Q12 agreed (Q11: no, keep it simple).
-Build notes (step 1): the chat has its own in-memory store per browser and workspace (session key `transform_data_store:ask<id>`), read from the current version's saved copy; the tables are DuckDB views over the frames, locked by the SQL guard. Two AI calls per question: write the query, then explain up to 50 rows (if the second fails, a plain row count is shown). `sqlguard.run` got `max_rows` (keeps 10,000, still counts all). Phase 23 plan: `docs/plan-phase-23.md`.
+**Status: done.** Step 1: button, chat page, settings, text + table answers, "How was this calculated?", one retry. Step 2: charts, docs, browser test (`tests/e2e/test_ask_ai_journey.py`), review fixes. 35 tests in `tests/test_ask_ai.py`. Grill-me Q1–Q12 agreed (Q11: no, keep it simple).
+Build notes (step 1): the chat has its own in-memory store per browser and workspace (session key `transform_data_store:ask<id>`), read from the current version's saved copy; the tables are DuckDB views over the frames, locked by the SQL guard. Two AI calls per question: write the query, then explain up to 50 rows (if the second fails, a plain row count is shown). `sqlguard.run` got `max_rows` (keeps 10,000, still counts all). Step 2: the AI adds `"chart": {"type", "x", "y": [...]}` next to `"sql"` (no separate `"show"`); `ask.chart_for` checks it against the result (columns exist, values are numbers, ≤ 500 points, pie ≤ 8 slices else sideways bars) and a misfit is shown as the table with a note. Chart.js 4.6.3 is in `findata/static/findata/vendor/` (ships with the app), drawn by `findata/static/findata/ask_chart.js` with a fixed colour-blind-checked palette and one value axis (combo bars + lines share it). Found in the browser test: Enter never sent the question (`.exact` is not an Alpine modifier), fixed. Phase 23 plan: `docs/plan-phase-23.md`.
 
 ## What the user asked for
 An **Ask AI** button on each workspace row (before Open / Rename / Delete). It opens a chat page
@@ -30,7 +30,7 @@ Example: "Which customer had the highest sales in March?" →
    in Transform (after your steps).
 3. What the AI is sent: table names, column names + types, your column descriptions, the
    relationships, and the last 10 chat messages. **No data rows** (see Q3 for the answer rows).
-4. AI answers with one JSON: `{"sql", "show": "text" | "table" | "chart", "chart": {...}}`
+4. AI answers with one JSON: `{"sql", "chart": {"type", "x", "y"}}` (chart optional)
    or `{"question": "..."}` if your question is unclear.
 5. The app checks the SQL with the guard and runs it on DuckDB (time limit). If it fails, the AI
    gets the error once and tries again; a second failure shows a plain message.
