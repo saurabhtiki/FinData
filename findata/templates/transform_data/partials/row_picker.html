@@ -4,6 +4,8 @@ Shared with host apps (FinData). No form here: the caller wraps it.
   sheet        a block from findata.transform.screens.sheet_blocks
   header_name  field name for the header row (e.g. "header-0-1")
   skip_name    field name for the rows to skip at the bottom
+  name_field   optional: field name for the table's name (e.g. "name-0-1"), starting as sheet.name
+  max_name     its longest name
 {% endcomment %}
 {% load humanize %}
 <section class="rounded-box border border-base-300 bg-base-100"
@@ -14,6 +16,12 @@ Shared with host apps (FinData). No form here: the caller wraps it.
       📄 {{ sheet.file_name }}{% if sheet.sheet %} <span class="text-base-content/60">› sheet</span> {{ sheet.sheet }}{% endif %}
       <span class="ml-1 text-xs font-normal text-base-content/60">{{ sheet.row_count|intcomma }} rows</span>
     </p>
+    {% if name_field %}
+    <label class="flex items-center gap-1 whitespace-nowrap text-xs" title="What the table is called here, in steps, rules and the download, e.g. Sales. It can't be changed after loading. At most {{ max_name }} characters.">
+      Table name
+      <input name="{{ name_field }}" value="{{ sheet.name }}" required maxlength="{{ max_name }}" class="input input-xs w-44" aria-label="Table name for {{ sheet.file_name }}{% if sheet.sheet %} › {{ sheet.sheet }}{% endif %}">
+    </label>
+    {% endif %}
     <input type="hidden" name="{{ header_name }}" :value="header">
     <span class="text-xs" title="The row with the column names. Click a row below to change it.">Header: <b>row <span x-text="header"></span></b></span>
     <label class="flex items-center gap-1 whitespace-nowrap text-xs" title="How many rows to drop at the end, e.g. 1 to drop a Total row. Blank rows are not counted.">

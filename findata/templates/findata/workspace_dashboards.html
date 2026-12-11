@@ -1,0 +1,91 @@
+{% extends base_template %}
+{% comment %}📊 Dashboards of a workspace (Phase 26): download the kit, upload an HTML dashboard,
+and open / replace / rename / delete / download the saved ones.{% endcomment %}
+{% block title %}Dashboards · {{ workspace.name }}{% endblock %}
+{% block content %}
+{% include "findata/partials/company_tabs.html" %}
+<div class="mx-auto max-w-5xl" x-data>
+  <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <div>
+      <a class="link link-hover text-sm text-base-content/60" href="{% url 'findata:workspaces' %}" title="Back to the list of workspaces">← Workspaces</a>
+      <h1 class="text-2xl font-semibold tracking-tight">📊 Dashboards</h1>
+      <p class="mt-1 text-sm text-base-content/70">Workspace: <span class="font-medium text-base-content">{{ workspace.name }}</span>{% if version %} · <span title="Dashboards always show the current version, after your steps">{{ version }}</span>{% endif %}</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a class="link link-hover self-center text-sm" href="{% url 'findata:workspace_ask' workspace.pk %}" title="Ask questions about this workspace in plain words">✨ Ask AI</a>
+      <a class="btn btn-ghost btn-sm" href="{% url 'findata:workspace_dashboard_style' workspace.pk %}"
+         title="{% if has_style %}The house style is set: every dashboard your AI makes from the kit follows it. Click to change it.{% else %}Choose the look every dashboard should follow (filter pane, theme, tables, numbers, logo). It goes into the kit for your AI.{% endif %}">🎨 Dashboard style{% if has_style %} <span class="badge badge-xs badge-success" aria-label="set">✓</span>{% endif %}</a>
+      {% if has_tables %}
+      <a class="btn btn-ghost btn-sm" href="{% url 'findata:workspace_dashboard_kit' workspace.pk %}"
+         title="A zip for your own AI agent (e.g. Claude, ChatGPT): the tables and columns, up to 500 sample rows per table, the rules and a working example. Tell your AI what dashboard you want and give it this zip.">⬇ Download kit</a>
+      <button type="button" class="btn btn-primary btn-sm" @click="$dispatch('dashboard-upload', { replace: '', name: '' })"
+              title="Upload the .html dashboard your AI made from the kit">+ Upload dashboard</button>
+      {% else %}
+      <span class="inline-block" title="Load a table into the workspace first."><button type="button" class="btn btn-primary btn-sm" disabled>+ Upload dashboard</button></span>
+      {% endif %}
+    </div>
+  </div>
+
+  <ol class="mb-4 grid gap-2 rounded-box bg-base-200 px-4 py-3 text-xs text-base-content/70 sm:grid-cols-3">
+    <li><b class="text-base-content">1. Download kit:</b> the tables, columns and sample rows, and the rules for your AI.</li>
+    <li><b class="text-base-content">2. Ask your AI</b>, e.g. “Tabs Overview and Customers, a Region filter on the left, cards for total sales, a monthly sales chart; click a region to see its invoices.”</li>
+    <li><b class="text-base-content">3. Upload</b> the .html it gives you. It always shows the current data when opened; up to {{ max_rows|floatformat:"0g" }} rows per query.</li>
+  </ol>
+
+  {% include "findata/partials/dashboards_table.html" %}
+</div>
+
+<dialog id="dashboard_upload_dialog" class="modal" x-data="{ replace: '', name: '' }"
+        @dashboard-upload.window="replace = $event.detail.replace; name = $event.detail.name; $el.showModal()">
+  <div class="modal-box">
+    <h3 class="text-lg font-semibold" x-text="replace ? 'Replace “' + name + '”' : 'Upload a dashboard'"></h3>
+    <form method="post" action="{% url 'findata:workspace_dashboard_upload' workspace.pk %}" enctype="multipart/form-data" class="mt-3 space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="replace" :value="replace">
+      <label class="floating-label" x-show="!replace">
+        <span>Name</span>
+        <input name="name" maxlength="{{ max_name }}" class="input w-full" placeholder="Name, e.g. Sales overview" :required="!replace"
+               title="A name for this dashboard, different from the other dashboards of {{ workspace.name }}">
+      </label>
+      <input type="file" name="file" accept=".html,.htm,text/html" required class="file-input w-full"
+             title="The .html file your AI made, at most {{ max_mb }} MB">
+      <p class="text-xs text-base-content/60">Every query in it is checked against the workspace. If one doesn't work, nothing is saved and you'll see which one and why.<span x-show="replace"> The name stays the same.</span></p>
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" onclick="dashboard_upload_dialog.close()">Cancel</button>
+        <button class="btn btn-primary" x-text="replace ? 'Check and replace' : 'Check and save'"></button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<dialog id="dashboard_rename_dialog" class="modal" x-data="{ name: '', url: '' }" @dashboard-rename.window="name = $event.detail.name; url = $event.detail.url; $el.showModal()">
+  <div class="modal-box">
+    <h3 class="text-lg font-semibold">Rename “<span x-text="name"></span>”</h3>
+    <form method="post" :action="url" class="mt-3 space-y-3">
+      {% csrf_token %}
+      <input name="name" required maxlength="{{ max_name }}" class="input w-full" :value="name" title="The new name">
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" onclick="dashboard_rename_dialog.close()">Cancel</button>
+        <button class="btn btn-primary">Rename</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<dialog id="dashboard_delete_dialog" class="modal" x-data="{ name: '', url: '' }" @dashboard-delete.window="name = $event.detail.name; url = $event.detail.url; $el.showModal()">
+  <div class="modal-box">
+    <h3 class="text-lg font-semibold">Delete “<span x-text="name"></span>”?</h3>
+    <p class="py-3 text-sm">This deletes only the dashboard. The workspace and its data are not touched.</p>
+    <form method="post" :action="url">
+      {% csrf_token %}
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" onclick="dashboard_delete_dialog.close()">Cancel</button>
+        <button class="btn btn-error">Delete</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endblock %}

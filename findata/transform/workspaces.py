@@ -83,6 +83,8 @@ class Opened:
     version: str
     saved_at: object = None  # a datetime, or None before the first save
     read_only: str = ""  # why this user can't change it, e.g. "Priya is editing it since 10:40"
+    viewing: bool = False  # opened with 👁 View: read-only by choice, no edit lock
+    edit_url: str = ""  # "✏️ Switch to edit" (viewing, for someone who may edit)
     list_url: str = ""
     done_url: str = ""  # "Done editing": frees the lock (shown to the editor only)
     # Versions (all optional): [{"name": "March", "url": …, "current": False, "here": True}]

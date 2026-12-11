@@ -1,0 +1,19 @@
+{% load datatable %}<tr {% dt_row row %}>
+  <td {% dt_cell row "name" %}>
+    <a class="link link-hover font-medium" href="{{ row.url }}" title="Open “{{ row.name }}” with the current data">{{ row.name }}</a>
+  </td>
+  <td {% dt_cell row "queries" "text-right tabular-nums" %}>{{ row.queries }}</td>
+  <td {% dt_cell row "source" %}>{{ row.source }}</td>
+  <td {% dt_cell row "changed" "whitespace-nowrap" %} title="{{ row.changed|date:'d-m-Y H:i' }}">{{ row.changed|date:"d-m-Y" }}</td>
+  <td {% dt_cell row "changed_by" %}>{{ row.changed_by|default:"—" }}</td>
+  <td class="whitespace-nowrap text-right">
+    <a class="btn btn-primary btn-soft btn-xs" href="{{ row.url }}" title="Open it: its queries run now on the current data">Open</a>
+    <a class="btn btn-ghost btn-xs" href="{{ row.download_url }}" title="Save it as one .html file with today's data inside, to open offline or send. It won't refresh by itself.">⬇ HTML</a>
+    <button type="button" class="btn btn-ghost btn-xs" title="Upload a new .html for it. The name stays the same."
+            @click="$dispatch('dashboard-upload', { replace: '{{ row.id }}', name: '{{ row.name|escapejs }}' })">Replace…</button>
+    <button type="button" class="btn btn-ghost btn-xs" title="Give it another name"
+            @click="$dispatch('dashboard-rename', { name: '{{ row.name|escapejs }}', url: '{{ row.rename_url }}' })">Rename</button>
+    <button type="button" class="btn btn-ghost btn-xs text-error" title="Delete this dashboard (the data stays)"
+            @click="$dispatch('dashboard-delete', { name: '{{ row.name|escapejs }}', url: '{{ row.delete_url }}' })">Delete…</button>
+  </td>
+</tr>

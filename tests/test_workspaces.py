@@ -301,7 +301,7 @@ def test_the_lock_frees_itself_after_30_minutes(alice, bob):
 def test_done_editing_frees_it_at_once(alice, bob):
     space = new_workspace(alice)
     response = alice.post(f"/findata/workspaces/{space[1:]}/done/")
-    assert response.url == "/findata/workspaces/"
+    assert response.url == f"/transform/?space={space}r"  # Phase 28: stays, to view
     assert "🔒 Read-only" not in page(bob, space)
 
 

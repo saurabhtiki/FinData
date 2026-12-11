@@ -7,17 +7,21 @@
   <p class="text-sm font-medium">Connected to {{ source.label }} — pick tables</p>
   <ul class="max-h-56 space-y-1 overflow-y-auto">
     {% for table in tables %}
-    <li>
+    <li x-data="{ on: false }">
       <label class="flex cursor-pointer items-center gap-2 rounded-field px-1 py-0.5 text-sm hover:bg-base-200" title="{{ table.kind|capfirst }} with columns: {{ table.columns|join:', '|truncatechars:300 }}">
-        <input type="checkbox" name="tables" value="{{ table.name }}" class="checkbox checkbox-xs">
+        <input type="checkbox" name="tables" value="{{ table.name }}" class="checkbox checkbox-xs" x-model="on">
         <span class="truncate">{{ table.name }}</span>
         {% if table.kind == "view" %}<span class="badge badge-ghost badge-xs">view</span>{% endif %}
         <span class="ml-auto shrink-0 text-xs text-base-content/60">{% if table.row_count is not None %}{% if table.estimated %}~{% endif %}{{ table.row_count|intcomma }} rows{% else %}rows not known{% endif %}</span>
       </label>
+      <label class="ml-6 flex items-center gap-2 text-xs text-base-content/70" x-show="on" x-cloak>Table name
+        <input name="name:{{ table.name }}" maxlength="31" class="input input-xs w-44" placeholder="Blank = its name in the database" :disabled="!on" title="What the table is called here. Blank: its name in the database.">
+      </label>
     </li>
     {% endfor %}
   </ul>
-  <textarea name="query" rows="3" class="textarea textarea-sm w-full font-mono" placeholder="Optional: one query, e.g. SELECT * FROM orders WHERE year = 2025" title="One SELECT (or WITH … SELECT) query. Its result loads as a table called “query”. Nothing can be changed in the database."></textarea>
+  <textarea name="query" rows="3" class="textarea textarea-sm w-full font-mono" placeholder="Optional: one query, e.g. SELECT * FROM orders WHERE year = 2025" title="One SELECT (or WITH … SELECT) query. Its result loads as a table called “query” unless you name it below. Nothing can be changed in the database."></textarea>
+  <input name="query_name" maxlength="31" class="input input-xs w-full" placeholder="Name for the query's table (optional), e.g. Orders 2025" title="What the query's result is called here. Blank: query.">
   <button class="btn btn-primary btn-sm" :disabled="busy" title="Read the ticked tables and the query into tables here">
     <span class="loading loading-spinner loading-xs" x-show="busy" x-cloak></span> Load
   </button>

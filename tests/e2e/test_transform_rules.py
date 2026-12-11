@@ -1,6 +1,7 @@
 """Phase 17: a flag rule on a Transform table, the Errors & flags card, and the Flags sheet."""
 
 import os
+import re
 
 import openpyxl
 from playwright.sync_api import expect
@@ -45,9 +46,12 @@ def test_a_check_rule_on_a_table_shows_its_rows_and_downloads_a_flags_sheet(page
     preview.get_by_role("button", name="Save rule").click()
 
     expect(page.get_by_role("alert").filter(has_text="Added the flag rule").first).to_be_visible()
-    card = page.locator("#transform-rules")
-    card.get_by_text("Sales below 1,000").click()
-    expect(card.get_by_text("Row 3")).to_be_visible()
+    card = page.locator("#transform-rules")  # Phase 28: tables, not cards
+    expect(card.get_by_text("Sales is 700 (below 1,000)").first).to_be_visible()  # All found rows
+    card.get_by_role("tab", name="Rules (1)").click()
+    card.get_by_role("link", name="Sales below 1,000").click()
+    expect(card.get_by_role("columnheader", name=re.compile("^Region"))).to_be_visible()
+    expect(card.get_by_role("cell", name="North").first).to_be_visible()
     shot(page, "t3-card")
 
     page.get_by_role("button", name="Download", exact=True).click()

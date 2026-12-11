@@ -1,4 +1,6 @@
-{% load humanize %}{# Errors & flags card content: every rule, run on the tables as they are now. #}
+{% load humanize %}{% comment %} The Errors & flags tab's content (rule_views.rules_panel), loaded into #rules-panel:
+the views "all" (every found row), "rules" (the rules) and "rule" (one rule's found rows with the
+row's own columns). Each is a django-datatable; a click inside it reloads only the table. {% endcomment %}
 {% if not has_rules %}
 <p class="rounded-box bg-base-200 p-3 text-sm text-base-content/70">
   No rules yet. Add one to check the result: an <strong class="text-error">error</strong> is a rule that must hold (e.g. Amount below 0),
@@ -6,57 +8,44 @@
   Rules are kept in the recipe, and their rows can be downloaded as Errors / Flags sheets.
 </p>
 {% else %}
-<div class="grid items-start gap-3 xl:grid-cols-2">
-  {% for list in lists %}
-  <div class="rounded-box border p-3 {% if list.kind == 'error' %}border-error/30{% else %}border-warning/40{% endif %}">
-    <div class="mb-2 flex items-center justify-between gap-2">
-      <h3 class="flex items-center gap-2 font-medium">
-        <span class="status {% if list.kind == 'error' %}status-error{% else %}status-warning{% endif %}" aria-hidden="true"></span>{{ list.title }}
-      </h3>
-      <span class="badge badge-sm {% if list.total %}{% if list.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}{% else %}badge-ghost{% endif %}" title="Rows found by these rules">{{ list.total|intcomma }} found</span>
-    </div>
-    {% if list.results %}
-    <ul class="flex flex-col gap-2">
-      {% for result in list.results %}
-      <li class="rounded-field border border-base-300 bg-base-100">
-        <details class="group">
-          <summary class="flex cursor-pointer list-none items-center gap-2 p-2" title="Show the rows it found">
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-sm font-medium">{{ result.rule.name }}</span>
-              <span class="block truncate text-xs text-base-content/60">on {{ result.rule.table }}{% if result.rule.check_kind %} · a check{% elif result.rule.prompt %} · made with AI{% endif %}</span>
-            </span>
-            {% if result.problem %}
-            <span class="badge badge-sm badge-error badge-soft" title="{{ result.problem }}">Could not run</span>
-            {% else %}
-            <span class="badge badge-sm {% if result.count %}{% if list.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}{% else %}badge-success badge-soft{% endif %}" title="Rows found">{% if result.count %}{{ result.count|intcomma }}{% else %}✓ 0{% endif %}</span>
-            {% endif %}
-            <span class="text-xs text-base-content/50 transition-transform group-open:rotate-90" aria-hidden="true">▸</span>
-          </summary>
-          <div class="border-t border-base-300 p-2 text-sm">
-            {% if result.problem %}<p class="text-error">{{ result.problem }}</p>{% endif %}
-            {% if result.rule.explanation %}<p class="mb-1 text-xs text-base-content/70">{{ result.rule.explanation }}</p>{% endif %}
-            {% if result.count %}
-            <ul class="flex flex-col gap-0.5">
-              {% for item in result.shown_rows %}
-              <li class="flex gap-2"><code class="shrink-0 text-xs" title="Row numbers count from 1, as in the preview of {{ result.rule.table }}">{{ item.label }}</code><span class="truncate" title="{{ item.message }} {{ item.details }}">{{ item.message|default:"" }}</span></li>
-              {% endfor %}
-            </ul>
-            {% if result.count > rows_shown %}<p class="mt-1 text-xs text-base-content/60">…and {{ result.count|intcomma }} in all. Download with the {% if list.kind == 'error' %}Errors{% else %}Flags{% endif %} sheet to see them all.</p>{% endif %}
-            {% elif not result.problem %}<p class="text-xs text-base-content/60">Nothing found.</p>{% endif %}
-            <form method="post" action="{% url 'transform_data:rule_remove' %}" class="mt-2 text-right" onsubmit="return confirm('Remove the rule “{{ result.rule.name|escapejs }}”?')">{% csrf_token %}
-              <input type="hidden" name="id" value="{{ result.rule.id }}">
-              <button class="btn btn-ghost btn-xs text-error" title="Remove this rule (from the page and from the next recipe you save)">Remove</button>
-            </form>
-          </div>
-        </details>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-xs text-base-content/60">No {% if list.kind == 'error' %}error{% else %}flag{% endif %} rules.</p>
-    {% endif %}
+<div class="flex flex-wrap items-center gap-2">
+  <div role="tablist" class="tabs tabs-box tabs-sm w-fit">
+    <a role="tab" class="tab {% if view == 'all' %}tab-active{% endif %}" {% if view == 'all' %}aria-selected="true"{% endif %}
+       hx-get="{% url 'transform_data:rules_panel' %}?view=all" hx-target="#rules-panel" hx-swap="innerHTML" href="#"
+       title="Every row every rule found, in one table: filter by kind, rule or table, search, sort, download CSV">All found rows</a>
+    <a role="tab" class="tab {% if view != 'all' %}tab-active{% endif %}" {% if view != 'all' %}aria-selected="true"{% endif %}
+       hx-get="{% url 'transform_data:rules_panel' %}?view=rules" hx-target="#rules-panel" hx-swap="innerHTML" href="#"
+       title="Your rules and how many rows each found. Click a rule to see its rows with all their columns.">Rules ({{ rules }})</a>
   </div>
-  {% endfor %}
+  <span class="badge badge-sm {% if counts.error %}badge-error{% else %}badge-ghost{% endif %}" title="Rows found by error rules (rules that must hold)">{{ counts.error|intcomma }} error row{{ counts.error|pluralize }}</span>
+  <span class="badge badge-sm {% if counts.flag %}badge-warning{% else %}badge-ghost{% endif %}" title="Rows found by flag rules (possible mistakes)">{{ counts.flag|intcomma }} flag row{{ counts.flag|pluralize }}</span>
+  {% if failed %}<span class="badge badge-sm badge-error badge-soft" title="Rules that could not run on the tables as they are now: see the Rules tab">{{ failed }} could not run</span>{% endif %}
 </div>
+
+{% if view == "rule" %}
+{% with rule=picked.rule %}
+<div class="rounded-box border {% if rule.kind == 'error' %}border-error/30{% else %}border-warning/40{% endif %} p-3">
+  <div class="flex flex-wrap items-center gap-2">
+    <button type="button" class="btn btn-ghost btn-xs" hx-get="{% url 'transform_data:rules_panel' %}?view=rules" hx-target="#rules-panel" hx-swap="innerHTML" title="Back to all rules">← Rules</button>
+    <span class="status {% if rule.kind == 'error' %}status-error{% else %}status-warning{% endif %}" aria-hidden="true"></span>
+    <h3 class="font-semibold">{{ rule.name }}</h3>
+    <span class="text-sm text-base-content/60">on {{ rule.table }} · {% if rule.kind == 'error' %}error{% else %}flag{% endif %}</span>
+    {% if picked.problem %}<span class="badge badge-sm badge-error badge-soft">Could not run</span>
+    {% else %}<span class="badge badge-sm {% if picked.count %}{% if rule.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}{% else %}badge-success badge-soft{% endif %}" title="Rows found">{% if picked.count %}{{ picked.count|intcomma }} found{% else %}✓ 0{% endif %}</span>{% endif %}
+  </div>
+  {% if rule.explanation %}<p class="mt-1 text-sm text-base-content/70">{{ rule.explanation }}</p>{% endif %}
+  {% if picked.problem %}<p class="mt-1 text-sm text-error">{{ picked.problem }}</p>{% endif %}
+  {% if picked.found.truncated %}<p class="mt-1 text-xs text-warning">Only the first {{ picked.count|intcomma }} rows found are listed.</p>{% endif %}
+</div>
+{% if not picked.problem %}
+<p class="text-xs text-base-content/60">After <strong>Row</strong> (counted from 1, as in the preview) and <strong>What is wrong</strong> come the row's own columns. Scroll right to see them all.</p>
+<div x-data>{% include "transform_data/partials/rule_rows_table.html" %}</div>
+{% endif %}
+{% endwith %}
+{% elif view == "rules" %}
+<div x-data>{% include "transform_data/partials/rules_table.html" %}</div>
+{% else %}
+<div x-data>{% include "transform_data/partials/rule_rows_table.html" %}</div>
+{% endif %}
 {% endif %}
 {% include "transform_data/partials/rules_badge.html" %}

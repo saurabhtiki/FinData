@@ -113,7 +113,7 @@ def test_the_row_has_ask_ai_before_open_and_greyed_without_tables(alice):
     assert f"/findata/workspaces/{empty.pk}/ask/" not in listed
     assert "Load a table first, then ask questions about it." in listed
     row = listed[listed.index(f"/findata/workspaces/{full.pk}/ask/") :]
-    assert row.index("✨ Ask AI") < row.index(">Open<")
+    assert row.index("✨ Ask AI") < row.index("👁 View")
 
 
 def test_a_read_only_person_sees_it_and_can_open_the_chat(alice, settings):

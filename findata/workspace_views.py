@@ -6,7 +6,6 @@ carries it on every click.
 """
 
 import logging
-from urllib.parse import urlencode
 
 import duckdb
 from django.contrib import messages
@@ -32,8 +31,9 @@ TABLE_ID = "findata-workspaces"
 MAX_NAME = 100
 
 
-def open_url(workspace: Workspace) -> str:
-    return f"{reverse('transform_data:home')}?{urlencode({'space': f'w{workspace.pk}'})}"
+def open_url(workspace: Workspace, view: bool = False) -> str:
+    """The workspace's current version, to edit, or with `view` to look only (no lock)."""
+    return saved.open_url(workspace, view=view)
 
 
 ICONS = {"file": "📄", "sqlite": "🗄️", "database": "🗄️", "api": "🌐", "company": "🏢"}
@@ -85,7 +85,9 @@ def workspaces(request):
                 "editing": saved.editing_text(workspace) if editing else "",
                 "editor": workspace.lock_by if editing else "",
                 "url": open_url(workspace),
+                "view_url": open_url(workspace, view=True),
                 "ask_url": reverse("findata:workspace_ask", args=[workspace.pk]),
+                "dashboards_url": reverse("findata:workspace_dashboards", args=[workspace.pk]),
             }
         )
     table = RowsTable(
@@ -178,11 +180,11 @@ def workspace_delete(request, pk: int):
 @require_POST
 @company_required()
 def workspace_done(request, pk: int):
-    """Done editing: free the lock so someone else can edit, and go back to the list."""
+    """Done editing: free the lock so someone else can edit, and stay on it to view."""
     workspace = _own(request, pk)
     if saved.release(request, workspace):
         messages.success(request, f"“{workspace.name}” is saved and free for others to edit.")
-    return redirect("findata:workspaces")
+    return redirect(open_url(workspace, view=True))
 
 
 # ---------- versions of an open workspace ----------

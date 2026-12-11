@@ -13,6 +13,7 @@ New chat; ⚙ Settings is the one AI setup shared with Transform and Errors & fl
       <p class="mt-1 text-sm text-base-content/70">Asking about: <span class="font-medium text-base-content">{{ workspace.name }}</span>{% if version %} · <span title="The current version: its tables as Transform shows them, after your steps">{{ version }}</span>{% endif %}</p>
     </div>
     <div class="flex gap-1">
+      <a class="btn btn-ghost btn-sm" href="{% url 'findata:workspace_dashboards' workspace.pk %}" title="Dashboards of this workspace: cards, charts and tables that always show its current data">📊 Dashboards</a>
       <button type="button" class="btn btn-ghost btn-sm" onclick="ask_notes_dialog.showModal()"
         title="Notes the AI reads before every question about this workspace, e.g. 'Amounts are in lakhs'">📝 Notes for the AI {% include "findata/partials/ask_notes_on.html" with on=workspace.ai_notes %}</button>
       <button type="button" class="btn btn-ghost btn-sm" onclick="ask_settings_dialog.showModal()"

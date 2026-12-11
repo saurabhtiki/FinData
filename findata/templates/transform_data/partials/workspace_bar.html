@@ -1,6 +1,6 @@
 {% comment %} The open saved workspace: its name, its versions (a menu), "Saved ✓" or why it is
 read-only, and the version actions: ⟳ Update data, ↶ Undo last update, + New version, Make current. {% endcomment %}
-<div class="mb-5 rounded-box border {% if workspace.read_only %}border-warning/50 bg-warning/5{% else %}border-base-300 bg-base-100{% endif %} px-4 py-2">
+<div class="mb-5 rounded-box border {% if workspace.viewing %}border-info/40 bg-info/5{% elif workspace.read_only %}border-warning/50 bg-warning/5{% else %}border-base-300 bg-base-100{% endif %} px-4 py-2">
   <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
     <a href="{{ workspace.list_url }}" class="btn btn-ghost btn-xs" title="All saved workspaces of this company">← Workspaces</a>
     <h2 class="font-semibold" title="The workspace open in this browser tab">{{ workspace.name }}</h2>
@@ -42,6 +42,12 @@ read-only, and the version actions: ⟳ Update data, ↶ Undo last update, + New
       </form>
       {% endif %}
     </div>
+    {% elif workspace.viewing %}
+    <span class="badge badge-info badge-soft badge-sm" title="You can look at the tables, steps and errors &amp; flags, and download them, but not change anything. Nobody is locked out.">👁 View only</span>
+    <span class="text-sm text-base-content/70">{{ workspace.read_only|capfirst }}.</span>
+    {% if workspace.edit_url %}
+    <div class="ml-auto"><a href="{{ workspace.edit_url }}" class="btn btn-sm btn-primary btn-soft" title="Work on it: you become its editor (read-only if someone else is editing it now)">✏️ Switch to edit</a></div>
+    {% endif %}
     {% elif workspace.read_only %}
     <span class="badge badge-warning badge-sm" title="You can look at the tables, steps and errors &amp; flags, and download them, but not change anything">🔒 Read-only</span>
     <span class="text-sm text-base-content/70">{{ workspace.read_only|capfirst }}.</span>

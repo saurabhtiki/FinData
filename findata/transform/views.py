@@ -3,6 +3,7 @@ Recipe dialogs. Data lives in memory only (state.TransformStore), one store per 
 
 import json
 import logging
+import os
 from functools import wraps
 
 import pandas as pd
@@ -28,6 +29,7 @@ from findata.core.uploads import MemoryOnlyUploadHandler
 from . import company_data, conf, data_notes, downloads, workspaces
 from .ai.proposal import headline
 from .ai.providers import PROVIDERS, AiFailed
+from .engine.cleaner.naming import MAX_SHEET_NAME_LENGTH
 from .engine.exceptions import PipelineStorageError, TransformError, TransformExportError
 from .engine.ops_derive import formula_preview
 from .engine.params import ParamKind, visible_params
@@ -498,25 +500,51 @@ def _receive_upload_preview(request, handler):
     for error in errors:
         logger.info("Upload refused: %s", error)
     if pending.files and not any(file.previews for file in pending.files) and not errors:
-        return _load_checked_files(request, store, pending.upload_id, {})  # JSON only
+        _, json_files = _preview_sheets(store, pending)  # JSON only: load at once, with the
+        names = {(number, 0): line["name"] for number, line in enumerate(json_files)}  # names
+        return _load_checked_files(request, store, pending.upload_id, {}, names)
+    sheets, json_files = _preview_sheets(store, pending)
     return render(
         request,
         "transform_data/partials/upload_preview.html",
-        {"pending": pending, "sheets": _preview_sheets(pending), "errors": errors},
+        {
+            "pending": pending,
+            "sheets": sheets,
+            "json_files": json_files,
+            "errors": errors,
+            "max_name": MAX_SHEET_NAME_LENGTH,
+        },
     )
 
 
-def _preview_sheets(pending) -> list[dict]:
-    """One block per CSV file or Excel sheet, for the preview screen."""
-    keys, sheets = [], []
+def _preview_sheets(store: TransformStore, pending) -> tuple[list[dict], list[dict]]:
+    """One block per CSV file or Excel sheet for the preview screen, and one line per JSON
+    file; each with the name its Table name box starts with."""
+    keys, sheets, usual = [], [], []
+    json_files = []
     for number, file in enumerate(pending.files):
+        stem = os.path.splitext(file.name)[0]
+        if not file.previews:
+            json_files.append({"key": f"{number}-0", "file": file.name, "number": number})
+            usual.append((stem, ""))
         for sheet_number, preview in enumerate(file.previews):
             keys.append(f"{number}-{sheet_number}")
-            sheets.append((file.name, preview.name if file.is_excel else "", preview))
+            sheet = preview.name if file.is_excel else ""
+            sheets.append((file.name, sheet, preview))
+            several = file.is_excel and len(file.previews) > 1
+            usual.append((f"{stem} – {preview.name}" if several else stem, sheet))
+    names = iter(store.suggested_names(usual))
     blocks = sheet_blocks(sheets)
-    for block, key in zip(blocks, keys, strict=True):
-        block["key"] = key  # the form fields are header-<file>-<sheet>, read by _row_picks
-    return blocks
+    by_key = dict(zip(keys, blocks, strict=True))
+    json_by_number = {line["number"]: line for line in json_files}
+    for number, file in enumerate(pending.files):  # the same order as `usual`
+        if not file.previews:
+            json_by_number[number]["name"] = next(names)
+        for sheet_number in range(len(file.previews)):
+            block = by_key[f"{number}-{sheet_number}"]
+            block["key"] = f"{number}-{sheet_number}"  # fields header-/skip-/name-<file>-<sheet>
+            block["name"] = next(names)
+    return blocks, json_files
 
 
 def _fix_blocks(store: TransformStore) -> list[dict]:
@@ -550,14 +578,30 @@ def _row_picks(post) -> dict[tuple[int, int], tuple[int | None, int]]:
     return picks
 
 
+def _typed_names(post) -> dict[tuple[int, int], str]:
+    """(file, sheet) → the table name typed in the preview's name-<file>-<sheet> box."""
+    names = {}
+    for field_name, value in post.items():
+        if not field_name.startswith("name-"):
+            continue
+        try:
+            number, sheet_number = (int(part) for part in field_name[5:].split("-"))
+        except ValueError:
+            continue  # not one of ours
+        names[(number, sheet_number)] = value.strip()
+    return names
+
+
 def _loaded_files_message(store: TransformStore, loaded: list[tuple[str, list[str]]]) -> str:
     return " ".join(_loaded_message(store, file_name, names) for file_name, names in loaded)
 
 
-def _load_checked_files(request, store: TransformStore, upload_id: str, picks) -> HttpResponse:
+def _load_checked_files(
+    request, store: TransformStore, upload_id: str, picks, names=None
+) -> HttpResponse:
     """Load; then go home, or show the fix screen when some columns have odd values."""
     try:
-        loaded = store.load_pending_files(upload_id, picks)
+        loaded = store.load_pending_files(upload_id, picks, names)
     except UploadRejected as error:
         logger.info("File load refused: %s", error)
         return _source_error(request, str(error))
@@ -600,7 +644,9 @@ def upload_load(request):
     except UploadRejected as error:
         logger.info("File load refused: %s", error)
         return _source_error(request, str(error))
-    return _load_checked_files(request, store, request.POST.get("upload_id", ""), picks)
+    return _load_checked_files(
+        request, store, request.POST.get("upload_id", ""), picks, _typed_names(request.POST)
+    )
 
 
 @require_POST
@@ -620,6 +666,16 @@ def upload_fix(request):
         return _source_error(request, str(error))
     messages.success(request, _loaded_files_message(store, loaded))
     return _hx_home(request, loaded[-1][1][-1])
+
+
+def _names_by_prefix(post, prefix: str) -> dict[str, str]:
+    """{what: name} from the boxes called <prefix><what>, e.g. name:orders → "Orders 2025".
+    Empty boxes are left out (the usual name is used)."""
+    return {
+        field_name.removeprefix(prefix): value.strip()
+        for field_name, value in post.items()
+        if field_name.startswith(prefix) and value.strip()
+    }
 
 
 # ---------- databases and web APIs ----------
@@ -734,6 +790,8 @@ def db_load(request):
             request.POST.get("query", ""),
             conf.db_limits(),
             conf.get("DB_BLOCK_INTERNAL"),
+            names=_names_by_prefix(request.POST, "name:"),
+            query_name=request.POST.get("query_name", "").strip(),
         )
     except UploadRejected as error:
         logger.info("Database load refused: %s", error)
@@ -768,7 +826,10 @@ def api_fetch(request):
     )
     try:
         names = store.add_api(
-            api_request, request.POST.get("rows_at", "").strip(), conf.api_limits()
+            api_request,
+            request.POST.get("rows_at", "").strip(),
+            conf.api_limits(),
+            name=request.POST.get("name", "").strip(),
         )
     except UploadRejected as error:  # includes ApiFailed; findata.core never logs the headers
         logger.info("API fetch refused: %s: %s", safe_url(api_request.url), error)
@@ -827,6 +888,8 @@ def company_load(request):
         logger.info("Company data load refused: several datasets for %s", as_name)
         return _source_error(request, f"Pick one dataset to use as “{as_name}”.")
     dates = {name: request.POST.get(f"dates:{name}") or company_data.ALL_DATES for name in picked}
+    typed = _names_by_prefix(request.POST, "name:")  # {dataset: name typed}
+    query_name = request.POST.get("query_name", "").strip() if select else ""
     odd = [name for name, choice in dates.items() if choice not in company_data.DATE_PICKS]
     if odd:
         logger.info("Company data load refused: dates choice for %s", odd[0])
@@ -834,7 +897,7 @@ def company_load(request):
     try:
         frames = [
             (
-                as_name or name,
+                as_name or typed.get(name) or name,
                 company_data.source_of(name, dates[name]),
                 company_data.read(request, name, dates[name]),
             )
@@ -843,7 +906,7 @@ def company_load(request):
         if select:
             frames.append(
                 (
-                    company_data.QUERY_TABLE,
+                    query_name or company_data.QUERY_TABLE,
                     company_data.query_source(select),
                     company_data.query(request, select),
                 )
@@ -857,7 +920,10 @@ def company_load(request):
         )
     store = _store(request, create=True)
     try:
-        names = store.add_company(frames)
+        typed_at = {index for index, name in enumerate(picked) if typed.get(name) and not as_name}
+        if query_name:
+            typed_at.add(len(frames) - 1)
+        names = store.add_company(frames, typed=typed_at)
     except UploadRejected as error:  # logged where it is raised
         return _source_error(request, str(error))
     _fill_company_notes(request, store, names)

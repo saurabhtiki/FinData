@@ -1,7 +1,7 @@
 {% comment %} Step 1 of a file upload: check the rows. Pick the header row and how many rows to skip at
    the bottom, per CSV file or Excel sheet, then Load. Each sheet is partials/row_picker.html. {% endcomment %}
 <h3 class="text-lg font-semibold" title="Drag the bottom-right corner of this box to make it bigger or smaller">Check your rows</h3>
-<p class="mt-1 text-sm text-base-content/70">Click the row that has the <b>column names</b>. Rows above it (like a report title) are skipped. If the last rows are totals, skip them too.</p>
+<p class="mt-1 text-sm text-base-content/70">Click the row that has the <b>column names</b>. Rows above it (like a report title) are skipped. If the last rows are totals, skip them too. Give each table a short <b>name</b>, e.g. Sales.</p>
 
 {% for error in errors %}
 <div role="alert" class="alert alert-error alert-soft mt-3 text-sm">{{ error }}</div>
@@ -13,12 +13,18 @@
   {% csrf_token %}<input type="hidden" name="upload_id" value="{{ pending.upload_id }}">
 
   {% for sheet in sheets %}
-    {% include "transform_data/partials/row_picker.html" with header_name="header-"|add:sheet.key skip_name="skip-"|add:sheet.key %}
+    {% include "transform_data/partials/row_picker.html" with header_name="header-"|add:sheet.key skip_name="skip-"|add:sheet.key name_field="name-"|add:sheet.key %}
   {% endfor %}
 
-  {% for file in pending.files %}{% if not file.previews %}
-  <p class="text-sm text-base-content/70">🧾 {{ file.name }} — JSON: each list of records becomes a table (no rows to pick).</p>
-  {% endif %}{% endfor %}
+  {% for file in json_files %}
+  <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-base-content/70">
+    <p class="min-w-0 flex-1">🧾 {{ file.file }} — JSON: each list of records becomes a table (no rows to pick).</p>
+    <label class="flex items-center gap-1 whitespace-nowrap text-xs" title="What the table is called here. With several lists, each is called this name – its list, e.g. Orders – items. At most {{ max_name }} characters.">
+      Table name
+      <input name="name-{{ file.key }}" value="{{ file.name }}" required maxlength="{{ max_name }}" class="input input-xs w-44" aria-label="Table name for {{ file.file }}">
+    </label>
+  </div>
+  {% endfor %}
 
   <div class="upload-load-error"></div>
   <div class="modal-action mt-0">

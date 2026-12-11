@@ -1,6 +1,6 @@
 {% load datatable %}<tr {% dt_row row %}>
   <td {% dt_cell row "name" %}>
-    <a class="link link-hover font-medium" href="{{ row.url }}" title="Open “{{ row.name }}”{% if row.editing %} (read-only: {{ row.editing }}){% endif %}">{{ row.name }}</a>
+    <a class="link link-hover font-medium" href="{{ row.view_url }}" title="Look at “{{ row.name }}” without changing it (nobody is locked out)">{{ row.name }}</a>
   </td>
   <td {% dt_cell row "version" %}>{{ row.version }}</td>
   <td {% dt_cell row "versions" "text-right tabular-nums" %}>{{ row.versions }}</td>
@@ -13,7 +13,11 @@
     {% else %}
     <span class="inline-block" title="Load a table first, then ask questions about it."><button type="button" class="btn btn-ghost btn-xs" disabled>✨ Ask AI</button></span>
     {% endif %}
-    <a class="btn btn-primary btn-soft btn-xs" href="{{ row.url }}" title="{% if row.editor %}Open read-only: {{ row.editing }}{% else %}Open and work on it{% endif %}">Open</a>
+    <a class="btn btn-ghost btn-xs" href="{{ row.dashboards_url }}" title="Dashboards of this workspace: cards, charts and tables that always show its current data.{% if not row.has_tables %} Load a table first to add one.{% endif %}">📊 Dashboards</a>
+    <a class="btn btn-ghost btn-xs" href="{{ row.view_url }}" title="Look at its tables, steps and errors &amp; flags, and download them. Nothing can be changed and nobody is locked out.">👁 View</a>
+    {% if can_upload %}
+    <a class="btn btn-primary btn-soft btn-xs" href="{{ row.url }}" title="{% if row.editor %}Opens read-only: {{ row.editing }}{% else %}Work on it: you become its editor until you click Done editing (or {{ lock_minutes }} minutes without a click){% endif %}">✏️ Edit</a>
+    {% endif %}
     {% if can_upload %}
     <button type="button" class="btn btn-ghost btn-xs" title="Give it another name"
             @click="$dispatch('workspace-rename', { name: '{{ row.name|escapejs }}', url: '{% url 'findata:workspace_rename' row.id %}' })">Rename</button>

@@ -1,0 +1,23 @@
+{% load datatable humanize %}<tr {% dt_row row %}>
+  <td {% dt_cell row "kind" "whitespace-nowrap" %}><span class="badge badge-sm badge-soft {% if row.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}" title="{% if row.kind == 'error' %}An error: a rule that must hold{% else %}A flag: a possible mistake{% endif %}">{% if row.kind == 'error' %}Error{% else %}Flag{% endif %}</span></td>
+  <td {% dt_cell row "name" %}>
+    <a href="#" class="link link-hover font-medium" hx-get="{% url 'transform_data:rules_panel' %}?view=rule&amp;rule={{ row.id }}" hx-target="#rules-panel" hx-swap="innerHTML" title="Show the rows it found, with all their columns">{{ row.name }}</a>
+    {% if row.explanation %}<p class="max-w-md truncate text-xs text-base-content/60" title="{{ row.explanation }}">{{ row.explanation }}</p>{% endif %}
+  </td>
+  <td {% dt_cell row "table" %}>{{ row.table }}</td>
+  <td {% dt_cell row "made" "whitespace-nowrap" %}>{{ row.made }}</td>
+  <td {% dt_cell row "found" "text-right tabular-nums" %}>
+    {% if row.problem %}<span class="badge badge-sm badge-error badge-soft" title="{{ row.problem }}">Could not run</span>
+    {% elif row.found %}<span class="badge badge-sm {% if row.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}" title="Rows found">{{ row.found|intcomma }}</span>
+    {% else %}<span class="badge badge-sm badge-success badge-soft" title="Nothing found">✓ 0</span>{% endif %}
+  </td>
+  <td class="whitespace-nowrap text-right">
+    <button type="button" class="btn btn-ghost btn-xs" hx-get="{% url 'transform_data:rules_panel' %}?view=rule&amp;rule={{ row.id }}" hx-target="#rules-panel" hx-swap="innerHTML" title="Show the rows it found, with all their columns">Show rows</button>
+    {% if not read_only %}
+    <form method="post" action="{% url 'transform_data:rule_remove' %}" class="inline" onsubmit="return confirm('Remove the rule “{{ row.name|escapejs }}”?')">{% csrf_token %}
+      <input type="hidden" name="id" value="{{ row.id }}">
+      <button class="btn btn-ghost btn-xs text-error" title="Remove this rule (from the page and from the next recipe you save)">Remove</button>
+    </form>
+    {% endif %}
+  </td>
+</tr>

@@ -13,7 +13,7 @@ from findata.core.databases import Table
 from findata.transform import state
 from findata.transform.state import PENDING_MINUTES
 
-from .conftest import csv_file, store_of
+from .conftest import SALES, csv_file, store_of
 
 pytestmark = pytest.mark.django_db
 
@@ -375,3 +375,50 @@ def test_without_files_the_first_tab_opens_and_uploads_are_refused(client):
         "/transform/upload/", {"files": [csv_file("a.csv", "x\n1\n")]}, follow=True
     ).content.decode()
     assert "switched off" in page
+
+
+# ---------- Phase 28: name the tables when loading ----------
+
+
+def test_database_tables_and_the_query_can_be_named(client, shop_db):
+    connect_sqlite(client, shop_db)
+    form = {
+        "tables": ["orders", "customers"],
+        "query": "SELECT * FROM orders WHERE year = 2025",
+        "name:orders": "Orders",
+        "name:customers": "",  # blank: its own name
+        "query_name": "Orders 2025",
+        "source_id": store_of(client).pending.source_id,
+    }
+    assert client.post("/transform/source/db/load/", form, **HX).status_code == 204
+    assert list(store_of(client).uploads) == ["Orders", "customers", "Orders 2025"]
+
+
+def test_a_taken_database_name_loads_nothing(client, shop_db):
+    client.post("/transform/upload/", {"files": [csv_file("sales.csv", SALES)]})
+    connect_sqlite(client, shop_db)
+    form = {
+        "tables": ["orders"],
+        "name:orders": "Sales",
+        "source_id": store_of(client).pending.source_id,
+    }
+    shown = client.post("/transform/source/db/load/", form, **HX).content.decode()
+    assert "already loaded" in shown and list(store_of(client).uploads) == ["sales"]
+    assert store_of(client).pending is not None  # still connected
+
+
+def test_an_api_table_can_be_named(client, fake_api):
+    fetch(client, url="https://api.example.com/v1/users", rows_at="data.items", name="People")
+    assert list(store_of(client).uploads) == ["People"]
+
+
+def test_an_unnamed_table_never_takes_a_name_typed_for_another(client, shop_db):
+    connect_sqlite(client, shop_db)
+    form = {
+        "tables": ["orders", "customers"],
+        "name:customers": "orders",  # typed for the second; the first keeps its own, made free
+        "source_id": store_of(client).pending.source_id,
+    }
+    assert client.post("/transform/source/db/load/", form, **HX).status_code == 204
+    assert list(store_of(client).uploads) == ["orders_2", "orders"]
+    assert list(store_of(client).uploads["orders"].frame.columns) == ["id", "name", "city"]

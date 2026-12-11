@@ -100,8 +100,11 @@ def test_workspace_month_to_month(acme_page, site, tmp_path):
     # Server memory gone (like a restart): opening it again from the list gives the same work
     registry.discard_all()
     page.get_by_role("link", name="← Workspaces").click()
-    page.get_by_role("link", name="Bank recon").first.click()
+    page.get_by_role("link", name="Bank recon").first.click()  # Phase 28: the name opens 👁 View
+    expect(page.get_by_text("👁 View only")).to_be_visible()
     expect(page.get_by_text("Matched rows: 2 of 2 Left · 2 of 2 Right")).to_be_visible()
+    page.get_by_role("link", name="✏️ Switch to edit").click()
+    expect(page.get_by_role("button", name="Done editing")).to_be_visible()
 
     # + New version "April": Payments fills itself, the bank file waits for April's file
     page.get_by_role("button", name="Version 1").click()

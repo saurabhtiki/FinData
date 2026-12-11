@@ -342,3 +342,27 @@ def test_a_recipe_that_cannot_be_read_says_so(acme, acme_payments, monkeypatch):
     response = acme.post("/transform/recipe/load/", {"recipe": csv_file("r.json", recipe)})
     assert response.status_code in (200, 204, 302)
     assert "could not be read from company data" in notes(response)
+
+
+# ---------- Phase 28: name the tables when loading ----------
+
+
+def test_a_company_dataset_can_be_named(acme, acme_payments):
+    response = acme.post(
+        "/transform/source/company/load/",
+        {"datasets": ["Payments"], "name:Payments": "Receipts", "name:Other": "Ignored"},
+    )
+    assert response.status_code == 204
+    assert list(tables(acme)) == ["Receipts"]
+
+
+def test_blank_keeps_the_datasets_name_and_a_taken_name_is_refused(acme, acme_payments):
+    acme.post("/transform/source/company/load/", {"datasets": ["Payments"], "name:Payments": ""})
+    assert list(tables(acme)) == ["Payments"]
+    shown = acme.post(
+        "/transform/source/company/load/", {"datasets": ["Payments"], "name:Payments": "payments"}
+    ).content.decode()
+    assert "already loaded" in shown and list(tables(acme)) == ["Payments"]
+    # left as it is, the usual name is made free as before
+    acme.post("/transform/source/company/load/", {"datasets": ["Payments"]})
+    assert list(tables(acme)) == ["Payments", "Payments_2"]

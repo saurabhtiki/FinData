@@ -1,0 +1,134 @@
+{% autoescape off %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Example dashboard</title>
+<style>
+  :root { --bg: #f7f7f8; --card: #fff; --text: #1d1d20; --muted: #6b6b76; --line: #e3e3e8; --accent: #4f46e5; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16161a; --card: #202026; --text: #ececf1; --muted: #a0a0ab; --line: #33333b; --accent: #818cf8; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+  .page { display: grid; grid-template-columns: 220px 1fr; gap: 16px; padding: 16px; }
+  aside, .card, .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  aside label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  select { width: 100%; padding: 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .card b { display: block; font-size: 22px; }
+  .card span { color: var(--muted); font-size: 12px; }
+  .panel { margin-bottom: 16px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; }
+  .pager { display: flex; gap: 12px; align-items: center; color: var(--muted); margin: 8px 0 0; }
+  @media (max-width: 700px) { .page { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<!-- The queries: FinData runs them and puts the rows in window.FINDATA -->
+<script type="text/findata-sql" name="summary">
+{{ summary_sql }}
+</script>
+<script type="text/findata-sql" name="detail"{% if linked %} mode="linked"{% endif %}>
+{{ detail_sql }}
+</script>
+
+<div class="page">
+  <aside>
+    <label for="group-filter" title="Show one group only">Group</label>
+    <select id="group-filter"><option value="">All</option></select>
+  </aside>
+  <main>
+    <div class="cards">
+      <div class="card" title="Rows in the chosen group"><span>Rows</span><b id="card-rows">–</b></div>
+      <div class="card" id="total-card" title="Sum of the first number column"><span>Total</span><b id="card-total">–</b></div>
+    </div>
+    <div class="panel"><canvas id="group-chart" height="110"></canvas></div>
+    <div class="panel"><table id="detail-table"></table>{% if linked %}
+      <p class="pager"><button type="button" id="previous" title="The rows before these">← Previous</button>
+        <span id="page-label">Loading…</span>
+        <button type="button" id="next" title="The next rows">Next →</button></p>{% endif %}</div>
+  </main>
+</div>
+
+<script>
+  const SETTINGS = {{ settings_json }};
+  const DATA = window.FINDATA || {};
+  const summary = (DATA.summary || { rows: [] }).rows;
+{% if linked %}  // "detail" is a linked query (the table is big): FINDATA.query asks for 100 rows at a time
+  const PAGE = 100;
+  let start = 0;
+{% else %}  const detail = DATA.detail || { columns: [], rows: [] };
+{% endif %}
+  const filter = document.getElementById("group-filter");
+  const number = (value) => (value == null ? "–" : Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 }));
+
+  summary.forEach((row) => filter.add(new Option(row.Group ?? "(blank)", row.Group ?? "")));
+  if (!SETTINGS.amount) document.getElementById("total-card").remove();
+
+  const chart = new Chart(document.getElementById("group-chart"), {
+    type: "bar",
+    data: { labels: [], datasets: [{ label: SETTINGS.amount ? "Total" : "Rows", data: [] }] },
+    options: { plugins: { legend: { display: false } },
+               onClick: (event, bars) => { if (bars.length) { filter.value = summary[bars[0].index].Group ?? ""; draw(); } } },
+  });
+
+  function draw() {
+    const chosen = filter.value;
+    const shown = summary.filter((row) => !chosen || String(row.Group) === chosen);
+    document.getElementById("card-rows").textContent = number(shown.reduce((sum, row) => sum + row.Rows, 0));
+    if (SETTINGS.amount) document.getElementById("card-total").textContent = number(shown.reduce((sum, row) => sum + (row.Total || 0), 0));
+    chart.data.labels = summary.map((row) => row.Group ?? "(blank)");
+    chart.data.datasets[0].data = summary.map((row) => (SETTINGS.amount ? row.Total : row.Rows));
+    chart.update();
+{% if linked %}    start = 0;
+    drawDetail();
+  }
+
+  function showTable(columns, rows) {
+    const table = document.getElementById("detail-table");
+    table.replaceChildren();
+    const head = table.createTHead().insertRow();
+    columns.forEach((column) => { const cell = document.createElement("th"); cell.textContent = column; head.appendChild(cell); });
+    const body = table.createTBody();
+    rows.forEach((row) => { const line = body.insertRow(); columns.forEach((column) => { line.insertCell().textContent = row[column] ?? ""; }); });
+    if (!rows.length) body.insertRow().insertCell().textContent = "No data";
+  }
+
+  async function drawDetail() {
+    const label = document.getElementById("page-label");
+    label.textContent = "Loading…";
+    try {
+      // the filter goes to the server as $group; an empty one (null) means "all groups"
+      const page = await FINDATA.query("detail", { group: filter.value || null }, { offset: start, limit: PAGE });
+      showTable(page.columns, page.rows);
+      const last = Math.min(start + page.rows.length, page.total);
+      label.textContent = page.total ? "Rows " + (start + 1).toLocaleString() + "–" + last.toLocaleString() + " of " + page.total.toLocaleString() : "No rows";
+      if (page.offline) label.textContent += " (saved copy: no filters, first rows only)";
+      document.getElementById("previous").disabled = start === 0;
+      document.getElementById("next").disabled = last >= page.total || page.offline;
+    } catch (error) {
+      showTable(["Problem"], [{ Problem: error.message }]);
+      label.textContent = "";
+    }
+  }
+  document.getElementById("previous").addEventListener("click", () => { start = Math.max(0, start - PAGE); drawDetail(); });
+  document.getElementById("next").addEventListener("click", () => { start += PAGE; drawDetail(); });
+{% else %}    const rows = detail.rows.filter((row) => !chosen || !SETTINGS.group || String(row[SETTINGS.group]) === chosen).slice(0, 100);  // the first 100 of the group's rows
+    const table = document.getElementById("detail-table");
+    table.replaceChildren();
+    const head = table.createTHead().insertRow();
+    detail.columns.forEach((column) => { const cell = document.createElement("th"); cell.textContent = column; head.appendChild(cell); });
+    const body = table.createTBody();
+    rows.forEach((row) => { const line = body.insertRow(); detail.columns.forEach((column) => { line.insertCell().textContent = row[column] ?? ""; }); });
+    if (!rows.length) body.insertRow().insertCell().textContent = "No data";
+    if (detail.cut) table.createCaption().textContent = "Only the first " + detail.rows.length.toLocaleString() + " of " + detail.total.toLocaleString() + " rows are here: filter in the SQL to see the rest.";
+  }
+{% endif %}  filter.addEventListener("change", draw);
+  draw();
+</script>
+</body>
+</html>
+{% endautoescape %}

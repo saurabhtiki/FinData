@@ -1,0 +1,65 @@
+{% extends base_template %}
+{% comment %}One dashboard (Phase 26), in a sandboxed frame: the frame's page runs the queries
+fresh each time it loads, so 🔄 Refresh just loads it again.{% endcomment %}
+{% block title %}{{ dashboard.name }} · {{ workspace.name }}{% endblock %}
+{% block content %}
+{% include "findata/partials/company_tabs.html" %}
+<div class="mb-3 flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <a class="link link-hover text-sm text-base-content/60" href="{% url 'findata:workspace_dashboards' workspace.pk %}" title="Back to the dashboards of {{ workspace.name }}">← Dashboards</a>
+    <h1 class="text-2xl font-semibold tracking-tight">📊 {{ dashboard.name }}</h1>
+    <p class="mt-1 text-sm text-base-content/70">{{ workspace.name }}{% if version %} · <span title="Dashboards always show the current version, after your steps">{{ version }}</span>{% endif %}</p>
+  </div>
+  <div class="flex gap-2">
+    <button type="button" class="btn btn-ghost btn-sm" id="dashboard-refresh"
+            onclick="const frame = document.getElementById('dashboard-frame'); frame.src = frame.dataset.src + '?t=' + Date.now();"
+            title="Run the queries again on the current data">🔄 Refresh</button>
+    <a class="btn btn-ghost btn-sm" href="{{ download_url }}" title="Save it as one .html file with today's data inside, to open offline or send. It won't refresh by itself.">⬇ Download HTML</a>
+  </div>
+</div>
+{# The safety box: no same-origin (no cookies, no FinData pages), no network (the frame's CSP) #}
+<iframe id="dashboard-frame" src="{{ frame_url }}" data-src="{{ frame_url }}" title="{{ dashboard.name }}"
+        sandbox="allow-scripts allow-downloads"
+        style="height: calc(100vh - 10rem); min-height: 600px;"
+        class="block w-full rounded-box border border-base-300 bg-base-100"></iframe>
+{% comment %}Linked queries (Phase 27): the frame has no network, so it asks this page by
+message. Only messages from our own frame are answered; the server runs only the dashboard's
+saved linked queries, with the values bound as parameters. Each reply carries the frame's own
+token, so after 🔄 Refresh a late answer for the old page is dropped.{% endcomment %}
+<span id="dashboard-token" class="hidden">{% csrf_token %}</span>
+<script>
+  (function () {
+    const frame = document.getElementById("dashboard-frame");
+    const csrf = document.querySelector("#dashboard-token [name=csrfmiddlewaretoken]").value;
+    const urls = { query: "{{ query_url|escapejs }}", csv: "{{ csv_url|escapejs }}" };
+    const ask = (url, body) => fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+      body: JSON.stringify(body),
+    });
+    window.addEventListener("message", async (event) => {
+      const asked = event.data;
+      // a sandboxed frame has no origin of its own ("null")
+      if (event.source !== frame.contentWindow || event.origin !== "null" || !asked || !urls[asked.findata]) return;
+      const reply = (answer) => frame.contentWindow.postMessage({ findataReply: true, id: asked.id, token: asked.token, ...answer }, "*");
+      try {
+        const response = await ask(urls[asked.findata], { name: asked.name, values: asked.values, page: asked.page });
+        if (asked.findata === "csv" && response.ok) {
+          const name = (response.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(await response.blob());
+          link.download = name ? name[1] : "rows.csv";
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+          reply({ result: { downloaded: link.download } });
+          return;
+        }
+        const answer = await response.json();
+        reply(answer.error ? { error: answer.error } : { result: answer.result });
+      } catch (error) {
+        reply({ error: "FinData could not be reached, or your sign-in ran out. Reload the page and try again." });
+      }
+    });
+  })();
+</script>
+{% endblock %}

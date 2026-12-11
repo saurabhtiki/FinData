@@ -184,7 +184,7 @@
         {% for table in tables %}<a href="?tab=rules&table={{ table.name|urlencode }}" class="badge badge-sm {% if table.name == current.name %}badge-primary{% else %}badge-ghost{% endif %}" title="Pick “{{ table.name }}” for + New rule">{{ table.name }}</a>{% endfor %}
       </div>
       {% endif %}
-      <div hx-get="{% url 'transform_data:rules_panel' %}" hx-trigger="load" aria-live="polite">
+      <div id="rules-panel" class="flex min-w-0 flex-col gap-3" hx-get="{% url 'transform_data:rules_panel' %}" hx-trigger="load" aria-live="polite">
         <span class="loading loading-spinner loading-sm" aria-label="Running the rules"></span>
       </div>
     </div>

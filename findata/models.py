@@ -539,6 +539,8 @@ class Workspace(models.Model):
     # Ask AI (Phase 25): the users' notes for the AI, added after its built-in rules.
     ai_notes = models.TextField(blank=True)
     ai_notes_by = models.CharField(max_length=150, blank=True)  # who last changed them
+    # 🎨 Dashboard style (Phase 27): the house style written into the dashboard kit's README
+    dashboard_style = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -580,6 +582,36 @@ class WorkspaceVersion(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["workspace", "number"], name="findata_unique_workspace_version"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.workspace.name} · {self.name}"
+
+
+class Dashboard(models.Model):
+    """A dashboard of a workspace (Phase 26): HTML plus named SQL queries, e.g.
+    <script type="text/findata-sql" name="sales_by_month">SELECT …</script>. Each time it is
+    opened, the queries run on the workspace's current version and their rows go into the page
+    as window.FINDATA; the HTML never reads the data itself (see findata.dashboards)."""
+
+    SOURCE_CHOICES = [("upload", "Uploaded"), ("ai", "Made with AI")]
+
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="dashboards")
+    name = models.CharField(max_length=100)
+    html = models.TextField()
+    queries = models.JSONField(default=list, blank=True)  # [{"name", "sql"}] from the HTML
+    source = models.CharField(max_length=10, choices=SOURCE_CHOICES, default="upload")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    changed_by = models.CharField(max_length=150, blank=True)
+    changed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["workspace", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                models.functions.Lower("name"), "workspace", name="findata_unique_dashboard"
             )
         ]
 

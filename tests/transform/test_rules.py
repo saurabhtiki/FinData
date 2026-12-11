@@ -140,8 +140,8 @@ def test_the_panel_runs_every_rule_and_says_what_it_found(loaded):
               sql='SELECT _row_key AS row_key FROM "customers" WHERE "Nope" > 1')  # fmt: skip
     assert len(store_of(loaded).rules) == 1  # a rule that does not run is not kept
     store_of(loaded).rules.append({**store_of(loaded).rules[0], "id": "x", "table": "old"})
-    panel = loaded.get("/transform/rules/").content.decode()
-    assert "Small sale" in panel and "Row 3" in panel and "700" in panel
+    panel = loaded.get("/transform/rules/").content.decode()  # Phase 28: All found rows table
+    assert "Small sale" in panel and "700" in panel
     assert "Could not run" in panel and "no table called “old”" in panel
 
 

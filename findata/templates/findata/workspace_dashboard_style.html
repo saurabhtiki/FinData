@@ -1,0 +1,87 @@
+{% extends base_template %}
+{% comment %}🎨 Dashboard style of a workspace (Phase 27): the house style written into the kit's
+README-for-your-AI.md. Charts are left to the AI.{% endcomment %}
+{% block title %}Dashboard style · {{ workspace.name }}{% endblock %}
+{% block content %}
+{% include "findata/partials/company_tabs.html" %}
+<div class="mx-auto max-w-5xl">
+  <div class="mb-4">
+    <a class="link link-hover text-sm text-base-content/60" href="{% url 'findata:workspace_dashboards' workspace.pk %}" title="Back to the dashboards of {{ workspace.name }}">← Dashboards</a>
+    <h1 class="text-2xl font-semibold tracking-tight">🎨 Dashboard style</h1>
+    <p class="mt-1 text-sm text-base-content/70">Workspace: <span class="font-medium text-base-content">{{ workspace.name }}</span>. These choices go into the kit, so every dashboard your AI makes follows them. Charts are left to the AI.</p>
+  </div>
+
+  {% if form.non_field_errors %}<div role="alert" class="alert alert-error mb-3">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+
+  <form method="post" enctype="multipart/form-data" class="grid gap-4 lg:grid-cols-3">
+    {% csrf_token %}
+    <div class="grid gap-4 sm:grid-cols-2 lg:col-span-2">
+      <fieldset class="fieldset rounded-box border border-base-300 bg-base-100 p-4">
+        <legend class="fieldset-legend">Layout</legend>
+        {% include "findata/partials/style_field.html" with field=form.filter_position %}
+        {% include "findata/partials/style_field.html" with field=form.filter_hideable %}
+        {% include "findata/partials/style_field.html" with field=form.filter_resizable %}
+      </fieldset>
+      <fieldset class="fieldset rounded-box border border-base-300 bg-base-100 p-4">
+        <legend class="fieldset-legend">Look</legend>
+        {% include "findata/partials/style_field.html" with field=form.theme_toggle %}
+        {% include "findata/partials/style_field.html" with field=form.default_theme %}
+      </fieldset>
+      <fieldset class="fieldset rounded-box border border-base-300 bg-base-100 p-4">
+        <legend class="fieldset-legend">Tables</legend>
+        {% include "findata/partials/style_field.html" with field=form.table_search %}
+        {% include "findata/partials/style_field.html" with field=form.table_csv %}
+        {% include "findata/partials/style_field.html" with field=form.table_column_filters %}
+        {% include "findata/partials/style_field.html" with field=form.rows_per_page %}
+      </fieldset>
+      <fieldset class="fieldset rounded-box border border-base-300 bg-base-100 p-4">
+        <legend class="fieldset-legend">Numbers</legend>
+        {% include "findata/partials/style_field.html" with field=form.negatives_red %}
+        {% include "findata/partials/style_field.html" with field=form.number_style %}
+        {% include "findata/partials/style_field.html" with field=form.currency %}
+        {% include "findata/partials/style_field.html" with field=form.decimals %}
+      </fieldset>
+      <fieldset class="fieldset rounded-box border border-base-300 bg-base-100 p-4 sm:col-span-2">
+        <legend class="fieldset-legend">Extras</legend>
+        <div class="grid gap-x-6 sm:grid-cols-2">
+          <div>
+            {% include "findata/partials/style_field.html" with field=form.show_updated %}
+            {% include "findata/partials/style_field.html" with field=form.show_company %}
+            {% include "findata/partials/style_field.html" with field=form.company_name %}
+          </div>
+          <div>
+            <label class="label text-sm" for="style-logo" title="A small image for the header, at most {{ max_logo_kb }} KB. It goes into the kit for your AI.">Logo (PNG, JPG or SVG, at most {{ max_logo_kb }} KB)</label>
+            {% if logo_url %}
+            <div class="my-2 flex items-center gap-3">
+              <img src="{{ logo_url }}" alt="The saved logo" class="h-10 max-w-40 rounded border border-base-300 bg-white object-contain p-1">
+              <label class="label text-sm" title="Take the logo out of the style">
+                <input type="checkbox" name="remove_logo" value="1" class="checkbox checkbox-sm"> Remove
+              </label>
+            </div>
+            {% endif %}
+            <input id="style-logo" type="file" name="logo" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" class="file-input file-input-sm w-full"
+                   title="{% if logo_url %}Pick a new file to replace the saved logo{% else %}Pick the logo file{% endif %}">
+          </div>
+        </div>
+      </fieldset>
+      <fieldset class="fieldset rounded-box border border-base-300 bg-base-100 p-4 sm:col-span-2">
+        <legend class="fieldset-legend">Any other rules</legend>
+        {% include "findata/partials/style_field.html" with field=form.other_rules %}
+      </fieldset>
+      <div class="flex gap-2 sm:col-span-2">
+        <button class="btn btn-primary" title="Save these choices. Download the kit again afterwards.">Save style</button>
+        <a class="btn btn-ghost" href="{% url 'findata:workspace_dashboards' workspace.pk %}" title="Go back without saving">Cancel</a>
+      </div>
+    </div>
+
+    <aside class="rounded-box border border-base-300 bg-base-200 p-4 text-sm lg:sticky lg:top-4 lg:self-start">
+      <h2 class="mb-2 font-semibold" title="Exactly what the kit's README-for-your-AI.md says now">What your AI is told now</h2>
+      {% if rules %}
+      <ul class="list-disc space-y-1 pl-4 text-base-content/80">{% for rule in rules %}<li class="whitespace-pre-line">{{ rule }}</li>{% endfor %}</ul>
+      {% else %}
+      <p class="text-base-content/70">Nothing yet: the AI picks the look itself. Save a style to give it your rules.</p>
+      {% endif %}
+    </aside>
+  </form>
+</div>
+{% endblock %}

@@ -38,7 +38,7 @@ from .models import Workspace, WorkspaceVersion
 from .transform.engine.workspace import NamedFrame, name_key
 from .transform.inputs import FILE_TYPES, InputFailed, read_inputs, secret_slots
 from .transform.recipes import RecipeFailed
-from .transform.state import TransformStore, space_of, version_number_of
+from .transform.state import TransformStore, is_view_space, space_of, version_number_of
 from .transform.workspaces import (
     Opened,
     WorkspaceGone,
@@ -59,6 +59,7 @@ BUSY = (
 )
 LOCK_MINUTES = 30
 FROZEN = "this is an older version, kept as it was (make it current to change it)"
+VIEWING = "you opened it to view"
 TOUCH_SECONDS = 30  # the lock's time is written at most this often
 NOT_SET_UP = (
     "Workspaces are not set up on this server: ask the administrator to set "
@@ -166,7 +167,13 @@ def open_workspace(request, workspace_id: int, store) -> Opened:
     if version is None:
         raise WorkspaceGone(f"“{workspace.name}” has no version {number} any more.")
     frozen = not version.is_current
-    read_only = FROZEN if frozen else _lock(request, workspace)
+    viewing = not frozen and is_view_space(space_of(request))
+    if frozen:
+        read_only = FROZEN
+    elif viewing:  # 👁 View: never takes the edit lock
+        read_only = VIEWING
+    else:
+        read_only = _lock(request, workspace)
     stamp = (version.pk, version.saved_at)
     if getattr(store, "workspace_stamp", None) != stamp:
         from .transform.state import registry
@@ -191,12 +198,14 @@ def open_workspace(request, workspace_id: int, store) -> Opened:
         version=version.name,
         saved_at=version.saved_at,
         read_only=read_only,
+        viewing=viewing,
+        edit_url=open_url(workspace) if viewing and may_edit else "",
         list_url=list_url(request),
         done_url=reverse("findata:workspace_done", args=[workspace.pk]) if edits else "",
         versions=[
             {
                 "name": each.name,
-                "url": open_url(workspace, None if each.is_current else each.number),
+                "url": open_url(workspace, None if each.is_current else each.number, viewing),
                 "current": each.is_current,
                 "here": each.pk == version.pk,
                 "created_at": each.created_at,
@@ -204,7 +213,7 @@ def open_workspace(request, workspace_id: int, store) -> Opened:
             for each in workspace.versions.all()
         ],
         frozen=frozen,
-        current_url=open_url(workspace) if frozen else "",
+        current_url=open_url(workspace, view=True) if frozen else "",
         new_version_url=_url("workspace_version_new", workspace) if edits else "",
         update_url=_url("workspace_update", workspace) if edits else "",
         undo_url=_url("workspace_undo", workspace) if edits and version.undo_state else "",
@@ -217,11 +226,15 @@ def open_workspace(request, workspace_id: int, store) -> Opened:
     )
 
 
-def open_url(workspace: Workspace, number: int | None = None) -> str:
-    """Transform on the workspace: its current version, or version `number` (frozen)."""
+def open_url(workspace: Workspace, number: int | None = None, view: bool = False) -> str:
+    """Transform on the workspace: its current version (to edit, or with `view` to look only),
+    or version `number` (frozen)."""
     from urllib.parse import urlencode
 
-    space = f"w{workspace.pk}" + (f"v{number}" if number else "")
+    from .transform.state import VIEW_MARK
+
+    mark = f"v{number}" if number else (VIEW_MARK if view else "")
+    space = f"w{workspace.pk}{mark}"
     return f"{reverse('transform_data:home')}?{urlencode({'space': space})}"
 
 

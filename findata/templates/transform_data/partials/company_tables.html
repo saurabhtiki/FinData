@@ -10,13 +10,13 @@
   <p class="text-sm font-medium">Pick the dataset to use as “{{ as_name }}”</p>
   {% else %}
   <p class="text-sm font-medium">Tick the datasets to work on</p>
-  <p class="text-xs text-base-content/60">Read-only: nothing in them is changed. Each loads as a table with the same name.</p>
+  <p class="text-xs text-base-content/60">Read-only: nothing in them is changed. Each loads as a table with the same name, unless you type another.</p>
   {% endif %}
   <ul class="max-h-56 space-y-1 overflow-y-auto">
     {% for dataset in datasets %}
-    <li>
+    <li x-data="{ on: false }">
       <label class="flex cursor-pointer items-center gap-2 rounded-field px-1 py-0.5 text-sm hover:bg-base-200" title="{{ dataset.kind }}: {{ dataset.rows|intcomma }} row{{ dataset.rows|pluralize }}{% if dataset.has_dates %}, the As-of dates picked below (an “As of” column tells them apart){% endif %}">
-        <input type="{% if as_name %}radio{% else %}checkbox{% endif %}" name="datasets" value="{{ dataset.name }}" class="{% if as_name %}radio radio-xs{% else %}checkbox checkbox-xs{% endif %}">
+        <input type="{% if as_name %}radio{% else %}checkbox{% endif %}" name="datasets" value="{{ dataset.name }}" class="{% if as_name %}radio radio-xs{% else %}checkbox checkbox-xs{% endif %}" {% if not as_name %}x-model="on"{% endif %}>
         <span class="truncate">{{ dataset.name }}</span>
         <span class="badge badge-ghost badge-xs shrink-0">{{ dataset.kind }}</span>
         {% if dataset.rows %}
@@ -25,6 +25,11 @@
         <span class="ml-auto shrink-0 text-xs text-warning" title="Nothing saved yet. It loads as an empty table with all its columns: useful to build a recipe now; the recipe reads the rows when it runs later.">0 rows yet</span>
         {% endif %}
       </label>
+      {% if not as_name %}
+      <label class="ml-6 flex items-center gap-2 text-xs text-base-content/70" x-show="on" x-cloak>Table name
+        <input name="name:{{ dataset.name }}" maxlength="31" class="input input-xs w-44" placeholder="{{ dataset.name|truncatechars:31 }}" :disabled="!on" title="What the table is called here. Blank: the dataset's own name.">
+      </label>
+      {% endif %}
       {% if dataset.has_dates %}
       <label class="ml-6 flex items-center gap-2 text-xs text-base-content/70">Dates to bring
         <select name="dates:{{ dataset.name }}" class="select select-xs w-auto"
@@ -41,7 +46,8 @@
     <summary class="cursor-pointer text-xs text-base-content/70">Advanced: write your own SELECT</summary>
     <textarea name="query" rows="3" class="textarea textarea-sm mt-1 w-full font-mono"
               placeholder='e.g. SELECT "Invoice No", Amount FROM Payments WHERE Amount > 1000'
-              title="One SELECT (or WITH … SELECT) over this company's datasets, by name. Columns use the names shown on the Datasets page; put names with spaces in double quotes. Its result loads as a table called “query”. Nothing can be changed."></textarea>
+              title="One SELECT (or WITH … SELECT) over this company's datasets, by name. Columns use the names shown on the Datasets page; put names with spaces in double quotes. Its result loads as a table called “query” unless you name it below. Nothing can be changed."></textarea>
+    <input name="query_name" maxlength="31" class="input input-xs mt-1 w-full" placeholder="Name for the query's table (optional), e.g. Big payments" title="What the SELECT's result is called here. Blank: query.">
   </details>
   {% endif %}
   <button class="btn btn-primary btn-sm" :disabled="busy" title="Read the ticked datasets (and your SELECT) into tables here">

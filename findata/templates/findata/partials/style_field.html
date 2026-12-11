@@ -1,0 +1,23 @@
+{% comment %}One field of the 🎨 Dashboard style form. A Yes/No choice is a toggle: the hidden "no"
+comes first, so an unticked toggle still sends "no" (Django reads the last value).{% endcomment %}
+{% if field.field.widget.attrs.toggle %}
+<label class="label mt-1 cursor-pointer justify-between gap-3 text-sm text-base-content" title="{{ field.help_text }}">
+  <span>{{ field.label }}</span>
+  <input type="hidden" name="{{ field.html_name }}" value="no">
+  <input type="checkbox" name="{{ field.html_name }}" value="yes" class="toggle toggle-sm toggle-primary" {% if field.value == "yes" %}checked{% endif %}>
+</label>
+{% else %}
+<label class="label mt-1 text-sm text-base-content" for="{{ field.id_for_label }}" title="{{ field.help_text }}">{{ field.label }}</label>
+{% if field.field.widget.input_type == "select" %}
+<select name="{{ field.html_name }}" id="{{ field.id_for_label }}" class="select select-sm w-full" title="{{ field.help_text }}">
+  {% for value, text in field.field.choices %}<option value="{{ value }}" {% if field.value|stringformat:"s" == value|stringformat:"s" %}selected{% endif %}>{{ text }}</option>{% endfor %}
+</select>
+{% elif field.name == "other_rules" %}
+<textarea name="{{ field.html_name }}" id="{{ field.id_for_label }}" rows="4" maxlength="{{ field.field.max_length }}" class="textarea w-full"
+          placeholder="e.g. Use our brand colour #0B5FFF for headings. Show amounts in lakhs on cards." title="{{ field.help_text }}">{{ field.value|default_if_none:"" }}</textarea>
+{% else %}
+<input name="{{ field.html_name }}" id="{{ field.id_for_label }}" value="{{ field.value|default_if_none:"" }}" maxlength="{{ field.field.max_length }}" class="input input-sm w-full" title="{{ field.help_text }}">
+{% endif %}
+<p class="label text-xs text-base-content/60">{{ field.help_text }}</p>
+{% endif %}
+{% for error in field.errors %}<p class="text-xs text-error">{{ error }}</p>{% endfor %}

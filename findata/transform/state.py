@@ -63,6 +63,7 @@ from .ai.proposal import (
     recheck_settings,
 )
 from .ai.providers import AiFailed, AiSettings, chat, list_models
+from .engine.cleaner.naming import MAX_SHEET_NAME_LENGTH
 from .engine.exceptions import TransformError
 from .engine.params import ParamKind
 from .engine.pipeline import (
@@ -77,7 +78,13 @@ from .engine.pipeline import (
 )
 from .engine.registry import get_operation
 from .engine.template import PipelineTable
-from .engine.workspace import NamedFrame, columns_of, name_key, suggest_frame_name
+from .engine.workspace import (
+    NamedFrame,
+    columns_of,
+    name_key,
+    normalise_frame_name,
+    suggest_frame_name,
+)
 from .inputs import api_source, database_source, file_source, keep_odd_columns, part_of
 
 logger = logging.getLogger(__name__)
@@ -150,6 +157,7 @@ class StagedLoad:
 
     datasets: list[Dataset]
     sources: dict[int, dict] = field(default_factory=dict)  # dataset id → how it was read
+    names: dict[int, str] = field(default_factory=dict)  # dataset id → the name typed for it
     made_at: float = field(default_factory=time.monotonic)
     staged_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
@@ -492,6 +500,56 @@ class TransformStore(DataStore):
                 source_of=lambda dataset: file_source(file_name, dataset),
             )
 
+    def check_new_names(self, wanted, then: str = "Pick another name.") -> None:
+        """Names typed for new tables: not blank, at most 31 characters (Excel's limit for a
+        sheet, as the download is one), not taken (any capitals), not twice.
+        Raises UploadRejected with a plain message ending with `then`."""
+        taken = {name_key(name) for name in [*self.uploads, *self.result]}
+        seen: set[str] = set()
+        for raw in wanted:
+            name = str(raw).strip()
+            if not name:
+                logger.info("Table name refused: blank")
+                raise UploadRejected("Give each table a name, e.g. Sales.")
+            if len(name) > MAX_SHEET_NAME_LENGTH:
+                logger.info("Table name refused: %s is too long", name)
+                raise UploadRejected(
+                    f"“{name}” is too long: keep table names to {MAX_SHEET_NAME_LENGTH} "
+                    "characters (Excel's limit for a sheet), e.g. Sales 2025."
+                )
+            key = name_key(name)
+            if key in taken:
+                logger.info("Table name refused: %s is taken", name)
+                raise UploadRejected(f"A table called “{name}” is already loaded. {then}")
+            if key in seen:
+                logger.info("Table name refused: %s twice", name)
+                raise UploadRejected(f"Two new tables can't both be called “{name}”. {then}")
+            seen.add(key)
+
+    def suggested_names(self, wanted: list[tuple[str, str]]) -> list[str]:
+        """The names the boxes start with, one per new table: [(usual name, sheet or "")] →
+        a missing table of the loaded recipe (the one from that sheet, else the next one),
+        else the usual name made free (sales, sales_2 …)."""
+        loaded = {name_key(name) for name in self.uploads}
+        missing = [t for t in self.recipe_tables if name_key(t.name) not in loaded]
+        taken, names = [*self.uploads, *self.result], []
+        for usual, sheet in wanted:
+            match = next(
+                (
+                    t
+                    for t in missing
+                    if sheet and (t.sheet_name or "").casefold() == sheet.casefold()
+                ),
+                missing[0] if missing else None,
+            )
+            if match is not None:
+                missing.remove(match)
+                name = match.name
+            else:
+                name = suggest_frame_name(usual, [*taken, *names])
+            names.append(name)
+        return names
+
     # ---------- files: check rows, load, fix odd values ----------
 
     def preview_upload(self, files: list[tuple[str, bytes]]) -> tuple[PendingFiles, list[str]]:
@@ -528,10 +586,15 @@ class TransformStore(DataStore):
             self.refresh_memory()  # the waiting files count towards memory
 
     def load_pending_files(
-        self, upload_id: str, rows: dict[tuple[int, int], tuple[int | None, int]]
+        self,
+        upload_id: str,
+        rows: dict[tuple[int, int], tuple[int | None, int]],
+        names: dict[tuple[int, int], str] | None = None,
     ) -> list[tuple[str, list[str]]] | None:
         """Load the checked files. rows[(file number, sheet number)] = (header row, rows to
-        skip at the bottom), as picked on the preview. All or nothing.
+        skip at the bottom), as picked on the preview; names[(file number, sheet number)] =
+        the table name typed for it (a JSON file: (number, 0), the start of its tables' names).
+        All or nothing.
         Returns [(file name, its table names)], or None when some columns need a fix first
         (see `fixes()`, then `finish_staged`). Raises UploadRejected."""
         with self.lock:  # checked inside the lock, so a double click can't load twice
@@ -539,9 +602,12 @@ class TransformStore(DataStore):
             if pending is None or pending.upload_id != upload_id:
                 logger.info("File load refused: the checked files are gone or replaced")
                 raise UploadRejected(GONE_MESSAGE)
+            names = names or {}
+            self.check_new_names(names.values())  # before reading: the files stay on a mistake
             self.forget_staged()
             loaded: list[Dataset] = []
             sources: dict[int, dict] = {}
+            typed: dict[int, str] = {}
             try:
                 for number, file in enumerate(pending.files):
                     header_row, skip_bottom = _row_options(file, number, rows)
@@ -558,23 +624,32 @@ class TransformStore(DataStore):
                     loaded += datasets
                     for dataset in datasets:
                         part = part_of(dataset)
+                        wanted = _typed_name(file, number, dataset, len(datasets), names)
+                        if wanted:
+                            typed[dataset.dataset_id] = wanted
                         sources[dataset.dataset_id] = file_source(
                             file.name,
                             dataset,
                             _for_part(header_row, part),
                             _for_part(skip_bottom, part) or 0,
                         )
-                staged = StagedLoad(datasets=loaded, sources=sources)
+                staged = StagedLoad(datasets=loaded, sources=sources, names=typed)
                 needs_fixes = bool(self._fixes_of(staged))
             except BaseException:
                 self._drop_datasets(loaded)  # the files stay, so the user can pick again
                 raise
-            self._set_pending_files(None)
             if needs_fixes:
+                self._set_pending_files(None)
                 self._staged = staged
                 self.refresh_memory()
                 return None
-            return self._add_staged(staged)
+            try:
+                added = self._add_staged(staged)
+            except UploadRejected:  # a name (checked before anything was dropped)
+                self._drop_datasets(loaded)  # the files stay: pick another name, Load again
+                raise
+            self._set_pending_files(None)
+            return added
 
     @property
     def staged(self) -> StagedLoad | None:
@@ -612,6 +687,10 @@ class TransformStore(DataStore):
             if staged is None or staged.staged_id != staged_id:
                 logger.info("Fix refused: the staged files are gone or replaced")
                 raise UploadRejected(GONE_MESSAGE)
+            # A table with a typed name may have been added since (e.g. in another tab)
+            self.check_new_names(
+                staged.names.values(), then="Upload the files again and pick another name."
+            )
             for fix in self._fixes_of(staged):
                 choice = choices.get(fix.key, "blank")
                 source = staged.sources.get(fix.dataset.dataset_id)
@@ -624,8 +703,9 @@ class TransformStore(DataStore):
                     convert_column(self, fix.dataset, fix.column, bad_values=choice)
                 except FixRejected as error:  # findata.core logged it
                     raise FixRejected(f"{fix.column}: {error}") from error
+            added = self._add_staged(staged)
             self._staged = None
-            return self._add_staged(staged)
+            return added
 
     def forget_staged(self) -> None:
         with self.lock:
@@ -641,6 +721,7 @@ class TransformStore(DataStore):
                 _file_label,
                 run=False,
                 source_of=lambda dataset: staged.sources.get(dataset.dataset_id),
+                name_of=lambda dataset: staged.names.get(dataset.dataset_id, ""),
             )
         finally:
             self._run()
@@ -654,8 +735,12 @@ class TransformStore(DataStore):
             if dataset.dataset_id in self.datasets:
                 self.remove_dataset(dataset.dataset_id)
 
-    def add_api(self, request: ApiRequest, rows_at: str, limits: ApiLimits) -> list[str]:
-        """Fetch JSON from a web API (one table per JSON list). Raises UploadRejected."""
+    def add_api(
+        self, request: ApiRequest, rows_at: str, limits: ApiLimits, name: str = ""
+    ) -> list[str]:
+        """Fetch JSON from a web API (one table per JSON list). `name`: the table's name (with
+        several lists, the start of each one's name). Raises UploadRejected."""
+        self.check_new_names([name] if name else [])
         address = safe_url(request.url)  # no ?query part: it may hold a key
         file_name = f"{address.rsplit('/', 1)[-1] or 'api'}.json"  # …/users → users.json
 
@@ -665,18 +750,27 @@ class TransformStore(DataStore):
 
         reply = fetch_json(request, limits)
         with self.lock:
+            datasets = load_file(self, file_name, reply, rows_at=rows_at)
             return self._add_datasets(
-                load_file(self, file_name, reply, rows_at=rows_at),
+                datasets,
                 label_of,
                 source_of=lambda dataset: api_source(request, rows_at, dataset),
+                name_of=lambda dataset: _named(name, dataset, len(datasets)),
             )
 
-    def add_company(self, frames: list[tuple[str, dict, pd.DataFrame]]) -> list[str]:
+    def add_company(
+        self, frames: list[tuple[str, dict, pd.DataFrame]], typed: set[int] = frozenset()
+    ) -> list[str]:
         """Add tables read from the host's own datasets (company_data.py): a list of
-        (table name wanted, its recipe source, its rows). A taken name gets _2, like the others.
-        Raises UploadRejected (nothing kept) when they don't fit in this user's memory."""
+        (table name wanted, its recipe source, its rows). A taken name gets _2, like the others,
+        except a name the user typed (`typed`: those frames' positions): that one must be free.
+        Raises UploadRejected (nothing kept) when a typed name is taken, or they don't fit in
+        this user's memory."""
         names = []
         with self.lock:
+            typed_names = [frames[index][0] for index in sorted(typed)]
+            self.check_new_names(typed_names)
+            reserved = [normalise_frame_name(name) for name in typed_names]
             adding = sum(int(frame.memory_usage(deep=True).sum()) for _, _, frame in frames)
             needed = adding + self._frames_bytes(self.result)
             if needed > self.memory_limit_bytes:
@@ -690,8 +784,11 @@ class TransformStore(DataStore):
                     f"than the {self.memory_limit_bytes // MB:,} MB allowed per user. Tick fewer "
                     "datasets, or write a SELECT that keeps only the rows you need."
                 )
-            for wanted, source, frame in frames:
-                name = suggest_frame_name(wanted, [*self.uploads, *self.result])
+            for index, (wanted, source, frame) in enumerate(frames):
+                if index in typed:
+                    name = normalise_frame_name(wanted)
+                else:
+                    name = suggest_frame_name(wanted, [*self.uploads, *self.result, *reserved])
                 self.uploads[name] = NamedFrame(
                     name=name,
                     frame=frame,
@@ -743,15 +840,27 @@ class TransformStore(DataStore):
         query: str,
         limits: Limits,
         block_internal: bool = True,
+        names: dict[str, str] | None = None,
+        query_name: str = "",
     ) -> list[str]:
         """Load the ticked tables and the optional query from the connected database.
+        `names`: {database table: the name typed for it}; `query_name`: the query's.
         All or nothing: on an error the tables loaded so far are dropped and the connection
         is kept, so the user can fix the query and press Load again. Raises UploadRejected."""
         with self.lock:  # checked inside the lock, so a double click can't load twice
-            return self._load_from_database(source_id, picks, query, limits, block_internal)
+            return self._load_from_database(
+                source_id, picks, query, limits, block_internal, names or {}, query_name
+            )
 
     def _load_from_database(
-        self, source_id: str, picks: list[str], query: str, limits: Limits, block_internal: bool
+        self,
+        source_id: str,
+        picks: list[str],
+        query: str,
+        limits: Limits,
+        block_internal: bool,
+        names_typed: dict[str, str],
+        query_name: str,
     ) -> list[str]:
         source = self.pending
         if source is None:
@@ -772,19 +881,29 @@ class TransformStore(DataStore):
             query = check_select(query)
         if not chosen and not query:
             raise UploadRejected("Tick at least one table, or write a query.")
-        # (table name, what the label shows, the SELECT that reads it, the table read)
+        # (table name, what the label shows, the SELECT that reads it, the table read, the
+        # name typed for it)
         reads = [
-            (table.name.rsplit(".", 1)[-1], table.name, table.select, table.name)
+            (
+                table.name.rsplit(".", 1)[-1],
+                table.name,
+                table.select,
+                table.name,
+                names_typed.get(table.name, ""),
+            )
             for table in chosen
         ]
         if query:
-            reads.append(("query", "query", query, ""))
+            reads.append(("query", "query", query, "", query_name))
+        typed = [read[4] for read in reads if read[4]]
+        self.check_new_names(typed)
+        reserved = [normalise_frame_name(name) for name in typed]  # kept for their tables
         if source.server is not None:  # the name may point somewhere else since Connect
             check_db_host(source.server.host, block_internal, limits.allowed_hosts)
         names: list[str] = []
         with self._reader(source, limits) as reader:
             try:
-                for name, shown, select, table_read in reads:
+                for name, shown, select, table_read, wanted in reads:
                     headers, rows = reader.rows(select)
                     label = f"sql: {source.label} - {shown}"
                     dataset = load_rows(self, name, label, headers, rows)
@@ -794,6 +913,8 @@ class TransformStore(DataStore):
                         lambda _d, lb=label: lb,
                         run=False,
                         source_of=lambda _d, how=read_how: how,
+                        name_of=lambda _d, wanted=wanted: wanted,
+                        reserved=reserved,
                     )
             except Exception:
                 for name in names:
@@ -810,10 +931,18 @@ class TransformStore(DataStore):
             return reading(source.server, limits)
         return _sqlite_reader(source.sqlite_bytes or b"", limits)
 
-    def _add_datasets(self, datasets, label_of, run: bool = True, source_of=None) -> list[str]:
+    def _add_datasets(
+        self, datasets, label_of, run: bool = True, source_of=None, name_of=None, reserved=()
+    ) -> list[str]:
         """Turn findata.core datasets into pandas tables. Call while holding `lock`.
-        `source_of(dataset)`: how it was read (see `inputs`), kept for the recipe."""
+        `source_of(dataset)`: how it was read (see `inputs`), kept for the recipe.
+        `name_of(dataset)`: the name the user typed for it ("" = the usual name, made free
+        with _2). A typed name must be free: else UploadRejected before anything is read or
+        dropped, and nothing is added. `reserved`: names typed for tables still to come."""
         names = []
+        typed = {d.dataset_id: (name_of(d) if name_of else "") for d in datasets}
+        self.check_new_names([name for name in typed.values() if name])
+        reserved = [*reserved, *(normalise_frame_name(name) for name in typed.values() if name)]
         try:
             # Read every table before removing any: removing a JSON list also removes its
             # child tables (e.g. orders → orders – items).
@@ -822,8 +951,11 @@ class TransformStore(DataStore):
             # The rows now live in pandas; DuckDB was only needed to read the data.
             self._drop_datasets(datasets)
         for dataset, frame in frames:
-            taken = [*self.uploads, *self.result]
-            name = suggest_frame_name(dataset.name, taken)
+            wanted = typed[dataset.dataset_id]
+            if wanted:
+                name = normalise_frame_name(wanted.strip())
+            else:
+                name = suggest_frame_name(dataset.name, [*self.uploads, *self.result, *reserved])
             self.uploads[name] = NamedFrame(
                 name=name,
                 frame=frame,
@@ -1056,6 +1188,33 @@ def _row_options(file: PendingFile, number: int, rows: dict):
     return header_rows or None, skip_rows or None
 
 
+def _named(name: str, dataset, count: int) -> str:
+    """A typed name for one of `count` tables read together: the name itself for one table;
+    with several (JSON lists), the name plus the list's own part, e.g. "Orders – items"."""
+    if not name.strip():
+        return ""
+    if count == 1:
+        return name.strip()
+    part = part_of(dataset)
+    if not part:
+        return name.strip()
+    tail = f" – {part}"[: MAX_SHEET_NAME_LENGTH - 1]  # leave room for at least one letter
+    return f"{name.strip()[: MAX_SHEET_NAME_LENGTH - len(tail)].rstrip()}{tail}"
+
+
+def _typed_name(file: PendingFile, number: int, dataset, count: int, names: dict) -> str:
+    """The name typed on the preview for this dataset of file `number` ("" = none)."""
+    if not file.previews:  # JSON: one box per file
+        return _named(names.get((number, 0), ""), dataset, count)
+    if not file.is_excel:
+        return names.get((number, 0), "").strip()
+    part = part_of(dataset).casefold()
+    for sheet_number, preview in enumerate(file.previews):
+        if preview.name.casefold() == part:
+            return names.get((number, sheet_number), "").strip()
+    return ""
+
+
 def check_db_host(host: str, block_internal: bool, allowed_hosts: tuple[str, ...]) -> None:
     """Refuse a database host inside the network (192.168.x, 10.x, localhost …) when
     block_internal is on, unless the host is in allowed_hosts. Raises UploadRejected."""
@@ -1096,8 +1255,9 @@ RUN_SPACE = "run"
 OWN_SPACE = "own"
 SPACE_FIELD = "space"  # ?space=… in the address, or the X-Transform-Space header
 SPACE_HEADER = "X-Transform-Space"
-_SPACE_FORM = re.compile(r"^(own|run-[A-Za-z0-9_-]{6,40}|w\d{1,12}(v\d{1,6})?)$")
-_WORKSPACE_SPACE = re.compile(r"^w(\d+)(?:v(\d+))?$")
+_SPACE_FORM = re.compile(r"^(own|run-[A-Za-z0-9_-]{6,40}|w\d{1,12}(v\d{1,6}|r)?)$")
+_WORKSPACE_SPACE = re.compile(r"^w(\d+)(?:v(\d+)|(r))?$")
+VIEW_MARK = "r"  # "w12r": the current version of workspace 12, opened to view only
 
 
 def new_run_space() -> str:
@@ -1107,7 +1267,7 @@ def new_run_space() -> str:
 def space_of(request) -> str:
     """Which space this click works on. Each page sends its own (one per browser tab):
     "own" (the tab's own tables), "run-…" (a host's recipe run), "w12" (a saved workspace's
-    current version) or "w12v3" (its version 3).
+    current version), "w12r" (the same, opened to view only) or "w12v3" (its version 3).
     A request that sends none (an old link) gets the newest run, else "own"."""
     # Never the form body: reading it here would come before an upload view's own handler.
     headers = getattr(request, "headers", None) or {}  # a test client has no headers
@@ -1143,6 +1303,17 @@ def workspace_id_of(space: str) -> int | None:
     """12 for "w12" (its current version) and for "w12v3" (its version 3)."""
     found = _WORKSPACE_SPACE.match(space)
     return int(found.group(1)) if found else None
+
+
+def is_view_space(space: str) -> bool:
+    """True for "w12r": the workspace was opened with 👁 View (no edit lock is taken)."""
+    found = _WORKSPACE_SPACE.match(space)
+    return bool(found and found.group(3))
+
+
+def store_space(space: str) -> str:
+    """The store a space works on: "w12r" shares "w12"'s (the same tables, read once)."""
+    return space[: -len(VIEW_MARK)] if is_view_space(space) else space
 
 
 def version_number_of(space: str) -> int | None:
@@ -1184,7 +1355,7 @@ class TransformRegistry(StoreRegistry):
     def session_key_for(self, request) -> str:
         space = space_of(request)
         if space != OWN_SPACE:  # a run or a workspace: its own store, whatever the company
-            return f"{self.session_key}:{space}"
+            return f"{self.session_key}:{store_space(space)}"
         scope = scope_of(request)
         return f"{self.session_key}:{scope}" if scope else self.session_key
 

@@ -11,17 +11,20 @@ from django.contrib import messages
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_GET, require_POST
+from django_datatable.datatable import CHOICE, NUMBER, TEXT, Column, RowsTable, table_response
 
 from .. import rules_views as shared
 from ..models import Rule
 from ..rules.sources import RuleError
-from . import conf
+from . import conf, workspaces
 from . import rules as transform_rules
 from .state import TransformStore, home_url, registry, space_of
 
 logger = logging.getLogger(__name__)
 
-ROWS_SHOWN = 20  # found rows listed per rule in the panel; the download has them all
+ALL_TABLE_ID = "transform-found-rows"
+RULES_TABLE_ID = "transform-rules-list"
+RULE_TABLE_ID = "transform-rule-rows"
 
 
 def _store(request) -> TransformStore | None:
@@ -46,30 +49,222 @@ def _target(request):
         raise
 
 
+PANEL_VIEWS = ("all", "rules", "rule")  # All found rows · Rules · one rule's found rows
+KIND_LABELS = dict(Rule.KIND_CHOICES)
+
+
+def _row_number(key: str) -> int | None:
+    """5 for row "5"; None for a group's key (e.g. a missing invoice number)."""
+    return int(key) if key.isdigit() else None
+
+
+def _found_lines(results) -> list[dict]:
+    """Every row every rule found, one line each (a rule that can't run: one line saying so)."""
+    lines = []
+    for result in results:
+        rule = result.rule
+        base = {"kind": rule["kind"], "rule": rule["name"], "table": rule["table"]}
+        if result.problem:
+            lines.append(
+                {
+                    **base,
+                    "row": None,
+                    "message": f"Could not run: {result.problem}",
+                    "details": "",
+                    "amount": None,
+                }
+            )
+            continue
+        for key, values in result.rows():
+            group = "" if key.isdigit() else f"{key} · "
+            lines.append(
+                {
+                    **base,
+                    "row": _row_number(key),
+                    "message": values["message"],
+                    "details": f"{group}{values['details']}".strip(" ·"),
+                    "amount": _whole(values["amount"]),
+                }
+            )
+    return lines
+
+
+def _choices(values) -> dict:
+    return {value: value for value in sorted(set(values), key=str.casefold)}
+
+
+def _all_table(request, results) -> RowsTable:
+    lines = _found_lines(results)
+    amounts = any(line["amount"] is not None for line in lines)
+    return RowsTable(
+        request,
+        lines,
+        [
+            Column("kind", "Kind", type=CHOICE, choices=KIND_LABELS),
+            Column("rule", "Rule", type=CHOICE, choices=_choices(r.rule["name"] for r in results)),
+            Column(
+                "table", "Table", type=CHOICE, choices=_choices(r.rule["table"] for r in results)
+            ),
+            Column("row", "Row", type=NUMBER),
+            Column("message", "What is wrong"),
+            *([Column("amount", "At stake", type=NUMBER)] if amounts else []),
+            Column("details", "Details"),
+        ],
+        table_id=ALL_TABLE_ID,
+        base_url=request.path,
+        keep=("view",),
+        push_url=False,  # the table lives inside the Transform page
+        default_sort=(),
+        search_fields=("rule", "table", "message", "details"),
+        search_placeholder="Find a row, e.g. Mumbai",
+        noun="rows",
+        highlights=False,
+    )
+
+
+def _rules_table(request, results) -> RowsTable:
+    rows = [
+        {
+            "id": result.rule["id"],
+            "kind": result.rule["kind"],
+            "name": result.rule["name"],
+            "table": result.rule["table"],
+            "made": "a check"
+            if result.rule.get("check_kind")
+            else ("made with AI" if result.rule.get("prompt") else "SQL"),
+            "found": None if result.problem else result.count,
+            "problem": result.problem,
+            "explanation": result.rule.get("explanation", ""),
+        }
+        for result in results
+    ]
+    return RowsTable(
+        request,
+        rows,
+        [
+            Column("kind", "Kind", type=CHOICE, choices=KIND_LABELS),
+            Column("name", "Rule"),
+            Column("table", "Table", type=CHOICE, choices=_choices(row["table"] for row in rows)),
+            Column("made", "Made as", type=CHOICE, choices=_choices(row["made"] for row in rows)),
+            Column("found", "Rows found", type=NUMBER),
+        ],
+        table_id=RULES_TABLE_ID,
+        base_url=request.path,
+        keep=("view",),
+        push_url=False,
+        default_sort=(),
+        search_fields=("name", "table", "explanation"),
+        search_placeholder="Find a rule",
+        noun="rules",
+        highlights=False,
+    )
+
+
+def _whole(number: float | None):
+    """700.0 → 700 (shown without ".0"); other numbers as they are."""
+    return int(number) if isinstance(number, float) and number.is_integer() else number
+
+
+def _typed(value: str, number: bool):
+    """A copied cell (text) back as a number for a number column, so it sorts and filters."""
+    if not number or value in ("", None):
+        return value if not number else None
+    try:
+        return _whole(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _rule_table(request, store: TransformStore, result) -> RowsTable:
+    """One rule's found rows: Row, What is wrong, Details, then the row's own columns."""
+    table = store.table(result.rule["table"])
+    names = [str(name) for name in table.frame.columns] if table is not None else []
+    kinds = [table.frame.dtypes.iloc[index].kind for index in range(len(names))] if names else []
+    # (key, column name, a number column?) by position: two columns may share a name
+    columns = [(f"c{index}", name, kinds[index] in "iuf") for index, name in enumerate(names)]
+    rows = []
+    for key, values in result.rows():
+        data = values.get("row_data") or {}
+        rows.append(
+            {
+                "row": _row_number(key),
+                "message": values["message"],
+                "details": values["details"]
+                if key.isdigit()
+                else f"{key} · {values['details']}".strip(" ·"),
+                "amount": _whole(values["amount"]),
+                **{key: _typed(data.get(name, ""), number) for key, name, number in columns},
+            }
+        )
+    amounts = any(row["amount"] is not None for row in rows)
+    return RowsTable(
+        request,
+        rows,
+        [
+            Column("row", "Row", type=NUMBER),
+            Column("message", "What is wrong"),
+            Column("details", "Details"),
+            *([Column("amount", "At stake", type=NUMBER)] if amounts else []),
+            *(Column(key, name, type=NUMBER if number else TEXT) for key, name, number in columns),
+        ],
+        table_id=RULE_TABLE_ID,
+        scope=result.rule["id"],  # each rule keeps its own search and filters
+        base_url=request.path,
+        keep=("view", "rule"),
+        push_url=False,
+        default_sort=(),
+        search_fields=("message", "details", *(key for key, _, _ in columns)),
+        search_placeholder="Find a row",
+        noun="rows",
+        highlights=False,
+    )
+
+
 @require_GET
 def rules_panel(request):
-    """The Errors & flags card's content (htmx): every rule run on the tables as they are."""
+    """The Errors & flags tab's content (htmx), every rule run on the tables as they are now:
+    All found rows (a table) · Rules (a table) · one rule's found rows with the row's columns."""
     store = _store(request)
     results = transform_rules.run_all(store) if store else []
-    lists = [
-        {
-            "kind": kind,
-            "title": label + "s",
-            "results": [result for result in results if result.rule["kind"] == kind],
-        }
-        for kind, label in Rule.KIND_CHOICES
-    ]
-    for item in lists:
-        item["total"] = sum(result.count for result in item["results"])
-    for result in results:
-        result.shown_rows = result.shown(ROWS_SHOWN)
+    total = sum(result.count for result in results)
     if request.GET.get("badge"):  # the count on the Errors & flags tab
-        context = {"total": sum(item["total"] for item in lists), "rules": len(results)}
+        context = {"total": total, "rules": len(results)}
         return render(request, "transform_data/partials/rules_badge.html", context)
-    context = {"lists": lists, "has_rules": bool(results), "rows_shown": ROWS_SHOWN}
-    # the Errors & flags tab's count, updated with the panel (htmx out-of-band)
-    context.update(total=sum(item["total"] for item in lists), rules=len(results), oob=True)
-    return render(request, "transform_data/partials/rules_panel.html", context)
+    view = request.GET.get("view", "all")
+    view = view if view in PANEL_VIEWS else "all"
+    picked = next((r for r in results if r.rule["id"] == request.GET.get("rule", "")), None)
+    if view == "rule" and picked is None:
+        view = "rules"  # the rule was removed (perhaps in another tab)
+    opened = workspaces.opened(request)
+    context = {
+        "has_rules": bool(results),
+        "view": view,
+        "picked": picked,
+        "counts": {
+            kind: sum(r.count for r in results if r.rule["kind"] == kind) for kind in KIND_LABELS
+        },
+        "failed": sum(1 for result in results if result.problem),
+        "read_only": bool(getattr(opened, "read_only", "")),
+        # the Errors & flags tab's count, updated with the panel (htmx out-of-band)
+        "total": total,
+        "rules": len(results),
+        "oob": True,
+    }
+    if not results:
+        return render(request, "transform_data/partials/rules_panel.html", context)
+    if view == "rule":
+        table = _rule_table(request, store, picked)
+        partial = "transform_data/partials/rule_rows_table.html"
+    elif view == "rules":
+        table = _rules_table(request, results)
+        partial = "transform_data/partials/rules_table.html"
+    else:
+        table = _all_table(request, results)
+        partial = "transform_data/partials/rule_rows_table.html"
+    context["table"] = table
+    return table_response(
+        request, table, "transform_data/partials/rules_panel.html", partial, context
+    )
 
 
 @require_GET

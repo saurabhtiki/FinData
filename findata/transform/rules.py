@@ -51,17 +51,6 @@ class RuleResult:
             return []
         return sorted(self.found.rows.items(), key=lambda item: engine.row_order(item[0]))
 
-    def shown(self, limit: int) -> list[dict]:
-        """The first rows for the page: {"label": "Row 5" (or a group's name), "message": …}."""
-        return [
-            {
-                "label": f"Row {key}" if key.isdigit() else key,
-                "message": values["message"],
-                "details": values["details"],
-            }
-            for key, values in self.rows()[:limit]
-        ]
-
 
 def held_name(store: TransformStore, table: str) -> str:
     """The table's name as the store holds it ("" when there is no such table)."""
