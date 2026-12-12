@@ -137,7 +137,7 @@ def source_of(name: str, dates: str = ALL_DATES, filters: list | None = None) ->
 
 def read_filters(post, name: str) -> list[dict]:
     """The filter lines typed under the dataset `name`, from the boxes
-    filter:<name>:<n>:column / :op / :value (several; one per line too) / :from / :to.
+    filter:<name>:<n>:column / :op / :value (several; one per line too) / :picked (from the list, as stored) / :from / :to.
     A line with no column picked is left out. Raises UploadRejected with a plain message."""
     prefix = f"filter:{name}:"
     numbers = sorted(
@@ -174,7 +174,9 @@ def read_filters(post, name: str) -> list[dict]:
                 for field_value in post.getlist(f"{line}value")
                 for value in field_value.splitlines()
             )
-            values = list(dict.fromkeys(value for value in typed if value))
+            # picked from the list: kept as stored, " North" or a value with a line break too
+            picked = [value for value in post.getlist(f"{line}picked") if value.strip()]
+            values = list(dict.fromkeys([*picked, *(value for value in typed if value)]))
             if not values:
                 logger.info("Company data filter refused: no value for %s", column[:40])
                 raise UploadRejected(f"“{name}”: type a value for {column} {OPS[op]}.")

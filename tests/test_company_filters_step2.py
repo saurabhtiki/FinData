@@ -243,3 +243,64 @@ def test_odd_digits_are_refused_plainly(acme, acme_sales, today):
     response = load_filtered(acme, last(0, "Sold on", "²", "days"))
     assert response.status_code == 200
     assert "type how many days" in html.unescape(response.content.decode())
+
+
+# ---------- after the Phase 30 review ----------
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "expected"),
+    [
+        ("15-05-2026 12:00", "", ["S2"]),  # a moment: S2 is 12:30 that day
+        ("", "01-04-2026 09:00", []),  # S1 is 10:00, after it
+        ("", "01-04-2026 10:00", ["S1"]),  # up to and with that moment
+        ("01-04-2026", "01-04-2026", ["S1"]),  # a bare day still counts whole
+    ],
+)
+def test_a_date_and_time_range_takes_a_time(acme, acme_sales, low, high, expected):
+    load_filtered(acme, line(0, "Logged at", "range", low=low, high=high))
+    assert bills(acme) == expected
+
+
+def test_a_bad_date_and_time_says_so(acme, acme_sales):
+    response = load_filtered(acme, line(0, "Logged at", "range", low="31-31-2026 99:00"))
+    assert "date and time" in html.unescape(response.content.decode())
+    assert "Sales" not in tables(acme)
+
+
+def test_a_value_picked_from_the_list_is_kept_as_stored(acme, acme_sales):
+    sql("UPDATE co_acme.sales SET region = ' North' WHERE bill = 'S1'")
+    assert {"value": " North", "rows": 1} in values_of(acme, "Region")["values"]
+    load_filtered(
+        acme,
+        {
+            "filter:Sales:0:column": "Region",
+            "filter:Sales:0:op": "in",
+            "filter:Sales:0:picked": [" North"],
+        },
+    )
+    assert bills(acme) == ["S1"]
+
+
+def test_the_helpers_put_the_time_limit_back(acme, acme_sales):
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute("SHOW statement_timeout")
+        before = cursor.fetchone()[0]
+        values_of(acme, "Region")
+        count_text(acme, line(0, "Region", "in", "North"))
+        cursor.execute("SHOW statement_timeout")
+        assert cursor.fetchone()[0] == before
+
+
+def test_a_slow_count_says_load_still_works(acme, acme_sales, monkeypatch):
+    from findata import transform_company
+
+    monkeypatch.setitem(settings.TRANSFORM_DATA, "DB_QUERY_SECONDS", 0.001)
+    monkeypatch.setattr(
+        transform_company.sources,
+        "where_of",
+        lambda days, where: (transform_company.sql.SQL("pg_sleep(0.05) IS NOT NULL"), []),
+    )
+    assert "Load still works" in count_text(acme, line(0, "Region", "in", "North"))

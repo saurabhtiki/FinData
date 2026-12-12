@@ -35,25 +35,24 @@
       <div class="ml-6 space-y-1" x-show="on" x-cloak data-name="{{ dataset.name }}" data-values-url="{% url 'transform_data:company_values' %}"
            x-data="{ name: $el.dataset.name, cols: JSON.parse($el.previousElementSibling.textContent), lines: [], next: 0,
                      ops: JSON.parse(document.getElementById('company-filter-ops').textContent), valuesUrl: $el.dataset.valuesUrl,
-                     kindOf(column) { return (this.cols.find(c => c.name === column) || {}).kind },
+                     kindOf(column) { return (this.cols.find(info => info.name === column) || {}).kind },
                      opsFor(column) { return this.ops.kinds[this.kindOf(column)] || [] },
                      field(line, part) { return `filter:${this.name}:${line.id}:${part}` },
                      look(line) {
                        const query = new URLSearchParams({ dataset: this.name, column: line.column, q: line.search.trim() });
                        const asked = line.asked = (line.asked || 0) + 1;  /* only the newest answer counts */
-                       fetch(`${this.valuesUrl}?${query}`).then(r => r.json())
+                       fetch(`${this.valuesUrl}?${query}`).then(response => response.json())
                          .then(found => { if (asked !== line.asked) return; line.options = found.values || []; line.error = found.error || ''; line.open = true })
                          .catch(() => { if (asked !== line.asked) return; line.options = []; line.error = 'The values could not be listed: type them.'; line.open = true });
                      },
-                     pick(line, value) {
-                       value = (value || '').trim();
-                       if (value && !line.picked.includes(value)) line.picked.push(value);
+                     pick(line, value) {  /* a listed value stays as stored; a typed one comes trimmed */
+                       if (value && value.trim() && !line.picked.includes(value)) line.picked.push(value);
                        line.search = '';
                      } }">
         <template x-for="(line, index) in lines" :key="line.id">
           <div class="flex flex-wrap items-center gap-1 text-xs">
             <select class="select select-xs w-36" :name="field(line, 'column')" x-model="line.column"
-                    @change="line.op = opsFor(line.column)[0] || ''; line.picked = []; line.options = []" :disabled="!on"
+                    @change="line.op = opsFor(line.column)[0] || ''; line.picked = []; line.options = []; line.search = ''; line.open = false" :disabled="!on"
                     title="The column to filter on">
               <option value="">Column…</option>
               <template x-for="col in cols" :key="col.name"><option :value="col.name" x-text="col.name"></option></template>
@@ -69,17 +68,17 @@
                   <template x-for="value in line.picked" :key="value">
                     <span class="badge badge-sm badge-soft badge-primary gap-1">
                       <span x-text="value"></span>
-                      <button type="button" @click="line.picked = line.picked.filter(v => v !== value); $dispatch('filters-changed')" :aria-label="`Remove ${value}`" title="Remove this value">✕</button>
-                      <input type="hidden" :name="field(line, 'value')" :value="value" :disabled="!on">
+                      <button type="button" @click="line.picked = line.picked.filter(kept => kept !== value); $dispatch('filters-changed')" :aria-label="`Remove ${value}`" title="Remove this value">✕</button>
+                      <input type="hidden" :name="field(line, 'picked')" :value="value" :disabled="!on">
                     </span>
                   </template>
                 </div>
                 {# a value typed but not added with Enter still counts: what the box shows is used #}
                 <input type="hidden" :name="field(line, 'value')" :value="line.search.trim()" :disabled="!on || !line.search.trim()">
-                <input class="input input-xs w-full" x-model="line.search" :disabled="!on" autocomplete="off"
+                <input class="input input-xs w-full" x-model="line.search" :disabled="!on" autocomplete="off" @keyup.stop
                        :placeholder="line.picked.length ? 'Add another…' : 'Search or type a value'"
                        @focus="look(line)" @input.debounce.400ms="look(line)"
-                       @keydown.enter.prevent="pick(line, line.search); line.open = false; $dispatch('filters-changed')"
+                       @keydown.enter.prevent="pick(line, line.search.trim()); line.open = false; $dispatch('filters-changed')"
                        @keydown.escape="line.open = false"
                        title="Pick from the list (most common first, with their rows over all dates), or type a value and press Enter. (empty) = rows with no value.">
                 <ul class="menu menu-xs absolute z-10 max-h-48 w-full flex-nowrap overflow-y-auto rounded-box border border-base-300 bg-base-100 p-1 shadow"

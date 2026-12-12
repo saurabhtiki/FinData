@@ -211,7 +211,7 @@
                  size(width) { this.left = Math.round(Math.min(this.widest(), Math.max(256, width))); localStorage.setItem('findata-left-width', this.left) },
                  drag(event) {
                    const start = event.clientX, width = event.target.parentElement.getBoundingClientRect().width;
-                   const move = e => this.size(width + e.clientX - start);
+                   const move = pointer_event => this.size(width + pointer_event.clientX - start);
                    this.dragging = true;
                    window.addEventListener('pointermove', move);
                    window.addEventListener('pointerup', () => { window.removeEventListener('pointermove', move); this.dragging = false }, { once: true });

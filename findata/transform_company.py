@@ -130,6 +130,10 @@ KINDS = {  # a column's type → the kind of filter it offers (company_data.OPS_
 }
 
 
+SLOW_LIST = "Listing the values takes too long on so many rows: type them."
+SLOW_COUNT = "Counting takes too long on so many rows. Load still works."
+
+
 def _filter_columns(dataset: Dataset) -> dict[str, tuple[str, str]]:
     """{label: (stored column, data type)}, as read() names the columns: Row ID, As of, own."""
     types = {column.name: column.data_type for column in dataset.columns.all()}
@@ -139,11 +143,17 @@ def _filter_columns(dataset: Dataset) -> dict[str, tuple[str, str]]:
 
 
 def _filter_value(dataset: Dataset, column: str, data_type: str, text: str):
-    """One typed value as the column's type: 1,500 → Decimal, 01-04-2026 → date, Yes → True."""
+    """One typed value as the column's type: 1,500 → Decimal, 01-04-2026 → date, Yes → True.
+    A date-and-time column takes a whole day (01-04-2026) or a moment (01-04-2026 14:30)."""
     try:
         if data_type in (DatasetColumn.INTEGER, DatasetColumn.DECIMAL):
             return values._number(text)
-        if data_type in (DatasetColumn.DATE, DatasetColumn.DATETIME):
+        if data_type == DatasetColumn.DATETIME:
+            try:
+                return values._date(text, None)
+            except values.BadValue:
+                return values._datetime(text, None)
+        if data_type == DatasetColumn.DATE:
             return values._date(text, None)
         if data_type == DatasetColumn.BOOLEAN:
             return values._boolean(text, None)
@@ -167,15 +177,20 @@ def _like(text: str) -> str:
 
 
 def _between(parts: list, params: list, field, data_type: str, low, high) -> None:
-    """Add `field` >= low and <= high (either may be None) to the WHERE. A date-and-time
-    column's `high` day counts whole: < the next day's start, in the site's time zone."""
-    moment = data_type == DatasetColumn.DATETIME
+    """Add `field` >= low and <= high (either may be None) to the WHERE. On a date-and-time
+    column a typed day counts whole (To 31-03: < 01-04 00:00, in the site's time zone);
+    a typed moment (14:30) is kept as it is."""
+    whole_days = data_type == DatasetColumn.DATETIME
     if low is not None:
         parts.append(sql.SQL("{} >= %s").format(field))
-        params.append(_moment(low) if moment else low)
+        params.append(_moment(low) if whole_days and not isinstance(low, datetime) else low)
     if high is not None:
-        parts.append(sql.SQL("{} < %s" if moment else "{} <= %s").format(field))
-        params.append(_moment(high, end=True) if moment else high)
+        if whole_days and not isinstance(high, datetime):
+            parts.append(sql.SQL("{} < %s").format(field))
+            params.append(_moment(high, end=True))
+        else:
+            parts.append(sql.SQL("{} <= %s").format(field))
+            params.append(high)
 
 
 def _filter_where(dataset: Dataset, filters: list) -> tuple[sql.Composable, list] | None:
@@ -220,6 +235,7 @@ def _filter_where(dataset: Dataset, filters: list) -> tuple[sql.Composable, list
         elif op == filters_of.RANGE:
             low, high = ([*typed, "", ""])[:2]
             if not (low or high):
+                logger.info("Company data filter refused: no From or To for %s", label)
                 raise UploadRejected(f"“{dataset.name}”: type a From or a To for {label}.")
             low = _filter_value(dataset, label, data_type, low) if low else None
             high = _filter_value(dataset, label, data_type, high) if high else None
@@ -235,6 +251,7 @@ def _filter_where(dataset: Dataset, filters: list) -> tuple[sql.Composable, list
                 if value != filters_of.EMPTY_VALUE
             ]
             if not picked and not with_blank:
+                logger.info("Company data filter refused: no value for %s", label)
                 raise UploadRejected(
                     f"“{dataset.name}”: type a value for {label} {filters_of.OPS[op]}."
                 )
@@ -250,29 +267,38 @@ def _filter_where(dataset: Dataset, filters: list) -> tuple[sql.Composable, list
             else:  # not one of: a blank row stays unless (empty) is picked
                 parts.append(sql.SQL("NOT COALESCE({}, false)").format(either))
     if len(filters) > filters_of.MAX_FILTERS:
+        logger.info("Company data filter refused: %s filters on %s", len(filters), dataset.name)
         raise UploadRejected(f"“{dataset.name}”: at most {filters_of.MAX_FILTERS} filters.")
     return sql.SQL(" AND ").join(parts), params
 
 
-def _run(query: sql.Composable, params: list, helper: bool = False) -> list[tuple]:
-    """The query's rows. `helper` (the value list, the live count): stopped after
-    DB_QUERY_SECONDS, so typing in a filter on a huge dataset can't keep PostgreSQL busy."""
+def _run(query: sql.Composable, params: list, too_slow: str = "") -> list[tuple]:
+    """The query's rows. With `too_slow` (the value list, the live count) it is stopped after
+    DB_QUERY_SECONDS, so typing in a filter on a huge dataset can't keep PostgreSQL busy, and
+    `too_slow` is the message then. The time limit is put back afterwards: a host's outer
+    transaction (ATOMIC_REQUESTS) keeps its own limit for its later queries."""
     seconds = transform_conf.get("DB_QUERY_SECONDS")
     pg_connection.ensure_connection()
     try:
         with transaction.atomic(), pg_connection.cursor() as cursor:
-            if helper:
-                cursor.execute(f"SET LOCAL statement_timeout = {int(seconds * 1000)}")
+            if too_slow:
+                cursor.execute("SHOW statement_timeout")
+                previous = cursor.fetchone()[0]
+                limit = f"{int(seconds * 1000)}ms"
+                cursor.execute("SELECT set_config('statement_timeout', %s, true)", [limit])
             cursor.execute(query.as_string(pg_connection.connection), params or None)
-            return cursor.fetchall()
+            rows = cursor.fetchall()
+            if too_slow:  # a failed query rolls the savepoint back, and the limit with it
+                cursor.execute("SELECT set_config('statement_timeout', %s, true)", [previous])
+            return rows
     except DatabaseError as error:
-        if not isinstance(error.__cause__, QueryCanceled):
+        if not too_slow or not isinstance(error.__cause__, QueryCanceled):
             raise
         logger.info("Company data: a filter helper stopped after %s seconds", seconds)
-        raise UploadRejected("This takes too long on so many rows: type the values.") from error
+        raise UploadRejected(too_slow) from error
 
 
-def _filtered_count(dataset: Dataset, days, where, helper: bool = False) -> int:
+def _filtered_count(dataset: Dataset, days, where, too_slow: str = "") -> int:
     """The rows read() will bring with these As-of dates and filters (0: nothing saved yet)."""
     if not table_exists(dataset.schema, dataset.table_name):
         return 0
@@ -280,7 +306,7 @@ def _filtered_count(dataset: Dataset, days, where, helper: bool = False) -> int:
     query = sql.SQL("SELECT count(*) FROM {} WHERE {}").format(
         sql.Identifier(dataset.schema, dataset.table_name), condition
     )
-    return _run(query, params, helper)[0][0]
+    return _run(query, params, too_slow)[0][0]
 
 
 def _shown(value) -> str:
@@ -319,7 +345,7 @@ def filter_values(request, name: str, column: str, search: str = "") -> list[dic
     )
     found = [
         {"value": _shown(value), "rows": rows}
-        for value, rows in _run(query, [*params, filters_of.MAX_VALUES], helper=True)
+        for value, rows in _run(query, [*params, filters_of.MAX_VALUES], too_slow=SLOW_LIST)
     ]
     if search and yes_no:
         found = [
@@ -337,7 +363,7 @@ def count(request, name: str, dates: str = periods.ALL_DATES, filters: list | No
     days, wanted = _days(dataset, dates)
     where = _filter_where(dataset, filters)
     if where is not None:
-        return _filtered_count(dataset, days, where, helper=True)
+        return _filtered_count(dataset, days, where, too_slow=SLOW_COUNT)
     return (row_count(dataset) or 0) if wanted is None else wanted
 
 
