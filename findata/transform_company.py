@@ -24,9 +24,11 @@ from datetime import datetime, time, timedelta
 
 import duckdb
 import pandas as pd
+from django.db import DatabaseError, transaction
 from django.db import connection as pg_connection
 from django.utils import timezone
 from psycopg import sql
+from psycopg.errors import QueryCanceled
 
 from findata.core.loading import UploadRejected
 from findata.transform.company_data import DatasetGone
@@ -82,6 +84,18 @@ def _company(request):
         logger.info("Company data refused: no company picked")
         raise UploadRejected("Pick a company first.")
     return company
+
+
+def _dataset(request, name: str) -> Dataset:
+    """The current company's dataset `name` (capitals ignored). Raises DatasetGone."""
+    company = _company(request)
+    dataset = Dataset.objects.filter(company_key=company.key, name__iexact=name).first()
+    if dataset is None:
+        logger.info("Company data: %s is not a dataset in %s", name, company.key)
+        raise DatasetGone(
+            f"“{name}” is no longer a dataset in {company.name} — pick another table for it."
+        )
+    return dataset
 
 
 def _checked_count(
@@ -152,6 +166,18 @@ def _like(text: str) -> str:
     return f"%{escaped}%"
 
 
+def _between(parts: list, params: list, field, data_type: str, low, high) -> None:
+    """Add `field` >= low and <= high (either may be None) to the WHERE. A date-and-time
+    column's `high` day counts whole: < the next day's start, in the site's time zone."""
+    moment = data_type == DatasetColumn.DATETIME
+    if low is not None:
+        parts.append(sql.SQL("{} >= %s").format(field))
+        params.append(_moment(low) if moment else low)
+    if high is not None:
+        parts.append(sql.SQL("{} < %s" if moment else "{} <= %s").format(field))
+        params.append(_moment(high, end=True) if moment else high)
+
+
 def _filter_where(dataset: Dataset, filters: list) -> tuple[sql.Composable, list] | None:
     """The filters as (WHERE conditions joined by AND, parameters) for sources.where_of.
     Raises UploadRejected for a column that is gone, a condition it can't take, a bad value."""
@@ -195,15 +221,12 @@ def _filter_where(dataset: Dataset, filters: list) -> tuple[sql.Composable, list
             low, high = ([*typed, "", ""])[:2]
             if not (low or high):
                 raise UploadRejected(f"“{dataset.name}”: type a From or a To for {label}.")
-            moment = data_type == DatasetColumn.DATETIME
-            if low:
-                value = _filter_value(dataset, label, data_type, low)
-                parts.append(sql.SQL("{} >= %s").format(field))
-                params.append(_moment(value) if moment else value)
-            if high:
-                value = _filter_value(dataset, label, data_type, high)
-                parts.append(sql.SQL("{} < %s" if moment else "{} <= %s").format(field))
-                params.append(_moment(value, end=True) if moment else value)
+            low = _filter_value(dataset, label, data_type, low) if low else None
+            high = _filter_value(dataset, label, data_type, high) if high else None
+            _between(parts, params, field, data_type, low, high)
+        elif op in (filters_of.LAST, filters_of.THIS_FY):  # worked out again from today
+            start, end = filters_of.date_span(dataset.name, item, timezone.localdate())
+            _between(parts, params, field, data_type, start, end)
         else:  # IN / NOT_IN
             with_blank = filters_of.EMPTY_VALUE in typed
             picked = [
@@ -231,7 +254,25 @@ def _filter_where(dataset: Dataset, filters: list) -> tuple[sql.Composable, list
     return sql.SQL(" AND ").join(parts), params
 
 
-def _filtered_count(dataset: Dataset, days, where) -> int:
+def _run(query: sql.Composable, params: list, helper: bool = False) -> list[tuple]:
+    """The query's rows. `helper` (the value list, the live count): stopped after
+    DB_QUERY_SECONDS, so typing in a filter on a huge dataset can't keep PostgreSQL busy."""
+    seconds = transform_conf.get("DB_QUERY_SECONDS")
+    pg_connection.ensure_connection()
+    try:
+        with transaction.atomic(), pg_connection.cursor() as cursor:
+            if helper:
+                cursor.execute(f"SET LOCAL statement_timeout = {int(seconds * 1000)}")
+            cursor.execute(query.as_string(pg_connection.connection), params or None)
+            return cursor.fetchall()
+    except DatabaseError as error:
+        if not isinstance(error.__cause__, QueryCanceled):
+            raise
+        logger.info("Company data: a filter helper stopped after %s seconds", seconds)
+        raise UploadRejected("This takes too long on so many rows: type the values.") from error
+
+
+def _filtered_count(dataset: Dataset, days, where, helper: bool = False) -> int:
     """The rows read() will bring with these As-of dates and filters (0: nothing saved yet)."""
     if not table_exists(dataset.schema, dataset.table_name):
         return 0
@@ -239,10 +280,65 @@ def _filtered_count(dataset: Dataset, days, where) -> int:
     query = sql.SQL("SELECT count(*) FROM {} WHERE {}").format(
         sql.Identifier(dataset.schema, dataset.table_name), condition
     )
-    pg_connection.ensure_connection()
-    with pg_connection.cursor() as cursor:
-        cursor.execute(query.as_string(pg_connection.connection), params)
-        return cursor.fetchone()[0]
+    return _run(query, params, helper)[0][0]
+
+
+def _shown(value) -> str:
+    """A stored value as the "is one of" list shows it (and reads it back): Yes, 1500.50."""
+    if value is None:
+        return filters_of.EMPTY_VALUE
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    return str(value)
+
+
+def filter_values(request, name: str, column: str, search: str = "") -> list[dict]:
+    """The column's most common values with their rows (over all As-of dates), most rows
+    first: [{"value": "North", "rows": 3}, {"value": "(empty)", "rows": 1}] (blank text counts
+    as empty). `search`: only values containing it as shown, capitals ignored ("ye" finds Yes,
+    "1,500" finds 1500.00; no "(empty)" then)."""
+    dataset = _dataset(request, name)
+    columns = {label.casefold(): found for label, found in _filter_columns(dataset).items()}
+    if column.casefold() not in columns:
+        logger.info("Company data values refused: %s has no %s", dataset.name, column[:40])
+        raise UploadRejected(f"“{dataset.name}” has no column {column} now.")
+    if not table_exists(dataset.schema, dataset.table_name):
+        return []
+    stored, data_type = columns[column.casefold()]
+    field = sql.Identifier(stored)
+    value = sql.SQL("NULLIF({}, '')").format(field) if data_type == DatasetColumn.TEXT else field
+    where, params = sql.SQL(""), []
+    yes_no = data_type == DatasetColumn.BOOLEAN  # shown Yes / No: searched below
+    if search and not yes_no:
+        if data_type in (DatasetColumn.INTEGER, DatasetColumn.DECIMAL):
+            search = search.replace(",", "")
+        where = sql.SQL(" WHERE CAST({} AS text) ILIKE %s").format(field)
+        params.append(_like(search))
+    query = sql.SQL("SELECT {}, count(*) FROM {}{} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT %s").format(
+        value, sql.Identifier(dataset.schema, dataset.table_name), where
+    )
+    found = [
+        {"value": _shown(value), "rows": rows}
+        for value, rows in _run(query, [*params, filters_of.MAX_VALUES], helper=True)
+    ]
+    if search and yes_no:
+        found = [
+            item
+            for item in found
+            if item["value"] != filters_of.EMPTY_VALUE
+            and search.casefold() in item["value"].casefold()
+        ]
+    return found
+
+
+def count(request, name: str, dates: str = periods.ALL_DATES, filters: list | None = None) -> int:
+    """The rows read() would bring with these As-of dates and filters (not capped)."""
+    dataset = _dataset(request, name)
+    days, wanted = _days(dataset, dates)
+    where = _filter_where(dataset, filters)
+    if where is not None:
+        return _filtered_count(dataset, days, where, helper=True)
+    return (row_count(dataset) or 0) if wanted is None else wanted
 
 
 def _labels(dataset: Dataset) -> dict[str, str]:
@@ -300,13 +396,7 @@ def read(
     `dates` (a periodic report): "all", "month_ends", "month_ends_latest" or "latest"
     (periods.pick_dates); only those rows are read and counted against max_rows.
     `filters` (company_data.OPS): a WHERE in PostgreSQL, only matching rows are read."""
-    company = _company(request)
-    dataset = Dataset.objects.filter(company_key=company.key, name__iexact=name).first()
-    if dataset is None:
-        logger.info("Company data: %s is not a dataset in %s", name, company.key)
-        raise DatasetGone(
-            f"“{name}” is no longer a dataset in {company.name} — pick another table for it."
-        )
+    dataset = _dataset(request, name)
     days, wanted = _days(dataset, dates)
     where = _filter_where(dataset, filters)
     if where is not None:

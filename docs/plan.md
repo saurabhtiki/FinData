@@ -1,6 +1,15 @@
 # Phase 30 plan: Filter company data before loading
 
-**Status: step 1 built** (37 tests in `tests/test_company_filters.py`); step 2 next. Phase 29 plan: `docs/plan-phase-29.md`.
+**Status: done** (step 1: 37 tests in `tests/test_company_filters.py`; step 2: 31 in
+`tests/test_company_filters_step2.py` + browser test `tests/e2e/test_company_filters_journey.py`).
+Phase 29 plan: `docs/plan-phase-29.md`.
+
+Build notes (step 2): relative dates are ops `last` (values `["12", "months"]`, boxes `:number` / `:unit`)
+and `this_fy`; `company_data.date_span(name, item, today)` turns them into dates on every read
+(`FY_START_MONTH` = 4). Optional host hooks `filter_values` (top `MAX_VALUES` = 200, NULL and "" both
+"(empty)", search any case) and `count`, served by `transform_data:company_values` (JSON) and
+`company_count` (HTML, `?dataset=`; the count line has its own `hx-target="this"`, else it inherits the
+form's). A host without them: values typed one per line, no count.
 
 Build notes (step 1): the filters are `company_data.read_filters` (form → `[{"column", "op", "values"}]`),
 `OPS` / `OPS_BY_KIND` (date columns: from – to, empty; yes/no: is one of, empty), `filter_words` / `filters_text`.

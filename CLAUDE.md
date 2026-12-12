@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 30 step 1 done (＋ Filter rows on company data, WHERE in Postgres, `docs/plan.md`). Next: step 2.
+Phase 30 done (＋ Filter rows on company data: WHERE in Postgres, value list, live count, relative dates; `docs/plan.md`).

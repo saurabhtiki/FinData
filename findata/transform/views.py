@@ -8,9 +8,10 @@ from functools import wraps
 
 import pandas as pd
 from django.contrib import messages
-from django.http import HttpResponse, HttpResponseBadRequest
+from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.html import format_html
 from django.utils.http import content_disposition_header
 from django.utils.module_loading import import_string
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
@@ -863,6 +864,9 @@ def company_list(request):
         "date_picks": company_data.DATE_PICKS.items(),
         "filter_ops": {"words": company_data.OPS, "kinds": company_data.OPS_BY_KIND},
         "max_filters": company_data.MAX_FILTERS,
+        "filter_units": company_data.UNITS,
+        "can_list_values": company_data.can_list_values(),
+        "can_count": company_data.can_count(),
     }
     return render(request, "transform_data/partials/company_tables.html", context)
 
@@ -939,6 +943,53 @@ def company_load(request):
     _add_company_links(request, store, names)
     messages.success(request, _loaded_message(store, "Company data", names))
     return _hx_home(request, names[-1])
+
+
+@require_GET
+def company_values(request):
+    """{"values": [{"value", "rows"}]}: a column's most common values, for the
+    "is one of" list (`dataset`, `column`, `q`: only values containing it)."""
+    if "company" not in conf.get("SOURCES"):
+        logger.info("Company data values refused: switched off")
+        return JsonResponse({"values": [], "error": "Company data is switched off."})
+    name, column = request.GET.get("dataset", ""), request.GET.get("column", "")
+    try:
+        registry.check_capacity()
+        found = company_data.filter_values(request, name, column, request.GET.get("q", ""))
+    except (UploadRejected, ServerBusy) as error:  # logged where it is raised
+        return JsonResponse({"values": [], "error": str(error)})
+    except Exception:  # the host's own code: the user can still type the values
+        logger.exception("Company data: values of %s.%s could not be read", name, column)
+        return JsonResponse({"values": [], "error": "The values could not be listed: type them."})
+    return JsonResponse({"values": found[: company_data.MAX_VALUES]})
+
+
+@require_POST
+def company_count(request):
+    """ "≈ 21,200 rows will load": the rows the dataset `dataset` (in the query string)
+    would bring with the dates and filters filled in under it on the form."""
+    if "company" not in conf.get("SOURCES"):
+        return HttpResponse("")
+    name = request.GET.get("dataset", "")
+    dates = request.POST.get(f"dates:{name}") or company_data.ALL_DATES
+    try:
+        registry.check_capacity()
+        filters = company_data.read_filters(request.POST, name)
+        rows = company_data.count(request, name, dates, filters)
+    except (
+        UploadRejected,
+        ServerBusy,
+    ) as error:  # logged where it is raised: often a line half filled in
+        return HttpResponse(format_html('<span class="text-warning">{}</span>', str(error)))
+    except Exception:  # the host's own code: Load still works and checks the rows
+        logger.exception("Company data: counting %s failed", name)
+        return HttpResponse("The rows could not be counted now.")
+    limit = conf.get("DB_MAX_ROWS")
+    word = "row" if rows == 1 else "rows"
+    if rows > limit:
+        text = '<span class="text-warning">≈ {} {}: more than the {} that can load. Add a filter.</span>'
+        return HttpResponse(format_html(text, f"{rows:,}", word, f"{limit:,}"))
+    return HttpResponse(format_html("≈ {} {} will load", f"{rows:,}", word))
 
 
 def _fill_company_notes(request, store: TransformStore, names=None) -> None:

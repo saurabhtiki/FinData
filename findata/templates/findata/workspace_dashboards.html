@@ -4,7 +4,7 @@ and open / replace / rename / delete / download the saved ones.{% endcomment %}
 {% block title %}Dashboards · {{ workspace.name }}{% endblock %}
 {% block content %}
 {% include "findata/partials/company_tabs.html" %}
-<div class="mx-auto max-w-5xl" x-data>
+<div class="w-full" x-data>
   <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
     <div>
       <a class="link link-hover text-sm text-base-content/60" href="{% url 'findata:workspaces' %}" title="Back to the list of workspaces">← Workspaces</a>

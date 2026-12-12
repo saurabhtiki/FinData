@@ -190,8 +190,40 @@
     </div>
   </section>
   {% else %}
-  <div class="grid gap-5 lg:grid-cols-[22rem_minmax(0,1fr)]">
+  {% comment %}The left column can be dragged wider (its width is kept in this browser); double-click: back to 22rem.
+     Plain CSS here: a host's prebuilt Tailwind may not have new classes.{% endcomment %}
+  <style>
+    @media (min-width: 64rem) {
+      .fd-split { grid-template-columns: var(--fd-left, 22rem) minmax(0, 1fr); }
+      .fd-split > aside { position: relative; }
+      .fd-split-handle { position: absolute; top: 0; bottom: 0; right: -0.9rem; width: 0.55rem; display: block;
+                         cursor: col-resize; border-radius: 9999px; touch-action: none; }
+      .fd-split-handle:hover, .fd-split-handle:focus-visible, .fd-split-handle.dragging {
+        background: color-mix(in oklab, var(--color-primary) 35%, transparent); outline: none; }
+    }
+    @media (max-width: 63.99rem) { .fd-split-handle { display: none; } }
+    .fd-dragging { user-select: none; cursor: col-resize; }
+  </style>
+  <div class="fd-split grid gap-5 lg:grid-cols-[22rem_minmax(0,1fr)]"
+       x-data="{ left: Math.max(Number(localStorage.getItem('findata-left-width')) || 0, 0), dragging: false,
+                 init() { if (this.left && this.left < 256) this.reset() },
+                 widest() { return Math.max(256, this.$root.getBoundingClientRect().width * 0.6) },
+                 size(width) { this.left = Math.round(Math.min(this.widest(), Math.max(256, width))); localStorage.setItem('findata-left-width', this.left) },
+                 drag(event) {
+                   const start = event.clientX, width = event.target.parentElement.getBoundingClientRect().width;
+                   const move = e => this.size(width + e.clientX - start);
+                   this.dragging = true;
+                   window.addEventListener('pointermove', move);
+                   window.addEventListener('pointerup', () => { window.removeEventListener('pointermove', move); this.dragging = false }, { once: true });
+                 },
+                 reset() { this.left = 0; localStorage.removeItem('findata-left-width') } }"
+       :style="left ? `--fd-left: ${left}px` : ''" :class="dragging && 'fd-dragging'">
     <aside class="space-y-5">
+      <div class="fd-split-handle" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Drag to make this column wider or narrower"
+           title="Drag to make this column wider or narrower (arrow keys work too). Double-click: back to the usual width."
+           :class="dragging && 'dragging'" @pointerdown.prevent="drag($event)" @dblclick="reset()"
+           @keydown.right.prevent="size($el.parentElement.getBoundingClientRect().width + 32)"
+           @keydown.left.prevent="size($el.parentElement.getBoundingClientRect().width - 32)"></div>
       {# ---------- 1 · tables ---------- #}
       <section class="card border border-base-300 bg-base-100">
         <div class="card-body gap-3 p-4">

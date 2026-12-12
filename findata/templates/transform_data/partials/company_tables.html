@@ -32,28 +32,88 @@
       </label>
       {% if dataset.columns %}
       {{ dataset.columns|json_script }}
-      <div class="ml-6 space-y-1" x-show="on" x-cloak data-name="{{ dataset.name }}"
+      <div class="ml-6 space-y-1" x-show="on" x-cloak data-name="{{ dataset.name }}" data-values-url="{% url 'transform_data:company_values' %}"
            x-data="{ name: $el.dataset.name, cols: JSON.parse($el.previousElementSibling.textContent), lines: [], next: 0,
-                     ops: JSON.parse(document.getElementById('company-filter-ops').textContent),
+                     ops: JSON.parse(document.getElementById('company-filter-ops').textContent), valuesUrl: $el.dataset.valuesUrl,
                      kindOf(column) { return (this.cols.find(c => c.name === column) || {}).kind },
                      opsFor(column) { return this.ops.kinds[this.kindOf(column)] || [] },
-                     field(line, part) { return `filter:${this.name}:${line.id}:${part}` } }">
+                     field(line, part) { return `filter:${this.name}:${line.id}:${part}` },
+                     look(line) {
+                       const query = new URLSearchParams({ dataset: this.name, column: line.column, q: line.search.trim() });
+                       const asked = line.asked = (line.asked || 0) + 1;  /* only the newest answer counts */
+                       fetch(`${this.valuesUrl}?${query}`).then(r => r.json())
+                         .then(found => { if (asked !== line.asked) return; line.options = found.values || []; line.error = found.error || ''; line.open = true })
+                         .catch(() => { if (asked !== line.asked) return; line.options = []; line.error = 'The values could not be listed: type them.'; line.open = true });
+                     },
+                     pick(line, value) {
+                       value = (value || '').trim();
+                       if (value && !line.picked.includes(value)) line.picked.push(value);
+                       line.search = '';
+                     } }">
         <template x-for="(line, index) in lines" :key="line.id">
           <div class="flex flex-wrap items-center gap-1 text-xs">
             <select class="select select-xs w-36" :name="field(line, 'column')" x-model="line.column"
-                    @change="line.op = opsFor(line.column)[0] || ''" :disabled="!on"
+                    @change="line.op = opsFor(line.column)[0] || ''; line.picked = []; line.options = []" :disabled="!on"
                     title="The column to filter on">
               <option value="">Column…</option>
               <template x-for="col in cols" :key="col.name"><option :value="col.name" x-text="col.name"></option></template>
             </select>
             <select class="select select-xs w-32" :name="field(line, 'op')" x-model="line.op" :disabled="!on || !line.column"
-                    title="is one of: keep rows with any of these values. from – to: numbers or dates in that range (leave one end empty for no limit). contains: text that has it anywhere, any case.">
+                    title="is one of: keep rows with any of these values. from – to: numbers or dates in that range (leave one end empty for no limit). in the last: dates up to today, worked out again on every ⟳ Update data. contains: text that has it anywhere, any case.">
               <template x-for="op in opsFor(line.column)" :key="op"><option :value="op" x-text="ops.words[op]" :selected="op === line.op"></option></template>
             </select>
+            {% if can_list_values %}
+            <template x-if="line.op === 'in' || line.op === 'not_in'">
+              <div class="relative w-60 space-y-1" @click.outside="line.open = false">
+                <div class="flex flex-wrap gap-1" x-show="line.picked.length">
+                  <template x-for="value in line.picked" :key="value">
+                    <span class="badge badge-sm badge-soft badge-primary gap-1">
+                      <span x-text="value"></span>
+                      <button type="button" @click="line.picked = line.picked.filter(v => v !== value); $dispatch('filters-changed')" :aria-label="`Remove ${value}`" title="Remove this value">✕</button>
+                      <input type="hidden" :name="field(line, 'value')" :value="value" :disabled="!on">
+                    </span>
+                  </template>
+                </div>
+                {# a value typed but not added with Enter still counts: what the box shows is used #}
+                <input type="hidden" :name="field(line, 'value')" :value="line.search.trim()" :disabled="!on || !line.search.trim()">
+                <input class="input input-xs w-full" x-model="line.search" :disabled="!on" autocomplete="off"
+                       :placeholder="line.picked.length ? 'Add another…' : 'Search or type a value'"
+                       @focus="look(line)" @input.debounce.400ms="look(line)"
+                       @keydown.enter.prevent="pick(line, line.search); line.open = false; $dispatch('filters-changed')"
+                       @keydown.escape="line.open = false"
+                       title="Pick from the list (most common first, with their rows over all dates), or type a value and press Enter. (empty) = rows with no value.">
+                <ul class="menu menu-xs absolute z-10 max-h-48 w-full flex-nowrap overflow-y-auto rounded-box border border-base-300 bg-base-100 p-1 shadow"
+                    x-show="line.open" x-cloak>
+                  <template x-for="option in line.options" :key="option.value">
+                    <li><a @click="pick(line, option.value); $dispatch('filters-changed')" :class="line.picked.includes(option.value) && 'menu-active'">
+                      <span class="truncate" x-text="option.value"></span>
+                      <span class="ml-auto shrink-0 text-base-content/60" x-text="option.rows.toLocaleString()"></span>
+                    </a></li>
+                  </template>
+                  <li class="px-2 py-1 text-base-content/60" x-show="!line.options.length"
+                      x-text="line.error || (line.search.trim() ? `Not in the list: press Enter to add “${line.search.trim()}”` : 'No values yet')"></li>
+                </ul>
+              </div>
+            </template>
+            {% else %}
             <template x-if="line.op === 'in' || line.op === 'not_in'">
               <textarea class="textarea textarea-xs w-44" rows="2" :name="field(line, 'value')" :disabled="!on"
                         :placeholder="kindOf(line.column) === 'yesno' ? 'Yes or No' : 'One per line, e.g.\nNorth\nWest'"
                         title="One value per line, spelt as in the data. (empty) = rows with no value."></textarea>
+            </template>
+            {% endif %}
+            <template x-if="line.op === 'last'">
+              <span class="flex items-center gap-1">
+                <input type="number" min="1" max="999" value="12" class="input input-xs w-16" :name="field(line, 'number')" :disabled="!on"
+                       title="How many days, months or years back from today">
+                <select class="select select-xs w-24" :name="field(line, 'unit')" :disabled="!on"
+                        title="Counted back from today, worked out again on every ⟳ Update data: in the last 12 months on 12-12-2026 = 13-12-2025 to 12-12-2026">
+                  {% for unit in filter_units %}<option value="{{ unit }}" {% if unit == "months" %}selected{% endif %}>{{ unit }}</option>{% endfor %}
+                </select>
+              </span>
+            </template>
+            <template x-if="line.op === 'this_fy'">
+              <span class="text-base-content/60" title="1 April to 31 March of the year today is in; moves on by itself">April – March</span>
             </template>
             <template x-if="line.op === 'range'">
               <span class="flex items-center gap-1">
@@ -66,10 +126,17 @@
             <template x-if="line.op === 'contains'">
               <input class="input input-xs w-44" :name="field(line, 'value')" :disabled="!on" placeholder="e.g. Tata" title="Keeps rows whose value has this text anywhere (capitals ignored)">
             </template>
-            <button type="button" class="btn btn-ghost btn-xs btn-square" @click="lines.splice(index, 1)" title="Remove this filter" aria-label="Remove this filter">✕</button>
+            <button type="button" class="btn btn-ghost btn-xs btn-square" @click="lines.splice(index, 1); $dispatch('filters-changed')" title="Remove this filter" aria-label="Remove this filter">✕</button>
           </div>
         </template>
-        <button type="button" class="btn btn-ghost btn-xs" x-show="lines.length < {{ max_filters }}" @click="lines.push({ id: next++, column: '', op: '' })"
+        {% if can_count %}
+        <p class="text-xs text-base-content/70" x-show="lines.length" aria-live="polite"
+           @htmx:before-request.stop @htmx:after-request.stop
+           hx-post="{% url 'transform_data:company_count' %}?dataset={{ dataset.name|urlencode }}" hx-include="closest form" hx-target="this"
+           hx-trigger="filters-changed delay:400ms from:closest li, change delay:300ms from:closest li, keyup delay:700ms from:closest li"
+           title="Counted in the database just now; new rows saved before you press Load may change it"></p>
+        {% endif %}
+        <button type="button" class="btn btn-ghost btn-xs" x-show="lines.length < {{ max_filters }}" @click="lines.push({ id: next++, column: '', op: '', picked: [], options: [], search: '', open: false, error: '' })"
                 title="Bring only the rows you need: the filter runs in the database, so big datasets load fast. All filters must match.">＋ Filter rows</button>
       </div>
       {% endif %}
@@ -91,6 +158,7 @@
     <textarea name="query" rows="3" class="textarea textarea-sm mt-1 w-full font-mono"
               placeholder='e.g. SELECT "Invoice No", Amount FROM Payments WHERE Amount > 1000'
               title="One SELECT (or WITH … SELECT) over this company's datasets, by name. Columns use the names shown on the Datasets page; put names with spaces in double quotes. Its result loads as a table called “query” unless you name it below. Nothing can be changed."></textarea>
+    <p class="mt-1 text-xs text-base-content/60">For big datasets, use ＋ Filter rows first: it's faster (your SELECT copies each whole dataset before it runs).</p>
     <input name="query_name" maxlength="31" class="input input-xs mt-1 w-full" placeholder="Name for the query's table (optional), e.g. Big payments" title="What the SELECT's result is called here. Blank: query.">
   </details>
   {% endif %}
