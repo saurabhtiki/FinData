@@ -64,6 +64,8 @@ FINDATA = {
     "CAN_EDIT_DEFINITIONS": None,  # optional: request -> bool (default: staff users)
     "SET_COMPANY": "myapp.hooks.set_company",  # optional: request, "acme" -> bool (links in messages)
     "NOTIFY": "myapp.hooks.notify",  # optional: event -> None, new errors / upload saved / undone (findata/notify.py)
+    "APPROVAL_ROUTE": "myapp.hooks.approval_route",  # optional: request -> flow steps or people to pick
+    "REQUEST_APPROVAL": "myapp.hooks.request_approval",  # optional: request, dict -> link (findata/approvals.py)
     "WORKSPACE_DIR": BASE_DIR / "data" / "workspaces",  # saved Transform workspaces (one folder per company)
 }
 TRANSFORM_DATA = {
@@ -105,8 +107,8 @@ TRANSFORM_DATA = {
 29. Dashboards step 3 (`plan-phase-29.md`; done): **✨ Make with AI** on the Dashboards page and **✨ Fine-tune** on every dashboard: chat on the left, live preview with real data on the right. The AI gets the kit's rules and schema (no rows unless "Send 5 sample rows per table" is ticked), works in the background (Working… / Cancel), sends only changes after the first page, and every page is checked like an upload (one retry). Draft in memory with ↶ Undo (20), 💾 Save / Save as new with a "changed meanwhile" warning, 🔧 Ask AI to fix for preview script errors, starter ideas from the columns, and an optional **Model for dashboards** in ⚙ Settings.
 30. Filter company data before loading (`plan-phase-30.md`; done): **＋ Filter rows** under each ticked company dataset (is one of / is not one of / from – to / contains / empty, relative dates), run as a `WHERE` in Postgres so only matching rows are read; the row limit counts filtered rows; filters are kept in the recipe and run again on ⟳ Update data. The "is one of" list shows each value's rows, and "≈ N rows will load" counts as you type.
 
-31. Link with CoinErp (`plan.md`; done): FinData runs inside CoinErp with one login; CoinErp companies and roles via hooks; a `NOTIFY` hook sends new errors / upload saved / upload undone as CoinErp messages (bell, email, Telegram). Standalone stays the `demo/` project.
-32. Approvals on selected errors / flags through CoinErp's approval flow (planned).
+31. Link with CoinErp (`plan-phase-31.md`; done): FinData runs inside CoinErp with one login; CoinErp companies and roles via hooks; a `NOTIFY` hook sends new errors / upload saved / upload undone as CoinErp messages (bell, email, Telegram). Standalone stays the `demo/` project.
+32. Approvals on selected errors / flags (`plan.md`; done): tick open findings → Send for approval with a reason → the host's approval flow (hooks `APPROVAL_ROUTE`, `REQUEST_APPROVAL`; result back through `findata.approvals.record_decision`). Approved = out of the counts until the row changes, breaks again, or the rule's check changes. Tabs Open · Waiting · Approved · Cleared.
 33. Tasks, incl. late periodic reports (later, optional).
 
 On hold: one recipe → several datasets.

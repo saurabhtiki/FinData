@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 31 done (CoinErp link: hooks SET_COMPANY + NOTIFY, `/findata/open/`, messages on new errors / upload saved / undone; `docs/plan.md`).
+Phase 32 done (approvals on ticked errors / flags: hooks APPROVAL_ROUTE + REQUEST_APPROVAL, `findata/approvals.py`; `docs/plan.md`).

@@ -8,6 +8,8 @@ FINDATA = {
     "CAN_UPLOAD": "myapp.hooks.can_upload",          # request -> bool
     "SET_COMPANY": "myapp.hooks.set_company",        # request, "acme" -> bool (switched?)
     "NOTIFY": "myapp.hooks.notify",                  # event dict -> None (see findata/notify.py)
+    "APPROVAL_ROUTE": "myapp.hooks.approval_route",  # request -> {"flow": [...]} / {"people": [...]}
+    "REQUEST_APPROVAL": "myapp.hooks.request_approval",  # request, dict -> link (findata/approvals.py)
     "ALLOW_DB_CONNECT": True,
     "DB_ALLOWED_HOSTS": ["192.168.1.20"],
 }
@@ -34,6 +36,10 @@ DEFAULTS = {
     # Optional: told after new errors, a saved upload or an undo, to send messages.
     # None = nothing is sent. The event is described in findata/notify.py.
     "NOTIFY": None,
+    # Optional: approvals on ticked errors / flags (findata/approvals.py). Without
+    # REQUEST_APPROVAL there are no tick boxes and no "Send for approval" button.
+    "APPROVAL_ROUTE": None,
+    "REQUEST_APPROVAL": None,
     # Folder for uploaded files between "upload" and "confirm". None = the system temp folder.
     "UPLOAD_DIR": None,
     # Folder for saved Transform workspaces (one DuckDB file per version). None = workspaces off.

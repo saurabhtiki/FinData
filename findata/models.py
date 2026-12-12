@@ -513,6 +513,17 @@ class Finding(models.Model):
     first_seen = models.DateTimeField(auto_now_add=True)
     last_seen = models.DateTimeField(null=True, blank=True)
     cleared_at = models.DateTimeField(null=True, blank=True)
+    # Approval (Phase 32), through the host's APPROVAL hooks. "" = none (rejected, returned,
+    # withdrawn and dropped approvals go back to "", with a note saying what happened).
+    WAITING, APPROVED = "waiting", "approved"
+    APPROVAL_CHOICES = [("", "None"), (WAITING, "Waiting"), (APPROVED, "Approved")]
+    approval = models.CharField(max_length=8, choices=APPROVAL_CHOICES, default="", blank=True)
+    approval_note = models.CharField(max_length=500, blank=True)  # "Approved by Amit: OK"
+    approval_link = models.CharField(max_length=500, blank=True)  # the request in the host
+    approval_by = models.CharField(max_length=150, blank=True)  # who sent it
+    approval_reason = models.TextField(blank=True)
+    approval_at = models.DateTimeField(null=True, blank=True)  # when sent
+    approved_row = models.JSONField(null=True, blank=True)  # the row copy the approver saw
 
     class Meta:
         ordering = ["rule", "row_key"]

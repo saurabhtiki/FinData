@@ -1,1 +1,1 @@
-{% include "django_datatable/list_table.html" with row_template="findata/partials/finding_row.html" empty_text="Nothing here." %}
+{% if can_send %}{% include "django_datatable/list_table.html" with row_template="findata/partials/finding_row.html" empty_text="Nothing here." lead_heading="findata/partials/findings_tick_all.html" above_table="findata/partials/findings_send.html" alpine_state="{ ticked: [] }" %}{% else %}{% include "django_datatable/list_table.html" with row_template="findata/partials/finding_row.html" empty_text="Nothing here." %}{% endif %}

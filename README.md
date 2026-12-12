@@ -13,6 +13,8 @@ FINDATA = {
     "CAN_UPLOAD": None,                            # optional; default = everyone on the company
     "SET_COMPANY": None,                           # optional: request, "acme" -> bool (message links switch company)
     "NOTIFY": None,                                # optional: event dict -> None (new errors, upload saved / undone)
+    "APPROVAL_ROUTE": None,                        # optional: request -> {"flow": [...]} or {"people": [...]}
+    "REQUEST_APPROVAL": None,                      # optional: request, dict -> link (approvals on errors / flags)
     "UPLOAD_DIR": None,                            # optional; files wait here until confirm (default: temp folder)
     # Database servers as a source (SQLite files always work). Off by default.
     "ALLOW_DB_CONNECT": False,                     # True = staff may save PostgreSQL / MySQL servers
@@ -70,3 +72,8 @@ After changing classes: `.\tools\build_css.ps1`.
 or an undo (fields in `findata/notify.py`), after the save commits; the host picks who hears about it.
 Its `link` (`/findata/open/?company=acme&next=…`) switches company through `SET_COMPANY`.
 Example host: CoinErp's `apps/findata_link` (bell, email, Telegram); the demo emails `ADMINS`.
+
+**Approvals (Phase 32).** With `REQUEST_APPROVAL` set, a rule's Open tab gets tick boxes and **Send for
+approval**: a reason, then the host's flow (or people picked from `APPROVAL_ROUTE`). The host calls
+`findata.approvals.record_decision(...)` when the request ends. Approved findings leave the counts until
+their row changes, the row breaks again, or the rule's check changes. See `findata/approvals.py`.

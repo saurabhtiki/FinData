@@ -1,0 +1,214 @@
+"""Approvals on selected findings (Phase 32), done by the host through two hooks.
+
+Example: Ravi ticks 15 "Big discount" flags, writes "Festival offer" and sends them. FinData calls
+REQUEST_APPROVAL; the host (CoinErp) runs its approval flow and, when it ends, calls
+`record_decision`. Approved findings leave the counts until their row changes.
+
+Hooks (FINDATA settings, both optional; without REQUEST_APPROVAL nothing can be sent):
+- APPROVAL_ROUTE(request) -> {"flow": ["Accounts head", "CFO"]} when the company has a flow, or
+  {"people": [(id, "Amit Shah"), ...]} to pick from, in order.
+- REQUEST_APPROVAL(request, approval) -> link to the request in the host, or raises
+  ValidationError with a message for the user. `approval` is a dict: company, dataset, dataset_id,
+  rule, rule_id, kind, findings [{id, row_key, message, amount, row_data}], reason, approvers
+  (picked ids, as text, in order), by, link (the rule's Waiting tab, through /findata/open/).
+"""
+
+import logging
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.urls import reverse
+from django.utils import timezone
+
+from . import notify
+from .company import _hook, can_upload
+from .models import Finding, Rule
+
+logger = logging.getLogger(__name__)
+
+MAX_SEND = 500  # findings in one request
+NOTE_MAX = LINK_MAX = 500  # Finding.approval_note / approval_link lengths
+APPROVED, REJECTED, RETURNED, WITHDRAWN = "approved", "rejected", "returned", "withdrawn"
+OUTCOME_WORDS = {
+    APPROVED: "Approved",
+    REJECTED: "Rejected",
+    RETURNED: "Returned",
+    WITHDRAWN: "Withdrawn",
+}
+
+
+def is_on() -> bool:
+    """True when the host can take approvals (the REQUEST_APPROVAL hook is set)."""
+    return _hook("REQUEST_APPROVAL") is not None
+
+
+def can_send(request) -> bool:
+    return is_on() and can_upload(request)
+
+
+def route(request) -> dict:
+    """Where a request would go: {"flow": [step names]} or {"people": [(id, name)]}; {} unknown."""
+    hook = _hook("APPROVAL_ROUTE")
+    if hook is None:
+        return {}
+    try:
+        return hook(request) or {}
+    except Exception:  # the send box still opens; the host decides on send
+        logger.exception("FINDATA APPROVAL_ROUTE failed")
+        return {}
+
+
+def _user(request) -> str:
+    return request.user.get_username() if request.user.is_authenticated else ""
+
+
+def send(request, rule: Rule, finding_ids: list[int], reason: str, approvers: list[str]) -> int:
+    """Send open findings of one rule for approval. Returns how many were sent.
+    Raises ValidationError with a message for the user."""
+    reason = reason.strip()
+    if not can_send(request):
+        logger.warning("Approval send refused for %s: no hook or no upload right", _user(request))
+        raise ValidationError("You can't send rows for approval here.")
+    if not finding_ids:
+        raise ValidationError("Tick at least one row to send.")
+    if len(finding_ids) > MAX_SEND:
+        logger.info("Approval send of %s rows refused (max %s)", len(finding_ids), MAX_SEND)
+        raise ValidationError(f"At most {MAX_SEND} rows in one request. Untick some.")
+    if not reason:
+        raise ValidationError("Write the reason, so the approver knows why these rows are fine.")
+    with transaction.atomic():
+        findings = list(
+            Finding.objects.select_for_update()
+            .filter(rule=rule, pk__in=finding_ids, status=Finding.OPEN, approval="")
+            .order_by("row_key")
+        )
+        if len(findings) != len(set(finding_ids)):
+            logger.info("Approval send on rule %s: ticked rows changed meanwhile", rule.pk)
+            raise ValidationError(
+                "Some ticked rows were sent or fixed meanwhile. Reload the page and tick again."
+            )
+        approval = {
+            "company": rule.company_key,
+            "dataset": rule.dataset.name,
+            "dataset_id": rule.dataset_id,
+            "rule": rule.name,
+            "rule_id": rule.pk,
+            "kind": rule.kind,
+            "findings": [
+                {
+                    "id": item.pk,
+                    "row_key": item.row_key,
+                    "message": item.message,
+                    "amount": item.amount,
+                    "row_data": item.row_data,
+                }
+                for item in findings
+            ],
+            "reason": reason,
+            "approvers": [value for value in approvers if value],
+            "by": _user(request),
+            "link": notify.link(
+                rule.company_key,
+                reverse("findata:rule", args=[rule.dataset_id, rule.pk]) + "?show=waiting",
+            ),
+        }
+        try:
+            link = _hook("REQUEST_APPROVAL")(request, approval) or ""  # an error rolls all back
+        except ValidationError:
+            raise
+        except Exception as error:
+            logger.exception("FINDATA REQUEST_APPROVAL failed for rule %s", rule.pk)
+            raise ValidationError(
+                "The approval request could not be created. Try again, or tell your administrator."
+            ) from error
+        if len(link) > LINK_MAX:
+            logger.error("REQUEST_APPROVAL gave a link of %s characters: %.80s", len(link), link)
+            raise ValidationError(
+                "The approval request could not be created (its link is too long). "
+                "Tell your administrator."
+            )
+        now = timezone.now()
+        for item in findings:
+            item.approval, item.approval_link = Finding.WAITING, link
+            item.approval_by, item.approval_reason, item.approval_at = approval["by"], reason, now
+            item.approved_row = item.row_data
+            item.approval_note = f"Waiting: sent by {approval['by']}"
+        Finding.objects.bulk_update(
+            findings,
+            [
+                "approval",
+                "approval_link",
+                "approval_by",
+                "approval_reason",
+                "approval_at",
+                "approved_row",
+                "approval_note",
+            ],
+        )
+    logger.info(
+        "%s sent %s finding(s) of rule %s for approval", approval["by"], len(findings), rule.pk
+    )
+    return len(findings)
+
+
+def record_decision(
+    company_key: str, finding_ids: list[int], outcome: str, by: str, remarks: str, link: str
+) -> int:
+    """The host's request ended. Updates only findings still waiting on that request.
+    Example: record_decision("acme", [4, 5], "approved", "Amit Shah", "OK as per scheme", "/a/9/").
+    Returns how many findings changed."""
+    if outcome not in OUTCOME_WORDS:
+        logger.error("record_decision: unknown outcome %r", outcome)
+        raise ValueError(f"Unknown approval outcome {outcome!r}.")
+    note = f"{OUTCOME_WORDS[outcome]} by {by}" + (f": {remarks}" if remarks else "")
+    note = note[: NOTE_MAX - 60]  # room for the "dropped" ending below
+    with transaction.atomic():
+        findings = list(
+            Finding.objects.select_for_update().filter(
+                pk__in=finding_ids,
+                rule__company_key=company_key,
+                approval=Finding.WAITING,
+                approval_link=link,
+            )
+        )
+        for item in findings:
+            if outcome != APPROVED:
+                item.approval, item.approval_note = "", note
+            elif item.status == Finding.CLEARED:
+                item.approval = ""
+                item.approval_note = f"{note}. Not kept: the row was fixed meanwhile."
+            elif item.row_data != item.approved_row:
+                item.approval = ""
+                item.approval_note = f"{note}. Approval dropped: the row changed while it waited."
+            else:
+                item.approval, item.approval_note = Finding.APPROVED, note
+        Finding.objects.bulk_update(findings, ["approval", "approval_note"])
+    if not findings:  # e.g. the rule's check changed while it waited
+        logger.warning(
+            "Approval %s (%s) ended but no finding of %s was waiting on it",
+            link,
+            outcome,
+            company_key,
+        )
+    logger.info(
+        "Approval %s (%s) recorded on %s finding(s) of %s",
+        link,
+        outcome,
+        len(findings),
+        company_key,
+    )
+    return len(findings)
+
+
+def drop_for_rule(rule: Rule) -> int:
+    """The rule's check changed: every approval of it is dropped (waiting ones too)."""
+    count = (
+        Finding.objects.filter(rule=rule)
+        .exclude(approval="")
+        .update(approval="", approval_note="Approval dropped: the rule's check was changed.")
+    )
+    if count:
+        logger.warning(
+            "Rule %s check changed: %s approval(s) dropped (waiting ones too)", rule.pk, count
+        )
+    return count

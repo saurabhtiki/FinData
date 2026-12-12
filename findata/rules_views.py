@@ -11,6 +11,7 @@ import math
 from urllib.parse import urlencode
 
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.http import HttpResponse
@@ -20,6 +21,7 @@ from django.utils.html import format_html
 from django.views.decorators.http import require_GET, require_POST
 from django_datatable.datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_response
 
+from . import approvals
 from . import company as companies
 from .browse_views import page_context
 from .models import ROW_ID, Finding, Rule
@@ -153,7 +155,10 @@ def rule_urls(dataset) -> dict:
 def rules(request, pk: int):
     dataset = _own_dataset(request, pk)
     found = dataset.rules.annotate(
-        open_count=Count("findings", filter=Q(findings__status=Finding.OPEN)),
+        open_count=Count(
+            "findings",
+            filter=Q(findings__status=Finding.OPEN) & ~Q(findings__approval=Finding.APPROVED),
+        ),
     ).order_by("name")
     lists = [
         {
@@ -675,8 +680,10 @@ def rule_save(request, pk: int):
     values = rule_values(request, dataset, carried)
     if isinstance(values, HttpResponse):
         return values
+    check_changed = False
     if carried["rule_id"]:
         rule = _own_rule(request, pk, int(carried["rule_id"]))
+        check_changed = (rule.sql, rule.settings) != (values["sql"], values["settings"])
         for name, value in values.items():
             setattr(rule, name, value)
         rule.version += 1
@@ -688,6 +695,8 @@ def rule_save(request, pk: int):
     try:
         with transaction.atomic():
             rule.save()
+            if check_changed:
+                approvals.drop_for_rule(rule)
     except IntegrityError:
         logger.info("Rule name %r already used on dataset %s", rule.name, dataset.pk)
         return problem(f"There is already a rule called “{rule.name}”. Pick another name.")
@@ -707,6 +716,22 @@ def _run_text(run) -> str:
 
 
 ROW_COLUMN_PREFIX = "row__"  # findings-table columns holding the found row's values
+# The rule page's tabs: key -> (label, which findings, tooltip)
+_STILL_BROKEN = Q(status=Finding.OPEN)
+FINDING_TABS = {
+    Finding.OPEN: ("Open", _STILL_BROKEN & Q(approval=""), "Rows still broken"),
+    Finding.WAITING: (
+        "Waiting",
+        _STILL_BROKEN & Q(approval=Finding.WAITING),
+        "Sent for approval: still counted until approved",
+    ),
+    Finding.APPROVED: (
+        "Approved",
+        _STILL_BROKEN & Q(approval=Finding.APPROVED),
+        "Approved as fine: not counted, until the row changes",
+    ),
+    Finding.CLEARED: ("Cleared", Q(status=Finding.CLEARED), "Rows that were fixed"),
+}
 
 
 def _row_columns(dataset) -> list[tuple[str, str]]:
@@ -724,10 +749,10 @@ def _row_columns(dataset) -> list[tuple[str, str]]:
 def rule_detail(request, pk: int, rule_id: int):
     dataset = _own_dataset(request, pk)
     rule = _own_rule(request, pk, rule_id)
-    status = request.GET.get("status", Finding.OPEN)
-    findings = rule.findings.all()
-    if status in dict(Finding.STATUS_CHOICES):
-        findings = findings.filter(status=status)
+    status = request.GET.get("show", Finding.OPEN)  # not "status": that filters the column
+    if status not in FINDING_TABS:
+        status = Finding.OPEN
+    findings = rule.findings.filter(FINDING_TABS[status][1])
     # The found row's own columns, each as a column of the table (its copy from the last run)
     row_columns = _row_columns(dataset)
     data_columns = [Column(f"{ROW_COLUMN_PREFIX}{name}", label) for name, label in row_columns]
@@ -740,6 +765,9 @@ def rule_detail(request, pk: int, rule_id: int):
             "details": item.details,
             "amount": item.amount,
             "status": item.status,
+            "approval_note": item.approval_note,
+            "approval_link": item.approval_link,
+            "approval_reason": item.approval_reason,
             "first_seen": item.first_seen,
             "last_seen": item.last_seen,
             **{
@@ -759,28 +787,40 @@ def rule_detail(request, pk: int, rule_id: int):
             Column("amount", "At stake", type=NUMBER),  # the dataset may have its own "Amount"
             *data_columns,
             Column("status", "Status", type=CHOICE, choices=dict(Finding.STATUS_CHOICES)),
+            Column("approval_note", "Approval"),
             Column("first_seen", "First found", type=DATE),
             Column("last_seen", "Last found", type=DATE),
         ],
         table_id="findata-findings",
         base_url=request.path,
         default_sort=(),
-        search_fields=("row_key", "message", "details", *(item.name for item in data_columns)),
+        search_fields=(
+            "row_key",
+            "message",
+            "details",
+            "approval_note",
+            *(item.name for item in data_columns),
+        ),
         search_placeholder="Find a row",
         noun="rows",
-        keep=("status",),
+        keep=("show",),
     )
-    counts = dict(
-        rule.findings.values_list("status")
-        .annotate(total=Count("id"))
-        .values_list("status", "total")
+    counts = rule.findings.aggregate(
+        **{key: Count("id", filter=where) for key, (_, where, _) in FINDING_TABS.items()}
     )
+    can_send = status == Finding.OPEN and approvals.can_send(request)
     context = {
         **page_context(request, dataset, "rules"),
         "rule": rule,
         "table": table,
         "status": status,
-        "status_tabs": [(key, label, counts.get(key, 0)) for key, label in Finding.STATUS_CHOICES],
+        "status_tabs": [
+            (key, label, counts[key], help_text)
+            for key, (label, _, help_text) in FINDING_TABS.items()
+        ],
+        "can_send": can_send,
+        "route": approvals.route(request) if can_send else {},
+        "max_send": approvals.MAX_SEND,
         "last_run": rule.runs.first(),
         "can_run": companies.can_upload(request),
         "data_columns": data_columns,
@@ -798,6 +838,37 @@ def rule_run(request, pk: int, rule_id: int):
     (messages.success if run.ok else messages.error)(request, f"“{rule.name}”: {_run_text(run)}")
     back = request.POST.get("back") == "list"
     return redirect("findata:rules", pk) if back else redirect("findata:rule", pk, rule.id)
+
+
+@require_POST
+@company_required(upload=True)
+def rule_approval(request, pk: int, rule_id: int):
+    """Send the ticked open findings for approval (the host's REQUEST_APPROVAL hook)."""
+    rule = _own_rule(request, pk, rule_id)
+    try:
+        finding_ids = [int(value) for value in request.POST.getlist("findings")]
+    except ValueError:
+        logger.info("Rule %s approval: bad finding ids", rule.pk)
+        messages.error(
+            request, "Some ticked rows were not understood. Reload the page and tick again."
+        )
+        return redirect("findata:rule", pk, rule.id)
+    try:
+        sent = approvals.send(
+            request,
+            rule,
+            finding_ids,
+            request.POST.get("reason", ""),
+            request.POST.getlist("approvers"),
+        )
+    except ValidationError as refused:
+        logger.info("Rule %s approval not sent: %s", rule.pk, refused.messages)
+        messages.error(request, " ".join(refused.messages))
+        return redirect("findata:rule", pk, rule.id)
+    messages.success(
+        request, f"Sent {sent} row{'s' if sent != 1 else ''} for approval. See the Waiting tab."
+    )
+    return redirect("findata:rule", pk, rule.id)
 
 
 @require_POST

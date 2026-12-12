@@ -240,6 +240,7 @@ urlpatterns = [
     path("<int:pk>/rules/new/save/", rules_views.rule_save, name="rule_save"),
     path("<int:pk>/rules/<int:rule_id>/", rules_views.rule_detail, name="rule"),
     path("<int:pk>/rules/<int:rule_id>/run/", rules_views.rule_run, name="rule_run"),
+    path("<int:pk>/rules/<int:rule_id>/approval/", rules_views.rule_approval, name="rule_approval"),
     path("<int:pk>/rules/<int:rule_id>/switch/", rules_views.rule_switch, name="rule_switch"),
     path("<int:pk>/rules/<int:rule_id>/delete/", rules_views.rule_delete, name="rule_delete"),
 ]

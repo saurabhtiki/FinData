@@ -1,115 +1,104 @@
-# Phase 31 plan: Link FinData with CoinErp (login, companies, permissions, notifications)
+# Phase 32 plan: Approvals on selected errors and flags
 
-**Status: done** (FinData: 14 tests in `tests/test_notify.py`; CoinErp: 20 in `apps/findata_link/tests/`,
-run on PostgreSQL with `--ds=config.settings.test_postgres`). Phase 30 plan: `docs/plan-phase-30.md`.
+**Status: done** (FinData: `tests/test_approvals.py`; CoinErp: `apps/findata_link/tests/test_approvals.py`
+on PostgreSQL). Phase 31 plan: `docs/plan-phase-31.md`.
 
-Build notes: the event has no company name (FinData doesn't know it); CoinErp adds it to the title
-("Acme Ltd · Sales: 3 new errors"). The link page is `/findata/open/` (not `?company=` on the home page).
-CoinErp core got `COMPANY_CODE_CHECKS` (core.masters), `extra_head` / `main_width` / `before_content`
-blocks in its base template, and a login-required middleware for `/findata/` and `/transform/`.
+Build notes: the rule page's tab is `?show=` (not `?status=`, which the table reads as a filter on the
+Status column). CoinErp core got two small, optional record hooks: `submit` takes the app from
+`access_app_code()`, and "Approval needed" adds the record's `approval_message_text()` (the reason and the
+first 10 rows) to the email / Telegram; the request history keeps line breaks. The picker lists every
+active person with a role in the company (so a CFO without FinData can approve), minus the sender. A
+waiting request whose rule check changes stays open in CoinErp; its decision no longer touches FinData.
 
 ## The idea
-FinData runs **inside CoinErp** as one more app: same website, same login, same users. CoinErp's
-companies are FinData's companies, and CoinErp roles decide who may open it. When new errors appear
-or an upload is saved, the right people get a CoinErp message (bell, email, Telegram).
+Some findings are fine for a reason, e.g. *"Big discount"* flags on a festival offer. You tick them on
+the rule's page, write the reason and click **Send for approval**. CoinErp's approval flow takes it from
+there. Once approved, they leave the error / flag counts and show who approved them and why.
 
-FinData itself never mentions CoinErp. It only calls **hooks** (settings that point at a host
-function). Without CoinErp (the `demo/` project), the same FinData works alone.
+Example: Ravi ticks 15 *Big discount* flags on Sales, writes "Festival offer, scheme FO-24" and sends.
+Amit (accounts head) approves in CoinErp. In FinData the 15 rows move to **Approved** and show
+*"Approved by Amit: OK as per scheme"*. Next week one discount changes from 40% to 45%: that row goes
+back to **Open** with *"Approval dropped: row changed"*.
 
-Example: Ravi logs into CoinErp, opens **FinData** from the menu, picks ACME, and uploads Sales.
-3 rows break "Cash below 0". Ravi and Amit (FinData admin of ACME) get one message:
-*"ACME · Sales: 3 new errors (Cash below 0: 3)"*, with a **View errors** link.
-
-## Later phases (agreed, not in this one)
-- **32** Approvals on selected errors / flags (tick findings → Send for approval with a reason →
-  CoinErp approval flow; approved = out of the counts, reopened if the row changes; rejected stays open
-  with the remark; many in one request; button hidden without the hook).
-- **33** Tasks (e.g. "Upload April sales by 5th"), including "periodic report is late". Optional.
+Without CoinErp (the `demo/` project) the hook isn't set, so there are no tick boxes and no button.
 
 ## What we agreed (grill-me)
-- **Q1** Three phases: 31 link + notifications, 32 approvals on errors/flags, 33 tasks.
-- **Q2** FinData gets general hooks only. CoinErp gets one small linking app, `apps/findata_link/`.
-- **Q3** A company picker in FinData's top bar lists only companies where the user's CoinErp role
-  gives FinData access. Remembered in the session; with one company it is picked by itself.
-- **Q4** Company key = CoinErp code in lower case, other characters → `_` (`ACME` → `acme`,
-  `GLX-IN` → `glx_in`). A code is **locked** in CoinErp once that company has FinData data.
-- **Q5** FinData is registered in CoinErp's registry. A role with app *FinData* = open + upload;
-  FinData *app admin* of the company = define datasets; no role = not in the menu, "no access".
-- **Q6** In CoinErp, FinData is switched on **only when the database is PostgreSQL**. CoinErp's own
-  SQLite tests stay as they are; the link tests run on Postgres.
-- **Q7** Notify on: **new errors** after a data change, **upload saved**, **upload undone**.
-  Not flags (too noisy). "Report is late" moves to Phase 33.
-- **Q8** CoinErp takes **FinData's colours** (teal buttons, blue, amber, softer corners) for the whole
-  app; its dark mode stays, re-tinted to match. FinData pages use CoinErp's page frame (`BASE_TEMPLATE`).
-- **Q9** Standalone = the `demo/` project. Default for notifications: send nothing; the demo shows a
-  simple email hook. No user / company screens inside FinData.
-- **Q15** New errors → the person who made the change + the company's FinData admins.
-  Upload saved / undone → FinData admins only.
-- **Q16** One message per change (not per row), **new** errors only, counts per rule.
-- **Q17** CoinErp's usual channels: bell + email + Telegram, each person's own choice respected.
-- **Q18** The link opens FinData on **that company** (picker switched) and that dataset's Errors & flags.
-  Lost access → "You no longer have access to ACME in FinData."
-- **Q19** Screen edits that bring new errors notify too (never as "upload saved").
-- **Q20** Sent after the save, in CoinErp's background queue (django-q2). A failed send never undoes
-  the upload; it is logged in CoinErp's notification log.
+- **Q10** Approved = out of the counts and no more messages; stays visible under *Approved*. Reopened
+  if the row changes.
+- **Q11** Rejected: stays open with *"Rejected by Amit: get the credit note"*; can be sent again.
+- **Q12** Approvers: the company's FinData flow, or picked people in order if there is no flow.
+- **Q13** Many findings in one request; approved or rejected together.
+- **Q14** Standalone: no button (hook not set).
+- **Q21** CoinErp gets one new table: one record per request (company, rule, findings, reason, copy of
+  the rows). Each send is a new record, so a rejected finding can go again.
+- **Q22** One-line change in CoinErp core: the approval engine asks the record for its app name
+  (`access_app_code()`), so the record counts as *findata*. Other apps behave as now.
+- **Q23** CoinErp tells FinData when a request ends; each finding stores state, sender, reason,
+  decider, remarks, request link and the row copy at approval.
+- **Q24** Tabs: **Open · Waiting · Approved · Cleared**. Waiting still counts and can't be sent twice;
+  Approved leaves the counts. The findings CSV gets the approval column.
+- **Q25** Returned or withdrawn in CoinErp → back to Open with a note (*"Returned by Amit: add the
+  scheme number"*). No withdraw button in FinData; the Waiting note links to the request.
+- **Q26** Who sends: anyone who can upload to that company. Nobody approves their own request.
+- **Q27** One rule per request, up to 500 rows.
+- **Q28** Send box: **Reason** (required) and **Goes to**: the flow's steps, or a people picker if
+  there is no flow. FinData gets this through one new hook.
+- **Q29** The CoinErp message and request page show the first 10 rows (key, message, amount) and
+  attach a CSV of all rows; people with FinData access also get **Open in FinData**.
+- **Q30** The approval is dropped when: a value in the row copy changes at the next run; the finding
+  clears and later breaks again; or the rule's check is edited. Note *"Approval dropped: …"*; an error
+  dropped this way is sent as a new error (Phase 31 messages).
+- **Q31** Not covered: Transform-table checks (findings not saved). Approvals never change data.
 
-## How (build notes)
+## Build
 
-### A. FinData (this repo)
-1. **New hook `NOTIFY`** in `findata/conf.py` (default `None` = nothing sent). FinData calls
-   `notify(event)` with one plain dict and lets the host pick the people:
-   ```python
-   {"kind": "errors_found",          # or "upload_saved", "upload_undone"
-    "company": "acme", "company_name": "ACME Ltd",
-    "dataset": "Sales", "by": "ravi",  # username who made the change
-    "title": "ACME · Sales: 3 new errors",
-    "message": "Cash below 0: 3",
-    "link": "/findata/?company=acme&next=/findata/12/rules/",  # path inside the site
-    "counts": {"Cash below 0": 3}}
-   ```
-   New module `findata/notify.py`: builds the event, calls the hook **after the database transaction
-   commits** (`transaction.on_commit`), logs and swallows hook errors (the save must never fail).
-2. **Where it is called**:
-   - `rules/engine.run_after_change()`: sum `RuleRun.opened` of **error** rules → `errors_found`
-     (skipped when 0). Covers uploads, screen edits, undo and date removal.
-   - `upload.confirm()` → `upload_saved` (not for mode "Screen edits").
-   - `upload.undo()` → `upload_undone`.
-3. **Open on a company from a link**: `?company=acme&next=…` on FinData's home switches the company
-   through a new optional hook **`SET_COMPANY`** (request, key → bool). Refused → the "no longer have
-   access" page. `next` must be a FinData path (no outside redirects).
-4. **Demo**: `demo/hooks.py` gets `notify()` that emails the event to `settings.ADMINS`
-   (console email backend in development).
-5. Docs: `docs/project.md` settings block and roadmap; README "Running inside another app" note.
+### A. FinData
+1. **Finding fields** (migration), next to `status` (open / cleared, unchanged meaning "is the row
+   broken"):
+   - `approval`: "" / `waiting` / `approved` (rejected, returned, withdrawn and dropped go back to "").
+   - `approval_note` (e.g. *"Rejected by Amit: get the credit note"*), `approval_link` (the request),
+     `approval_by`, `approval_reason`, `approval_at`, `approved_row` (row copy at approval).
+2. **Counts**: `engine.open_counts`, the rules list's `open_count` and the run's `opened` leave out
+   `approval = approved`. Waiting still counts.
+3. **Dropping an approval** in `engine` while updating findings: a changed `row_data` versus
+   `approved_row`, or cleared → open, sets `approval=""` with the note and counts it as newly opened
+   (so Phase 31 sends it). `rule_save` drops all approvals of a rule when its check (SQL / settings)
+   changes.
+4. **Hooks** (`conf.py`, default `None`):
+   - `APPROVAL_ROUTE(request)` → `{"flow": ["Accounts head", "CFO"]}` or
+     `{"people": [(id, name), …]}` for the send box.
+   - `REQUEST_APPROVAL(request, rule, findings, reason, approvers)` → the request link, or raises
+     `ValidationError` with a user-facing message.
+5. **Public function** `findata.approvals.record_decision(company_key, finding_ids, outcome, by,
+   remarks, link)`: the host calls it when the request ends; it updates only findings still `waiting`
+   on that link. Outcomes: approved / rejected / returned / withdrawn.
+6. **Rule page** (`rule_detail`): tabs Open · Waiting · Approved · Cleared; when `REQUEST_APPROVAL` is
+   set and the user can upload, a tick box per row (row template per the datatable rules) and
+   **Send for approval (n)** opening a DaisyUI modal (reason, goes to / people picker in order).
+   Approval column with the note and request link; tooltips on the button and states. Max 500, only
+   open findings with no approval.
+7. **Demo**: no hooks (button hidden). Tests in `tests/test_approvals.py`.
 
-### B. CoinErp (other repo: `C:\Users\ittik\OneDrive\Documents\AI\CoinErp`)
-1. Add `findata` as a dependency (from GitHub, like django-datatable) and to `INSTALLED_APPS`
-   **only when the database is PostgreSQL**; `path("findata/", include("findata.urls"))` the same way.
-2. New app **`apps/findata_link/`** (the only place that knows both apps):
-   - `hooks.py`: `current_company`, `list_companies`, `set_company`, `can_edit_definitions`,
-     `can_upload`, `notify`, all using `core.access.services` (roles for app code `findata`).
-   - `company_key(company)`: `ACME` → `acme`.
-   - `notify(event)`: picks the people (Q15), queues one `core.notifications.services.notify()` per
-     person through django-q2, with the link.
-   - Registry entry (menu "FinData", app admin permission) in its `AppConfig.ready()`.
-   - Code lock (Q4): a check on `Company` save that refuses a code change when schema `co_<key>`
-     has FinData datasets, with the message "ACME already has FinData data, so its code can't change."
-3. **Top-bar company picker** for FinData pages inside CoinErp's frame.
-4. **Theme**: replace `erp-light` in `frontend/source.css` with FinData's colours and corners,
-   re-tint `erp-dark`; add the `@source` lines for FinData's templates and `.py` files; rebuild CSS.
-   Check the frame loads htmx 2, Alpine 3, DaisyUI 5 and django-datatable's files.
-5. CoinErp rules note: FinData's own models don't extend `BaseModel` (it's an outside add-on);
-   written in CoinErp's docs as an approved exception. Access goes through the hooks above.
+### B. CoinErp (`apps/findata_link`)
+1. **Model** `FindingApproval(ApprovableMixin, BaseModel)`: company, rule id / name, dataset name,
+   finding ids, reason, rows (JSON, first copy), `access_app_code()` → "findata",
+   `__str__` = *"Sales · Big discount: 15 rows"*, `get_absolute_url` → FinData's rule page (Waiting
+   tab) through `/findata/open/`, `approval_message_files` → a CSV of all rows.
+2. **Core one-liner**: `core.approvals.services.submit` uses `type(record).access_app_code()` instead
+   of `record._meta.app_label`.
+3. **Hooks**: `approval_route` (active FinData flow of the company → step names; else people with
+   FinData in that company, minus the sender) and `request_approval` (create the record, call
+   `submit`, return the request page link).
+4. **Listener**: `post_save` on `ApprovalRequest` for app *findata*; when its status becomes approved /
+   rejected / returned / withdrawn, calls `record_decision` after the commit.
+5. **Message text**: the first 10 rows (key, message, amount) in the approval message and request
+   page.
+6. Tests on PostgreSQL in `apps/findata_link/tests/`, including the full loop: send → approve →
+   finding out of the counts → row changes → back to open.
 
-## Tests
-- FinData (`tests/test_notify.py`): event built right for each kind; only new **error** counts;
-  nothing for 0 new errors or for flags; screen edits don't send `upload_saved`; hook not set = nothing
-  called; a hook that raises doesn't break the upload; sent only after commit; `?company=` switch,
-  refusal page and unsafe `next` blocked.
-- CoinErp (`apps/findata_link/tests/`, run on Postgres): company key rule; companies listed by role;
-  no role = no access; app admin = can define; who gets each message; code lock; theme builds.
-- Browser test: log in to CoinErp → FinData → pick company → upload with a broken row → bell shows
-  the message → link opens Errors & flags on that company.
-
-## Not in this phase
-Approvals (32), tasks and late reports (33), flags in messages, notifications for Transform
-workspace rules (⟳ Update data on workspace tables: those findings aren't saved or tracked as "new").
+## Done when
+- Ticking findings and sending creates a CoinErp approval; approving, rejecting, returning and
+  withdrawing each update FinData's findings as agreed.
+- Approved findings leave the counts; a changed row, a re-broken row or an edited check drops the
+  approval with a note.
+- Standalone shows no tick boxes or button. Both test suites pass; `/code-review` run.

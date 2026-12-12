@@ -58,9 +58,9 @@
 </section>
 
 <div role="tablist" class="tabs tabs-box mb-3 w-fit">
-  {% for key, label, count in status_tabs %}
-  <a role="tab" class="tab gap-1{% if key == status %} tab-active{% endif %}" href="?status={{ key }}" {% if key == status %}aria-selected="true"{% endif %}
-    title="{% if key == 'open' %}Rows still broken{% else %}Rows that were fixed{% endif %}">{{ label }} <span class="badge badge-xs {% if key == 'open' and count %}{% if rule.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}{% else %}badge-ghost{% endif %}">{{ count|intcomma }}</span></a>
+  {% for key, label, count, help_text in status_tabs %}
+  <a role="tab" class="tab gap-1{% if key == status %} tab-active{% endif %}" href="?show={{ key }}" {% if key == status %}aria-selected="true"{% endif %}
+    title="{{ help_text }}">{{ label }} <span class="badge badge-xs {% if key == 'open' and count %}{% if rule.kind == 'error' %}badge-error{% else %}badge-warning{% endif %}{% else %}badge-ghost{% endif %}">{{ count|intcomma }}</span></a>
   {% endfor %}
 </div>
 {% if data_columns %}<p class="mb-2 text-xs text-base-content/60" title="Each found row is copied every time the rule runs; a cleared row keeps its values from the last run that found it">After <strong>Rule</strong>, the row and <strong>At stake</strong> (the money the rule says is at risk) come the row's own columns ({{ data_columns|length }}), as they were when last found. Scroll right to see them all.</p>{% endif %}

@@ -1,0 +1,42 @@
+{% load humanize %}<div class="mb-2 flex flex-wrap items-center gap-3">
+  <button type="button" class="btn btn-primary btn-sm" :disabled="!ticked.length" @click="$refs.sendDialog.showModal()"
+    title="Ask for these rows to be approved as fine, with a reason. Approved rows stop counting until they change">Send for approval (<span x-text="ticked.length">0</span>)</button>
+  <span class="text-xs text-base-content/60" x-show="!ticked.length">Tick the rows that are fine for a reason, e.g. discounts of a festival offer. At most {{ max_send|intcomma }} at once.</span>
+</div>
+<dialog x-ref="sendDialog" class="modal" aria-labelledby="findata-send-title">
+  <div class="modal-box">
+    <h3 id="findata-send-title" class="mb-1 text-lg font-semibold">Send for approval</h3>
+    <p class="mb-3 text-sm text-base-content/70"><span x-text="ticked.length"></span> row(s) of “{{ rule.name }}”. Until approved they still count; once approved they stop counting, until the row changes.</p>
+    <form method="post" action="{% url 'findata:rule_approval' dataset.id rule.id %}" class="space-y-3">
+      {% csrf_token %}
+      <template x-for="id in ticked"><input type="hidden" name="findings" :value="id"></template>
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">Reason</legend>
+        <textarea name="reason" class="textarea w-full" rows="3" required maxlength="2000" placeholder="e.g. Festival offer, scheme FO-24"
+          title="Why these rows are fine. The approver sees this"></textarea>
+      </fieldset>
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">Goes to</legend>
+        {% if route.flow %}
+          <p class="text-sm" title="The company's approval steps for FinData, in order">{{ route.flow|join:" → " }}</p>
+        {% elif route.people %}
+          <p class="mb-1 text-xs text-base-content/60">No approval flow is set up, so pick who approves, in order.</p>
+          {% for place in "123" %}
+          <select name="approvers" class="select select-sm w-full"{% if forloop.first %} required{% endif %}
+            title="{% if forloop.first %}Approves first{% else %}Approves next (optional){% endif %}">
+            <option value="">{% if forloop.first %}1st approver{% elif forloop.counter == 2 %}2nd approver (optional){% else %}3rd approver (optional){% endif %}</option>
+            {% for person_id, name in route.people %}<option value="{{ person_id }}">{{ name }}</option>{% endfor %}
+          </select>
+          {% endfor %}
+        {% else %}
+          <p class="text-sm">The company's approval flow.</p>
+        {% endif %}
+      </fieldset>
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost btn-sm" @click="$refs.sendDialog.close()">Cancel</button>
+        <button class="btn btn-primary btn-sm" title="Create the approval request">Send</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button aria-label="Close">close</button></form>
+</dialog>

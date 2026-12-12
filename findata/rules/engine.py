@@ -31,7 +31,17 @@ from .sqlguard import run as run_guarded
 logger = logging.getLogger(__name__)
 
 OUTPUT_KEY = "row_key"
-SAVED_FIELDS = ["message", "details", "amount", "row_data", "status", "last_seen", "cleared_at"]
+SAVED_FIELDS = [
+    "message",
+    "details",
+    "amount",
+    "row_data",
+    "status",
+    "last_seen",
+    "cleared_at",
+    "approval",
+    "approval_note",
+]
 
 
 @dataclass
@@ -163,7 +173,10 @@ def save_findings(rule: Rule, found: Found) -> tuple[int, int]:
     with transaction.atomic():
         # One run of a rule at a time: two uploads may finish together.
         Rule.objects.select_for_update().filter(pk=rule.pk).first()
-        existing = {item.row_key: item for item in Finding.objects.filter(rule=rule)}
+        # Locked: a send or an approval decision must not be overwritten by this run's copy
+        existing = {
+            item.row_key: item for item in Finding.objects.select_for_update().filter(rule=rule)
+        }
         added, changed = [], []
         for key, values in found.rows.items():
             item = existing.get(key)
@@ -177,6 +190,11 @@ def save_findings(rule: Rule, found: Found) -> tuple[int, int]:
             if item.status == Finding.CLEARED:
                 item.status, item.cleared_at = Finding.OPEN, None
                 opened += 1
+                if item.approval:
+                    drop_approval(item, "the row was fixed and broke again")
+            elif item.approval == Finding.APPROVED and item.row_data != item.approved_row:
+                drop_approval(item, "the row changed")
+                opened += 1  # back in the counts: a new error to tell about
             changed.append(item)
         if not found.truncated:  # a cut-short list can't say what is fixed
             for key, item in existing.items():
@@ -187,6 +205,17 @@ def save_findings(rule: Rule, found: Found) -> tuple[int, int]:
         Finding.objects.bulk_create(added, batch_size=1000, ignore_conflicts=True)
         Finding.objects.bulk_update(changed, SAVED_FIELDS, batch_size=1000)
     return opened, cleared
+
+
+def drop_approval(item: Finding, why: str) -> None:
+    """The approval no longer fits the row: back to open, with a note. Caller saves."""
+    if item.approval == Finding.WAITING:  # the host's request stays open; its decision won't count
+        logger.warning(
+            "Waiting approval %s of finding %s dropped: %s", item.approval_link, item.pk, why
+        )
+    else:
+        logger.info("Approval of finding %s dropped: %s", item.pk, why)
+    item.approval, item.approval_note = "", f"Approval dropped: {why}."
 
 
 def _note(found: Found) -> str:
@@ -330,6 +359,7 @@ def open_counts(dataset: Dataset) -> dict:
     counts = {Rule.ERROR: 0, Rule.FLAG: 0}
     rows = (
         Finding.objects.filter(rule__dataset=dataset, rule__active=True, status=Finding.OPEN)
+        .exclude(approval=Finding.APPROVED)
         .values("rule__kind")
         .annotate(total=Count("id"))
     )

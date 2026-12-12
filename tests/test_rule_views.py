@@ -169,7 +169,7 @@ def test_the_rule_page_lists_findings_by_status(acme, rule):
     page = acme.get(url(rule.dataset, f"{rule.id}/")).content.decode()
     assert "V1 | 1" in page and "Below zero" in page and "Waive" not in page
     assert ">Rule<" in page.split("<thead")[1] and ">Negative</td>" in page  # the Rule column
-    cleared = acme.get(url(rule.dataset, f"{rule.id}/?status=cleared")).content.decode()
+    cleared = acme.get(url(rule.dataset, f"{rule.id}/?show=cleared")).content.decode()
     assert "V1 | 1" not in cleared
 
 
