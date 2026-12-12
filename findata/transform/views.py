@@ -861,6 +861,8 @@ def company_list(request):
         "as_name": request.GET.get("as_name", "").strip(),
         "can_query": company_data.can_query(),
         "date_picks": company_data.DATE_PICKS.items(),
+        "filter_ops": {"words": company_data.OPS, "kinds": company_data.OPS_BY_KIND},
+        "max_filters": company_data.MAX_FILTERS,
     }
     return render(request, "transform_data/partials/company_tables.html", context)
 
@@ -894,12 +896,19 @@ def company_load(request):
     if odd:
         logger.info("Company data load refused: dates choice for %s", odd[0])
         return _source_error(request, f"Pick which dates of “{odd[0]}” to bring again.")
+    try:  # "＋ Filter rows" (not when standing in for a recipe's table)
+        filters = {
+            name: [] if as_name else company_data.read_filters(request.POST, name)
+            for name in picked
+        }
+    except UploadRejected as error:  # logged where it is raised
+        return _source_error(request, str(error))
     try:
         frames = [
             (
                 as_name or typed.get(name) or name,
-                company_data.source_of(name, dates[name]),
-                company_data.read(request, name, dates[name]),
+                company_data.source_of(name, dates[name], filters[name]),
+                company_data.read(request, name, dates[name], filters[name]),
             )
             for name in picked
         ]

@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 29 done: ✨ Make with AI / ✨ Fine-tune dashboards (chat + live preview, Undo, Save, 🔧 Ask AI to fix). Next: plan Phase 30.
+Phase 30 step 1 done (＋ Filter rows on company data, WHERE in Postgres, `docs/plan.md`). Next: step 2.

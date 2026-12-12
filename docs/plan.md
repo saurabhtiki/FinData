@@ -1,58 +1,85 @@
-# Phase 29 plan: Make and fine-tune a dashboard with the AI in the app
+# Phase 30 plan: Filter company data before loading
 
-**Status: done** (steps 1 and 2; 26 tests in `tests/test_dashboard_ai.py`, browser test `tests/e2e/test_dashboard_ai_journey.py`). Phase 28 plan: `docs/plan-phase-28.md`. Dashboards so far: `plan-phase-26.md`, `plan-phase-27.md`.
+**Status: step 1 built** (37 tests in `tests/test_company_filters.py`); step 2 next. Phase 29 plan: `docs/plan-phase-29.md`.
 
-Build notes (step 1): `findata/dashboard_ai.py` (drafts, background job, prompt, changes, check, Undo) and `findata/dashboard_ai_views.py` (URLs under `workspaces/<id>/dashboards/ai/`). The AI answers in JSON: `{"note", "name", "html"}` for a whole page, `{"note", "changes": [{"find", "replace"}]}` for a change, or `{"question"}` (JSON works with every provider, Gemini included). The prompt is the kit's README + schema + notes + example, so the AI in the app and the kit never drift apart (`dashboards.kit_context`). The logo is never sent to the AI: the page gets it as `window.FINDATA_INFO.logo`. A dashboard answer may be up to 16,000 tokens (a whole page fits without streaming) and waits up to 5 minutes; a cut-off answer is `providers.AiCutOff`. The draft lives in the browser's Ask AI store of the workspace (gone on logout / restart), at most 5 per workspace. The preview frame and its linked queries reuse the dashboard frame and the message bridge (`partials/dashboard_bridge.html`). Step 2: **✨ Fine-tune** on each row and **✨ Fine-tune with AI** on the open dashboard (both post `dashboard=<id>` to `ai/new/`). Every rendered dashboard tells its script errors to the page around it (`dashboards.ERRORS_SCRIPT`, at most 5, no line numbers); only the AI page listens and shows them with **🔧 Ask AI to fix**, which sends them as one normal request. Starter ideas: `dashboard_ai.ideas` (from column types, like Ask AI's suggestions, kept per version).
+Build notes (step 1): the filters are `company_data.read_filters` (form → `[{"column", "op", "values"}]`),
+`OPS` / `OPS_BY_KIND` (date columns: from – to, empty; yes/no: is one of, empty), `filter_words` / `filters_text`.
+The host's `datasets()` gives each dataset's `columns` (that turns ＋ Filter rows on) and `read(..., filters=…)`
+builds the WHERE in `transform_company._filter_where` (values parsed by `values`, sent as parameters; `contains`
+escapes % and _; "is not one of" keeps blank rows unless (empty) is listed; a date-and-time column's "to" date
+counts the whole day in the site's time zone). `rules.sources.where_of` joins it with the As-of dates for both the
+count and the read. Typed values in step 1: one per line; (empty) already works when typed.
 
 ## The idea
-On a workspace's 📊 Dashboards page, click **✨ Make with AI** and type what you want:
-*"Monthly sales with a Region filter and the top 10 customers"*. The AI writes a normal FinData
-dashboard (HTML + named SQL, the same format as an uploaded one). The app checks it and shows it
-next to the chat. Then fine-tune in plain words: *"make the bars green"*, *"add a pie of sales by
-product"*. Happy with it → **💾 Save**.
+In a workspace, **🏢 Company data**: tick *Sales*, click **＋ Filter rows**, pick
+*Region is one of North, West*, then Load. Only those rows leave Postgres (a `WHERE` in the
+database), not all 3 million rows to be filtered later in Transform. Faster, less memory, and
+big datasets that are refused today ("more than 5,00,000 rows") can load once filtered.
 
-## What already exists (reuse, don't rebuild)
-- AI providers, `chat()`, Test connection (`transform/ai/providers.py`); the shared AI setup per browser (`SharedAi`).
-- Ask AI's ⚙ Settings, suggestions from columns (Phase 25), 📝 Notes for the AI, "retry once".
-- Dashboards: `parse_queries`, `check` (with "Did you mean"), `refresh`, `render`, locked frame, linked queries, kit README + example, 🎨 Dashboard style (`dashboards.py`, `dashboard_style.py`).
-- `Dashboard.source` already has `"ai"` ("Made with AI").
+## Why (what happens today)
+- `transform_company.read()` → `rules.sources._read_rows()` reads **every row** of the dataset
+  (only "Dates to bring" adds a `WHERE`), and `_checked_count()` refuses on the **whole** dataset's rows.
+- "Advanced: write your own SELECT" (`transform_company.query()`) also copies each whole dataset
+  into DuckDB first, then runs the SELECT there. It is not faster.
 
 ## What we agreed (grill-me)
-- **Q1 Two ways in**: **✨ Make with AI** on the Dashboards page (new), and **✨ Fine-tune with AI** on every dashboard row (uploaded ones too).
-- **Q2 Screen**: chat on the left, live preview on the right (same locked frame, real data), reloaded after each AI answer.
-- **Q3 What the AI gets**: what the kit has: tables, columns, row counts, column descriptions, relationships, 🎨 style, 📝 Notes for the AI, the kit's rules and example. **No data rows**, unless you tick **"Send 5 sample rows per table"** (off by default).
-- **Q4 Fine-tuning**: the first make is a whole page. After that the AI sends only the changes ("find this → replace with this"). If a change can't be applied, the app asks once for the whole page.
-- **Q5 Waiting**: the AI works in the background. Screen shows "✨ Working… 0:45" with **Cancel**, checking every 2 seconds.
-- **Q6 Draft**: AI changes go into a draft in memory. Nobody else sees them until **💾 Save**.
-  New → Save asks a name (AI suggests one). Existing → **Save** (same name) or **Save as new**.
-  **↶ Undo** steps back one AI change (up to 20). Draft is lost on logout / restart.
-- **Q7 Saved by someone else meanwhile**: "Priya changed this dashboard at 3:10 PM after you started. **Save over it** / **Save as new**."
-- **Q8 Checks**: every AI page goes through the upload check. A bad query → the AI gets the error, **one retry**.
-  A script error in the preview → red note + **🔧 Ask AI to fix** (a click, never an automatic loop).
-- **Q9 Memory**: the AI gets the current page + your last 10 requests in this draft (text only, not old pages).
-- **Q10 Dashboard model**: ⚙ Settings (on Ask AI and Dashboards) gets **"Model for dashboards: Same as Ask AI ▾"**, same model list, memory only like the key.
-- **Q11 Limits**: dashboard calls wait up to 5 minutes and may give a longer answer than Ask AI.
-  Cut off anyway → "The dashboard got too big for one answer. Ask for fewer things at a time."
-- **Q12 Starter ideas**: the empty chat shows 3–4 ideas from your own columns, e.g. "Sales by month with a Region filter".
-- **Q13 Two steps** (below).
-- Same as Phase 26: anyone who can open the workspace can make, fine-tune and save dashboards. Saved from the AI → source "Made with AI".
+- **Q1 Where**: under each ticked dataset (next to "Table name") a **＋ Filter rows** link; each line is
+  `[Column ▾] [condition ▾] [values]`.
+- **Q2 Conditions**: **is one of**, **is not one of**, **from – to** (numbers, dates; one end may be blank),
+  **contains** (text), **is empty / is not empty**.
+- **Q3** All lines must match (AND). OR on one column = "is one of". At most 5 lines per dataset.
+- **Q4 Values**: for is one of / is not one of, a searchable list of the column's real values with counts
+  (the 200 most common, e.g. "North (12,400)"); a value not listed can still be typed.
+- **Q5 Kept in the recipe**: the filters are saved in the table's source; ⟳ Update data and recipe runs
+  apply them again. Label `company: Sales (2 filters)`, hover shows them in words.
+- **Q6 Limit counts filtered rows**: the row limit (DB_MAX_ROWS) checks rows *after* the filters.
+  Too many → "Sales has 2,10,000 rows with these filters, more than 1,00,000. Add a filter."
+- **Q7 Live count**: "≈ 21,200 rows will load" under the filters, updated as they change.
+- **Q8** Works together with "Dates to bring" (both apply).
+- **Q9** No editing filters after loading: load again under the same name to change them.
+- **Q10** The SELECT box stays as it is; add a tip "For big datasets, use ＋ Filter rows first: it's faster."
+- **Q11 Relative dates**: a date column also offers **in the last [N] [days / months / years]** and
+  **this financial year** (April–March), worked out again on every ⟳ Update data.
+- **Q12** contains ignores case; is one of is exact.
+- **Q13** The value list includes **(empty)**.
+- **Q14 Filter column gone later**: ⟳ Update data stops: "Sales: the filter on Region can't run, that
+  column is gone. Load Sales again with new filters." Never quietly brings all rows.
+- **Q15** "Pick the dataset to use as X" (replacing a missing recipe table): no filters, none carried over.
+- **Q16** Ask AI and the Dashboards AI get one line per filtered table:
+  *"Sales holds only rows where Region is one of North, West."*
+
+## How (build notes)
+- Filters are kept as data, never as SQL text: `[{"column": "Region", "op": "in", "values": ["North", "West"]}]`
+  in the source (`company_data.source_of(..., filters=...)`), column by its label.
+- The host maps labels → stored columns (`_labels`), and builds the `WHERE` with
+  `psycopg.sql.Identifier` + `%s` parameters (no typed value ever goes into the SQL text).
+  `_read_rows` gets an optional extra `WHERE` beside `days`; the count uses the same `WHERE`.
+- New optional host hooks (like `query`): `filter_values(request, name, column, search)` and
+  `count(request, name, dates, filters)`. A host without them → no value list / no live count; typing still works.
+- Checked on the server too: known column, known condition, condition fits the column type, ≤ 5 lines,
+  values parse as the column's type (plain message per line, e.g. "Amount: “abc” is not a number.").
 
 ## Steps (one commit each)
-- **Step 1**: ✨ Make with AI page (chat + preview), background job with Cancel, whole-page make,
-  change-only fine-tuning with whole-page fallback, check + one retry, draft with ↶ Undo, 💾 Save / Save as new
-  (with the "changed meanwhile" warning), sample-rows tick, dashboard model in ⚙ Settings, longer wait / answer.
-- **Step 2**: ✨ Fine-tune with AI on existing dashboards, 🔧 Ask AI to fix (preview script errors),
-  starter ideas, docs (`project.md`, user guide), browser test, `/code-review` fixes.
+- **Step 1**: ＋ Filter rows lines (typed values), all conditions except relative dates, `WHERE` in Postgres,
+  limit after filtering (Q6), saved in the recipe and re-run on ⟳ Update data, label + hover, Q14 message,
+  Q16 AI line.
+- **Step 2**: searchable value list with counts and (empty), live row count, relative dates (Q11),
+  SELECT-box tip, docs (`project.md`, user guide), browser test, `/code-review` fixes.
 
 ## Tests
-- Fake AI provider: the prompt has names, types, descriptions, relationships, style, notes; **no rows** unless ticked (then 5 per table).
-- Make: AI page → checked → preview shows real data; bad query → one retry → plain message; cut-off answer → message.
-- Fine-tune: changes applied; a change that doesn't match → whole page asked once; Undo goes back; 21st change drops the oldest undo.
-- Save: new name (taken name refused), Save over, Save as new, "changed meanwhile" warning; others don't see the draft.
-- Background job: Working… then done; Cancel stops it; another company's workspace → 404.
-- Settings: dashboard model used for dashboards, Ask AI model for Ask AI; key never in logs or page HTML.
-- Browser test: make a dashboard, fine-tune it once, Undo, Save, open it from the list.
+- Each condition gives the right rows (text, number, date, empty); AND of several lines; with "Dates to bring".
+- Only the filtered rows are read from Postgres (query has the `WHERE`; a 600,000-row dataset filtered to
+  50,000 loads; filtered still too big → the "Add a filter" message).
+- Bad input refused with a plain message: unknown column, wrong condition for the type, "abc" as a number, 6 lines.
+  A value like `x' OR 1=1 --` is just a value (no rows, no error).
+- Recipe: filters saved; ⟳ Update data brings new matching rows only; column gone → Q14 message, nothing loaded.
+- Relative dates move with today's date; financial year April–March.
+- Value list: top 200 with counts, (empty), search; live count matches what Load brings.
+- Another company's dataset → refused; "use as X" picker has no filters.
+- Ask AI / Dashboards AI prompt has the filter line.
+- Browser test: tick Sales, filter Region is one of North, see the count, Load, ⟳ Update data.
 - Whole existing suite still passes.
 
 ## Not in this phase
-The AI seeing a screenshot of the page; saved chats; dashboards across several workspaces.
+Changing filters after loading; OR between lines; filters on a linked dataset's column
+(e.g. Sales where the Customer's city is Pune); running the SELECT box inside Postgres.

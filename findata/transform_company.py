@@ -14,22 +14,29 @@ read(..., dates=...)), a dataset with Row ID gives "Row ID". A dataset's own col
 name is taken (a column called "As of", a second "Amount") becomes "As of 2", "Amount 2".
 The user's own SELECT reads the datasets by name, checked by the rules' SQL guard (one SELECT,
 only this company's datasets, no files) and stopped after DB_QUERY_SECONDS.
+Filters (read(..., filters=[…]), Phase 30) become a WHERE in PostgreSQL, so only the matching
+rows are read and counted against max_rows; every value is a query parameter, never SQL text.
 """
 
 import logging
 import threading
+from datetime import datetime, time, timedelta
 
 import duckdb
 import pandas as pd
+from django.db import connection as pg_connection
+from django.utils import timezone
+from psycopg import sql
 
 from findata.core.loading import UploadRejected
 from findata.transform.company_data import DatasetGone
 
-from . import periods
+from . import periods, values
 from .company import current_company
-from .models import ROW_ID, Dataset
+from .models import ROW_ID, Dataset, DatasetColumn
 from .rules import sources, sqlguard
-from .schema_builder import AS_OF, row_count
+from .schema_builder import AS_OF, row_count, table_exists
+from .transform import company_data as filters_of
 from .transform import conf as transform_conf
 from .upload import loaded_dates
 
@@ -46,8 +53,9 @@ def scope(request) -> str:
 
 
 def datasets(request) -> list[dict]:
-    """The current company's datasets to tick: [{"name", "kind", "rows", "has_dates"}]
-    (has_dates: a periodic report, so read() can bring only some of its As-of dates)."""
+    """The current company's datasets to tick: [{"name", "kind", "rows", "has_dates",
+    "columns"}] (has_dates: a periodic report, so read() can bring only some of its As-of
+    dates; columns: [{"name", "kind"}] to filter on, see company_data.OPS_BY_KIND)."""
     company = current_company(request)
     if company is None:
         return []
@@ -57,8 +65,14 @@ def datasets(request) -> list[dict]:
             "kind": dataset.get_kind_display(),
             "rows": row_count(dataset) or 0,
             "has_dates": dataset.is_snapshot,
+            "columns": [
+                {"name": label, "kind": KINDS[data_type]}
+                for label, (_, data_type) in _filter_columns(dataset).items()
+            ],
         }
-        for dataset in Dataset.objects.filter(company_key=company.key).order_by("name")
+        for dataset in Dataset.objects.filter(company_key=company.key)
+        .order_by("name")
+        .prefetch_related("columns")
     ]
 
 
@@ -70,16 +84,165 @@ def _company(request):
     return company
 
 
-def _checked_count(dataset: Dataset, max_rows: int, count: int | None = None) -> int:
-    """The rows that will be read (`count`, or the whole dataset); refused past max_rows."""
+def _checked_count(
+    dataset: Dataset, max_rows: int, count: int | None = None, filtered: bool = False
+) -> int:
+    """The rows that will be read (`count`, or the whole dataset); refused past max_rows.
+    `filtered`: `count` is the rows left after the user's filters."""
     count = (row_count(dataset) or 0) if count is None else count
     if count > max_rows:
         logger.info("Company data refused: %s has %s rows", dataset.name, count)
+        if filtered:
+            raise UploadRejected(
+                f"“{dataset.name}” has {count:,} rows with these filters, more than the "
+                f"{max_rows:,} that can be read at once. Add a filter."
+            )
         raise UploadRejected(
             f"“{dataset.name}” has {count:,} rows, more than the {max_rows:,} that can be "
-            "read at once."
+            "read at once. Use ＋ Filter rows to bring only the rows you need."
         )
     return count
+
+
+# ---------- filters (Phase 30): a WHERE in PostgreSQL ----------
+
+KINDS = {  # a column's type → the kind of filter it offers (company_data.OPS_BY_KIND)
+    DatasetColumn.TEXT: "text",
+    DatasetColumn.INTEGER: "number",
+    DatasetColumn.DECIMAL: "number",
+    DatasetColumn.DATE: "date",
+    DatasetColumn.DATETIME: "date",
+    DatasetColumn.BOOLEAN: "yesno",
+}
+
+
+def _filter_columns(dataset: Dataset) -> dict[str, tuple[str, str]]:
+    """{label: (stored column, data type)}, as read() names the columns: Row ID, As of, own."""
+    types = {column.name: column.data_type for column in dataset.columns.all()}
+    types[ROW_ID] = DatasetColumn.INTEGER
+    types[AS_OF] = DatasetColumn.DATE
+    return {label: (stored, types[stored]) for stored, label in _labels(dataset).items()}
+
+
+def _filter_value(dataset: Dataset, column: str, data_type: str, text: str):
+    """One typed value as the column's type: 1,500 → Decimal, 01-04-2026 → date, Yes → True."""
+    try:
+        if data_type in (DatasetColumn.INTEGER, DatasetColumn.DECIMAL):
+            return values._number(text)
+        if data_type in (DatasetColumn.DATE, DatasetColumn.DATETIME):
+            return values._date(text, None)
+        if data_type == DatasetColumn.BOOLEAN:
+            return values._boolean(text, None)
+        return text
+    except values.BadValue as error:
+        logger.info("Company data filter refused: %s value for %s", data_type, column)
+        raise UploadRejected(f"“{dataset.name}”: {column}: “{text[:40]}” {error}.") from error
+
+
+def _moment(day, end: bool = False):
+    """A date as the start of that day (end: of the next day) in the site's time zone."""
+    return timezone.make_aware(
+        datetime.combine(day + timedelta(days=1) if end else day, time(0, 0))
+    )
+
+
+def _like(text: str) -> str:
+    """`text` as an ILIKE pattern that finds it anywhere: 50% → %50\\%%."""
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _filter_where(dataset: Dataset, filters: list) -> tuple[sql.Composable, list] | None:
+    """The filters as (WHERE conditions joined by AND, parameters) for sources.where_of.
+    Raises UploadRejected for a column that is gone, a condition it can't take, a bad value."""
+    if not filters:
+        return None
+    columns = {
+        label.casefold(): (label, *found) for label, found in _filter_columns(dataset).items()
+    }
+    parts, params = [], []
+    for item in filters[: filters_of.MAX_FILTERS + 1]:
+        wanted = str(item.get("column", ""))
+        if wanted.casefold() not in columns:
+            logger.info("Company data filter refused: %s has no %s", dataset.name, wanted[:40])
+            raise UploadRejected(
+                f"“{dataset.name}”: the filter on {wanted} can't run, that column is gone. "
+                f"Load {dataset.name} again with new filters."
+            )
+        label, stored, data_type = columns[wanted.casefold()]
+        op, typed = item.get("op"), [str(value) for value in item.get("values") or []]
+        if op not in filters_of.OPS_BY_KIND[KINDS[data_type]]:
+            logger.info("Company data filter refused: %s on %s %s", op, data_type, label)
+            raise UploadRejected(
+                f"“{dataset.name}”: {label} can't be filtered with “{filters_of.OPS.get(op, op)}”. "
+                f"Load {dataset.name} again with new filters."
+            )
+        field = sql.Identifier(stored)
+        text = data_type == DatasetColumn.TEXT
+        blank = (
+            sql.SQL("({0} IS NULL OR {0} = '')").format(field)
+            if text
+            else sql.SQL("{} IS NULL").format(field)
+        )
+        if op == filters_of.EMPTY:
+            parts.append(blank)
+        elif op == filters_of.NOT_EMPTY:
+            parts.append(sql.SQL("NOT {}").format(blank))
+        elif op == filters_of.CONTAINS:
+            parts.append(sql.SQL("{} ILIKE %s").format(field))
+            params.append(_like(typed[0] if typed else ""))
+        elif op == filters_of.RANGE:
+            low, high = ([*typed, "", ""])[:2]
+            if not (low or high):
+                raise UploadRejected(f"“{dataset.name}”: type a From or a To for {label}.")
+            moment = data_type == DatasetColumn.DATETIME
+            if low:
+                value = _filter_value(dataset, label, data_type, low)
+                parts.append(sql.SQL("{} >= %s").format(field))
+                params.append(_moment(value) if moment else value)
+            if high:
+                value = _filter_value(dataset, label, data_type, high)
+                parts.append(sql.SQL("{} < %s" if moment else "{} <= %s").format(field))
+                params.append(_moment(value, end=True) if moment else value)
+        else:  # IN / NOT_IN
+            with_blank = filters_of.EMPTY_VALUE in typed
+            picked = [
+                _filter_value(dataset, label, data_type, value)
+                for value in typed
+                if value != filters_of.EMPTY_VALUE
+            ]
+            if not picked and not with_blank:
+                raise UploadRejected(
+                    f"“{dataset.name}”: type a value for {label} {filters_of.OPS[op]}."
+                )
+            matches = []
+            if picked:
+                matches.append(sql.SQL("{} = ANY(%s)").format(field))
+                params.append(picked)
+            if with_blank:
+                matches.append(blank)
+            either = sql.SQL("({})").format(sql.SQL(" OR ").join(matches))
+            if op == filters_of.IN:
+                parts.append(either)
+            else:  # not one of: a blank row stays unless (empty) is picked
+                parts.append(sql.SQL("NOT COALESCE({}, false)").format(either))
+    if len(filters) > filters_of.MAX_FILTERS:
+        raise UploadRejected(f"“{dataset.name}”: at most {filters_of.MAX_FILTERS} filters.")
+    return sql.SQL(" AND ").join(parts), params
+
+
+def _filtered_count(dataset: Dataset, days, where) -> int:
+    """The rows read() will bring with these As-of dates and filters (0: nothing saved yet)."""
+    if not table_exists(dataset.schema, dataset.table_name):
+        return 0
+    condition, params = sources.where_of(days, where)
+    query = sql.SQL("SELECT count(*) FROM {} WHERE {}").format(
+        sql.Identifier(dataset.schema, dataset.table_name), condition
+    )
+    pg_connection.ensure_connection()
+    with pg_connection.cursor() as cursor:
+        cursor.execute(query.as_string(pg_connection.connection), params)
+        return cursor.fetchone()[0]
 
 
 def _labels(dataset: Dataset) -> dict[str, str]:
@@ -126,10 +289,17 @@ def _days(dataset: Dataset, dates: str) -> tuple[list | None, int | None]:
     return days, sum(counts[day] for day in days)
 
 
-def read(request, name: str, max_rows: int, dates: str = periods.ALL_DATES) -> pd.DataFrame:
+def read(
+    request,
+    name: str,
+    max_rows: int,
+    dates: str = periods.ALL_DATES,
+    filters: list | None = None,
+) -> pd.DataFrame:
     """The rows of the current company's dataset `name` (an empty one gives its columns).
     `dates` (a periodic report): "all", "month_ends", "month_ends_latest" or "latest"
-    (periods.pick_dates); only those rows are read and counted against max_rows."""
+    (periods.pick_dates); only those rows are read and counted against max_rows.
+    `filters` (company_data.OPS): a WHERE in PostgreSQL, only matching rows are read."""
     company = _company(request)
     dataset = Dataset.objects.filter(company_key=company.key, name__iexact=name).first()
     if dataset is None:
@@ -138,10 +308,13 @@ def read(request, name: str, max_rows: int, dates: str = periods.ALL_DATES) -> p
             f"“{name}” is no longer a dataset in {company.name} — pick another table for it."
         )
     days, wanted = _days(dataset, dates)
-    count = _checked_count(dataset, max_rows, wanted)
+    where = _filter_where(dataset, filters)
+    if where is not None:
+        wanted = _filtered_count(dataset, days, where)
+    count = _checked_count(dataset, max_rows, wanted, filtered=where is not None)
     duck = _connect(count)
     try:
-        sources._load_table(duck, dataset, required=False, days=days)
+        sources._load_table(duck, dataset, required=False, days=days, where=where)
         frame = duck.execute(f"SELECT * FROM t{dataset.pk}").df()
     except sources.RuleError as error:
         raise UploadRejected(str(error)) from error

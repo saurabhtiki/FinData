@@ -11,7 +11,8 @@ Every uploaded table keeps an `input_source` (a plain dict, saved in the recipe'
                "select": "SELECT …", "table": "public.orders", "odd_values": {}}
     api:      {"type": "api", "url": "https://…", "method": "GET", "headers": "Name: value",
                "body": "", "rows_at": "", "part": "", "odd_values": {}}
-    company:  {"type": "company", "dataset": "Payments", "odd_values": {}}  (company_data.py)
+    company:  {"type": "company", "dataset": "Payments", "odd_values": {}}  (company_data.py;
+              + "dates", + "filters": [{"column", "op", "values"}] when picked)
               ("dates": "month_ends" when only some As-of dates of a periodic report are read)
               or {"type": "company", "select": "SELECT … FROM Payments", "odd_values": {}}
 
@@ -178,6 +179,10 @@ def describe(source: dict) -> str:
             return "a SELECT over company data"
         dates = source.get("dates")
         which = f", {DATE_PICKS.get(dates, dates).lower()}" if dates else ""
+        from .company_data import filters_text
+
+        filters = filters_text(source)
+        which += f", only {filters}" if filters else ""
         return f"{source['dataset']} (company data{which})"
     return "unknown source"
 

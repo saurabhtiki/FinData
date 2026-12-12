@@ -1,5 +1,5 @@
 {% extends base_template %}
-{% load humanize %}
+{% load humanize transform_data %}
 {% block title %}Transform data{% endblock %}
 {% comment %}This page shows its own messages (below the title, with ✕): a host frame that has a
 "messages" block must not show them a second time.{% endcomment %}
@@ -199,7 +199,7 @@
           <ul class="space-y-1">
             {% for table in tables %}
             <li class="flex items-center gap-1">
-              <a href="?table={{ table.name|urlencode }}" class="flex min-w-0 flex-1 items-center gap-2 rounded-field px-2 py-1.5 hover:bg-base-200 {% if table.name == current.name %}bg-primary/10 font-medium{% endif %}" title="Show “{{ table.name }}” — {{ table.source_label }}">
+              <a href="?table={{ table.name|urlencode }}" class="flex min-w-0 flex-1 items-center gap-2 rounded-field px-2 py-1.5 hover:bg-base-200 {% if table.name == current.name %}bg-primary/10 font-medium{% endif %}" title="Show “{{ table.name }}” — {{ table.source_label }}{% with only=table.input_source|company_filters %}{% if only %}. {{ only }}{% endif %}{% endwith %}">
                 <span class="text-xs" aria-hidden="true">{% if table.origin != "upload" %}✨{% elif table.source_label|slice:":4" == "sql:" %}🗄️{% elif table.source_label|slice:":4" == "api:" %}🌐{% elif table.source_label|slice:":8" == "company:" %}🏢{% else %}📄{% endif %}</span>
                 <span class="truncate">{{ table.name }}</span>
                 <span class="ml-auto shrink-0 text-xs text-base-content/60">{{ table.frame|length|intcomma }} × {{ table.frame.columns|length }}</span>
@@ -289,7 +289,7 @@
       <div class="card-body gap-3 p-4">
         <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 class="flex items-center gap-2 font-semibold"><span class="badge badge-primary badge-sm">3</span> {{ current.name }}</h2>
-          <span class="text-sm text-base-content/60">{{ current.shape_label }} · {{ current.source_label }}</span>
+          <span class="text-sm text-base-content/60" title="{{ current.input_source|company_filters }}">{{ current.shape_label }} · {{ current.source_label }}</span>
         </div>
         {% if current.frame|length > preview_rows %}
         <p class="text-xs text-base-content/60">Showing the first {{ preview_rows|intcomma }} rows. The download has all {{ current.frame|length|intcomma }}.</p>

@@ -35,6 +35,7 @@ from .core.store import MB, ServerBusy
 from .models import Workspace
 from .rules import sqlguard
 from .rules.frames import NUMBER_TYPES, kind_of
+from .transform import company_data
 from .transform.ai.proposal import parse_reply
 from .transform.ai.providers import AiFailed, AiSettings, chat
 from .transform.engine.workspace import name_key
@@ -250,10 +251,15 @@ def describe(store: TransformStore) -> str:
         tables = dict(store.result)
         notes = dict(store.column_notes)
         links = list(store.relationships)
+        uploads = getattr(store, "uploads", {})  # a bare store of tables has none
+        sources = {name_key(n): t.input_source for n, t in uploads.items()}
     lines = ["Tables:"]
     for name, table in tables.items():
         described = next((n for t, n in notes.items() if name_key(t) == name_key(name)), {})
         lines.append(f'Table "{name}" ({len(table.frame):,} rows):')
+        filtered = company_data.filters_text(sources.get(name_key(name)))
+        if filtered:  # so the AI doesn't call a part "the total" (Phase 30)
+            lines.append(f"  (Holds only the rows where {filtered}.)")
         for column in table.frame.columns:
             series = table.frame[column]
             kind = "yes/no" if pd.api.types.is_bool_dtype(series) else kind_of(series)

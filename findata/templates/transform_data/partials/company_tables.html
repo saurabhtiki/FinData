@@ -5,6 +5,7 @@
       hx-post="{% url 'transform_data:company_load' %}" hx-target="find .company-load-error"
       x-data="{ busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
   {% csrf_token %}
+  {% if not as_name %}{{ filter_ops|json_script:"company-filter-ops" }}{% endif %}
   {% if as_name %}
   <input type="hidden" name="as_name" value="{{ as_name }}">
   <p class="text-sm font-medium">Pick the dataset to use as “{{ as_name }}”</p>
@@ -29,6 +30,49 @@
       <label class="ml-6 flex items-center gap-2 text-xs text-base-content/70" x-show="on" x-cloak>Table name
         <input name="name:{{ dataset.name }}" maxlength="31" class="input input-xs w-44" placeholder="{{ dataset.name|truncatechars:31 }}" :disabled="!on" title="What the table is called here. Blank: the dataset's own name.">
       </label>
+      {% if dataset.columns %}
+      {{ dataset.columns|json_script }}
+      <div class="ml-6 space-y-1" x-show="on" x-cloak data-name="{{ dataset.name }}"
+           x-data="{ name: $el.dataset.name, cols: JSON.parse($el.previousElementSibling.textContent), lines: [], next: 0,
+                     ops: JSON.parse(document.getElementById('company-filter-ops').textContent),
+                     kindOf(column) { return (this.cols.find(c => c.name === column) || {}).kind },
+                     opsFor(column) { return this.ops.kinds[this.kindOf(column)] || [] },
+                     field(line, part) { return `filter:${this.name}:${line.id}:${part}` } }">
+        <template x-for="(line, index) in lines" :key="line.id">
+          <div class="flex flex-wrap items-center gap-1 text-xs">
+            <select class="select select-xs w-36" :name="field(line, 'column')" x-model="line.column"
+                    @change="line.op = opsFor(line.column)[0] || ''" :disabled="!on"
+                    title="The column to filter on">
+              <option value="">Column…</option>
+              <template x-for="col in cols" :key="col.name"><option :value="col.name" x-text="col.name"></option></template>
+            </select>
+            <select class="select select-xs w-32" :name="field(line, 'op')" x-model="line.op" :disabled="!on || !line.column"
+                    title="is one of: keep rows with any of these values. from – to: numbers or dates in that range (leave one end empty for no limit). contains: text that has it anywhere, any case.">
+              <template x-for="op in opsFor(line.column)" :key="op"><option :value="op" x-text="ops.words[op]" :selected="op === line.op"></option></template>
+            </select>
+            <template x-if="line.op === 'in' || line.op === 'not_in'">
+              <textarea class="textarea textarea-xs w-44" rows="2" :name="field(line, 'value')" :disabled="!on"
+                        :placeholder="kindOf(line.column) === 'yesno' ? 'Yes or No' : 'One per line, e.g.\nNorth\nWest'"
+                        title="One value per line, spelt as in the data. (empty) = rows with no value."></textarea>
+            </template>
+            <template x-if="line.op === 'range'">
+              <span class="flex items-center gap-1">
+                <input class="input input-xs w-28" :name="field(line, 'from')" :disabled="!on"
+                       :placeholder="kindOf(line.column) === 'date' ? 'From 01-04-2026' : 'From 1000'" title="Lowest value to keep (blank: no lower limit)">
+                <input class="input input-xs w-28" :name="field(line, 'to')" :disabled="!on"
+                       :placeholder="kindOf(line.column) === 'date' ? 'To 31-03-2027' : 'To 50000'" title="Highest value to keep (blank: no upper limit)">
+              </span>
+            </template>
+            <template x-if="line.op === 'contains'">
+              <input class="input input-xs w-44" :name="field(line, 'value')" :disabled="!on" placeholder="e.g. Tata" title="Keeps rows whose value has this text anywhere (capitals ignored)">
+            </template>
+            <button type="button" class="btn btn-ghost btn-xs btn-square" @click="lines.splice(index, 1)" title="Remove this filter" aria-label="Remove this filter">✕</button>
+          </div>
+        </template>
+        <button type="button" class="btn btn-ghost btn-xs" x-show="lines.length < {{ max_filters }}" @click="lines.push({ id: next++, column: '', op: '' })"
+                title="Bring only the rows you need: the filter runs in the database, so big datasets load fast. All filters must match.">＋ Filter rows</button>
+      </div>
+      {% endif %}
       {% endif %}
       {% if dataset.has_dates %}
       <label class="ml-6 flex items-center gap-2 text-xs text-base-content/70">Dates to bring

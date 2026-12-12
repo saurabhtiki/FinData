@@ -131,11 +131,31 @@ def key_expression(dataset: Dataset, alias: str = "") -> str:
     return f"concat_ws('{KEY_SEPARATOR}', {parts})"
 
 
+def where_of(days: list | None, where=None) -> tuple[sql.Composable | None, list]:
+    """The WHERE (without the word) and its parameters for `days` (only these As-of dates) and
+    `where`: (sql.Composable, [params]) of more conditions, e.g. Transform's filters."""
+    parts, params = [], []
+    if days is not None:
+        parts.append(sql.SQL("{} = ANY(%s)").format(sql.Identifier(AS_OF)))
+        params.append(list(days))
+    if where is not None:
+        parts.append(where[0])
+        params.extend(where[1])
+    if not parts:
+        return None, []
+    return sql.SQL(" AND ").join(parts), params
+
+
 def _read_rows(
-    dataset: Dataset, names: list[str], required: bool = True, days: list | None = None
+    dataset: Dataset,
+    names: list[str],
+    required: bool = True,
+    days: list | None = None,
+    where=None,
 ) -> list[tuple]:
     """The saved rows. A linked dataset (required=False) with nothing saved yet has no rows.
-    `days` (a periodic report): only the rows of these As-of dates."""
+    `days` (a periodic report): only the rows of these As-of dates. `where`: (sql, params) of
+    more conditions (see where_of)."""
     if not table_exists(dataset.schema, dataset.table_name):
         if not required:
             logger.info("Rule data: linked %s has no rows yet, read as empty", dataset.name)
@@ -147,13 +167,12 @@ def _read_rows(
         sql.SQL(", ").join(sql.Identifier(name) for name in names),
         sql.Identifier(dataset.schema, dataset.table_name),
     )
-    params = None
-    if days is not None:
-        query = sql.SQL("{} WHERE {} = ANY(%s)").format(query, sql.Identifier(AS_OF))
-        params = (list(days),)
+    condition, params = where_of(days, where)
+    if condition is not None:
+        query = sql.SQL("{} WHERE {}").format(query, condition)
     pg_connection.ensure_connection()
     with pg_connection.cursor() as cursor:
-        cursor.execute(query.as_string(pg_connection.connection), params)
+        cursor.execute(query.as_string(pg_connection.connection), params or None)
         rows = cursor.fetchmany(limit + 1)
     if len(rows) > limit:
         logger.warning("Rule data: %s has more than %s rows", dataset.name, limit)
@@ -164,10 +183,14 @@ def _read_rows(
 
 
 def _load_table(
-    duck: duckdb.DuckDBPyConnection, dataset: Dataset, required: bool = True, days=None
+    duck: duckdb.DuckDBPyConnection,
+    dataset: Dataset,
+    required: bool = True,
+    days=None,
+    where=None,
 ) -> int:
     columns = own_columns(dataset)
-    rows = _read_rows(dataset, [name for name, _ in columns], required, days)
+    rows = _read_rows(dataset, [name for name, _ in columns], required, days, where)
     table = f"t{dataset.pk}"
     ddl = ", ".join(f"{quote(name)} {kind}" for name, kind in columns)
     duck.execute(f"CREATE TABLE {table} ({ddl})")

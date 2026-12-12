@@ -786,7 +786,7 @@ class TransformStore(DataStore):
                 raise UploadRejected(
                     f"These tables need about {needed // MB:,} MB with the ones you have, more "
                     f"than the {self.memory_limit_bytes // MB:,} MB allowed per user. Tick fewer "
-                    "datasets, or write a SELECT that keeps only the rows you need."
+                    "datasets, or use ＋ Filter rows to bring only the rows you need."
                 )
             for index, (wanted, source, frame) in enumerate(frames):
                 if index in typed:
