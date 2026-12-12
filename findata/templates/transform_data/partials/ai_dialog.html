@@ -24,6 +24,7 @@ for_rules: the same box on a New rule page's Ask AI tab (one AI setup for both).
 <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-box bg-base-200 px-3 py-2 text-sm">
   <span class="font-medium">{{ ai_settings.provider_label }}</span>
   <span class="max-w-[16rem] truncate font-mono text-xs" title="Model: {{ ai_settings.model }}">{{ ai_settings.model }}</span>
+  {% if ai_settings.dashboard_model %}<span class="max-w-[16rem] truncate font-mono text-xs" title="Model for dashboards: {{ ai_settings.dashboard_model }}">📊 {{ ai_settings.dashboard_model }}</span>{% endif %}
   {% if ai_settings.provider == "openai" %}<span class="max-w-[14rem] truncate font-mono text-xs text-base-content/60" title="Base URL: {{ ai_settings.base_url }}">{{ ai_settings.host }}</span>{% endif %}
   <span class="font-mono text-xs text-base-content/60" title="API key: hidden. Kept in memory for this session only, never saved or shown again.">key {% if ai_settings.api_key %}••••••••{% else %}none{% endif %}</span>
   <span class="ml-auto flex gap-1">

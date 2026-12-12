@@ -63,6 +63,7 @@
     <li><a href="#company-data">Transform Data tab &amp; Company data</a></li>
     <li><a href="#workspaces">Saved workspaces &amp; versions</a></li>
     <li><a href="#ask-ai">✨ Ask AI about a workspace</a></li>
+    <li><a href="#dashboards">📊 Dashboards &amp; ✨ Make with AI</a></li>
     <li><a href="#help">Common messages</a></li>
   </ol>
 </nav>
@@ -388,6 +389,35 @@
     <li>If its query fails, it is shown the error and tries once more.</li>
   </ul>
   <div class="tip">The key stays in memory only: never saved, logged or shown. The chat stays when you refresh the page, and is gone after <b class="btn">↺ New chat</b>, logging out, or a long break. Good column descriptions give better answers.</div>
+</section>
+
+<section id="dashboards">
+  <h2>📊 Dashboards &amp; ✨ Make with AI</h2>
+  <p>A dashboard is one page of cards, charts, filters and tables on a workspace. It always shows the current data when you open it. Open a workspace's <b class="btn">📊 Dashboards</b> to see them. There are two ways to make one:</p>
+  <ul>
+    <li><b class="btn">⬇ Download kit</b>: give the zip to your own AI (e.g. Claude, ChatGPT), then <b class="btn">+ Upload dashboard</b> with the .html it makes.</li>
+    <li><b class="btn">✨ Make with AI</b>: the AI inside FinData makes it while you watch.</li>
+  </ul>
+  <h3>✨ Make with AI</h3>
+  <ol>
+    <li>Press <b class="btn">✨ Make with AI</b>. The chat is on the left and the preview is on the right. The first time, <b class="btn">⚙ Settings</b> opens by itself (the same AI setup as Ask AI).</li>
+    <li>Say what you want, or click one of the ideas made from your columns, then press <b>Make it</b>.
+      <p class="ex">“Monthly sales with a Region filter, cards for total sales and invoices, and the top 10 customers.”</p></li>
+    <li>“✨ Working… 0:45” shows while the AI works (a new page can take 1–3 minutes). Press <b>Cancel</b> to stop waiting. The preview then shows the page with your real data.</li>
+    <li>Fine-tune it in plain words, e.g. “make the bars green”, “add a Year filter”. Only that part changes. <b class="btn">↶ Undo</b> takes a change back (up to 20 steps).</li>
+    <li>Press <b class="btn">💾 Save</b>. The AI suggests a name; change it if you like. Everyone who can open the workspace now sees the dashboard (marked “Made with AI”).</li>
+  </ol>
+  <p>To change a saved dashboard (an uploaded one too), press <b class="btn">✨ Fine-tune</b> on its row, or <b class="btn">✨ Fine-tune with AI</b> when it is open. <b>Save</b> puts the changes over it; <b>Save as new</b> keeps the old one. If someone else saved it after you started, you are asked first:</p>
+  <p class="ex">“Priya changed this dashboard at 3:10 PM after you started.” → <b>Save over it</b> or <b>Save as new</b></p>
+  <h3>When something goes wrong</h3>
+  <ul>
+    <li>Every page the AI makes is checked like an upload. If a query fails, the AI is shown the error and tries once more.</li>
+    <li>If the preview shows a red note about a <b>script error</b> (e.g. a chart doesn't draw), press <b class="btn">🔧 Ask AI to fix</b>. It sends the error to the AI as one request.</li>
+    <li>“The dashboard got too big for one answer”: ask for fewer things at a time, e.g. make the page first, then add the tables.</li>
+  </ul>
+  <h3>What the AI sees</h3>
+  <p>The same as the kit: table and column names, row counts, column descriptions, relationships, 🎨 Dashboard style and 📝 Notes for the AI, plus the page so far and your last 10 requests. <b>No data rows</b>, unless you tick <b>Send 5 sample rows per table</b> (it helps the AI know values such as region names).</p>
+  <div class="tip">In <b class="btn">⚙ Settings</b> you can pick a separate <b>Model for dashboards</b>, e.g. a fast model for Ask AI and a stronger one for dashboards. Nothing is saved until you press 💾 Save. An unsaved draft is gone when you log out.</div>
 </section>
 
 <section id="help">

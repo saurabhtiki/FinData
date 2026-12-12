@@ -12,6 +12,7 @@ The API key is never logged and never put in an error message.
 import http.client
 import json
 import logging
+import re
 import socket
 import urllib.error
 import urllib.request
@@ -32,12 +33,18 @@ class AiFailed(Exception):
     """The provider could not be used. The message is plain and safe to show."""
 
 
+class AiCutOff(AiFailed):
+    """The answer reached the length limit and was cut off."""
+
+
 @dataclass
 class AiSettings:
     provider: str  # a key of PROVIDERS
     base_url: str = ""  # OpenAI-compatible only, e.g. http://localhost:11434/v1
     api_key: str = field(default="", repr=False)
     model: str = ""
+    # Phase 29: an optional stronger model for making dashboards ("" = the same as model)
+    dashboard_model: str = ""
 
     @property
     def provider_label(self) -> str:
@@ -106,14 +113,22 @@ def list_models(settings: AiSettings, timeout: float) -> list[str]:
     return models
 
 
-def chat(settings: AiSettings, system: str, messages: list[dict], timeout: float) -> str:
+def chat(
+    settings: AiSettings,
+    system: str,
+    messages: list[dict],
+    timeout: float,
+    max_tokens: int = MAX_ANSWER_TOKENS,
+) -> str:
     """Send the conversation, return the AI's answer text. `messages` = [{"role": "user" or
-    "assistant", "content": text}, …]. Raises AiFailed with a plain message."""
+    "assistant", "content": text}, …]. max_tokens: the answer's length limit (Claude needs
+    one; e.g. more for a whole dashboard page). Raises AiFailed (AiCutOff when the answer was
+    cut off at the limit) with a plain message."""
     check_settings(settings)
     if not settings.model:
         raise AiFailed("Pick a model first: click Change, then Test connection.")
     if settings.provider == "claude":
-        text, cut_off = _chat_claude(settings, system, messages, timeout)
+        text, cut_off = _chat_claude(settings, system, messages, timeout, max_tokens)
     elif settings.provider == "gemini":
         text, cut_off = _chat_gemini(settings, system, messages, timeout)
     else:
@@ -121,7 +136,7 @@ def chat(settings: AiSettings, system: str, messages: list[dict], timeout: float
     label = settings.provider_label
     if cut_off:
         logger.info("AI provider %s: answer cut off at the length limit", settings.provider)
-        raise AiFailed(
+        raise AiCutOff(
             f"{label}'s answer was too long and got cut off. Ask for fewer things at a time."
         )
     if not text.strip():
@@ -130,14 +145,28 @@ def chat(settings: AiSettings, system: str, messages: list[dict], timeout: float
     return text
 
 
-def _chat_claude(settings, system, messages, timeout) -> tuple[str, bool]:
+# Claude's 400 for a model with a smaller answer limit, e.g. "max_tokens: 16000 > 8192, which is
+# the maximum allowed number of output tokens for claude-3-5-sonnet-…"
+SMALLER_LIMIT = re.compile(r"max_tokens: \d+ > (\d+)")
+
+
+def _chat_claude(settings, system, messages, timeout, max_tokens) -> tuple[str, bool]:
     body = {
         "model": settings.model,
-        "max_tokens": MAX_ANSWER_TOKENS,
+        "max_tokens": max_tokens,
         "system": system,
         "messages": messages,
     }
-    reply = _request(settings, f"{CLAUDE_URL}/messages", _claude_headers(settings), timeout, body)
+    url, headers = f"{CLAUDE_URL}/messages", _claude_headers(settings)
+    try:
+        reply = _request(settings, url, headers, timeout, body)
+    except AiFailed as error:  # an older model allows a shorter answer: ask once with its limit
+        found = SMALLER_LIMIT.search(str(error))
+        if not found or not 0 < int(found.group(1)) < max_tokens:
+            raise
+        logger.info("AI provider claude: %s allows %s answer tokens", settings.model, found[1])
+        body["max_tokens"] = int(found.group(1))
+        reply = _request(settings, url, headers, timeout, body)
     reply = reply if isinstance(reply, dict) else {}
     parts = _list(reply.get("content"))
     text = "".join(str(part.get("text", "")) for part in parts if part.get("type") == "text")

@@ -18,10 +18,15 @@ and open / replace / rename / delete / download the saved ones.{% endcomment %}
       {% if has_tables %}
       <a class="btn btn-ghost btn-sm" href="{% url 'findata:workspace_dashboard_kit' workspace.pk %}"
          title="A zip for your own AI agent (e.g. Claude, ChatGPT): the tables and columns, up to 500 sample rows per table, the rules and a working example. Tell your AI what dashboard you want and give it this zip.">⬇ Download kit</a>
-      <button type="button" class="btn btn-primary btn-sm" @click="$dispatch('dashboard-upload', { replace: '', name: '' })"
+      <form method="post" action="{% url 'findata:dashboard_ai_new' workspace.pk %}" class="contents">
+        {% csrf_token %}
+        <button class="btn btn-primary btn-sm" title="Describe the dashboard in plain words; the AI in FinData makes it and you fine-tune it by chatting. Nothing is saved until you click Save.">✨ Make with AI</button>
+      </form>
+      <button type="button" class="btn btn-sm" @click="$dispatch('dashboard-upload', { replace: '', name: '' })"
               title="Upload the .html dashboard your AI made from the kit">+ Upload dashboard</button>
       {% else %}
-      <span class="inline-block" title="Load a table into the workspace first."><button type="button" class="btn btn-primary btn-sm" disabled>+ Upload dashboard</button></span>
+      <span class="inline-block" title="Load a table into the workspace first."><button type="button" class="btn btn-primary btn-sm" disabled>✨ Make with AI</button></span>
+      <span class="inline-block" title="Load a table into the workspace first."><button type="button" class="btn btn-sm" disabled>+ Upload dashboard</button></span>
       {% endif %}
     </div>
   </div>
@@ -34,6 +39,13 @@ and open / replace / rename / delete / download the saved ones.{% endcomment %}
 
   {% include "findata/partials/dashboards_table.html" %}
 </div>
+
+{# ✨ Fine-tune on a row: a new AI draft from that dashboard #}
+<form method="post" action="{% url 'findata:dashboard_ai_new' workspace.pk %}" class="hidden" x-data
+      @dashboard-ai.window="$refs.dashboard.value = $event.detail.id; $el.submit()">
+  {% csrf_token %}
+  <input type="hidden" name="dashboard" x-ref="dashboard">
+</form>
 
 <dialog id="dashboard_upload_dialog" class="modal" x-data="{ replace: '', name: '' }"
         @dashboard-upload.window="replace = $event.detail.replace; name = $event.detail.name; $el.showModal()">

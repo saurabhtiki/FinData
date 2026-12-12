@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 28 done: 👁 View / ✏️ Edit workspaces, Errors & flags as tables, name tables when loading. Next: Phase 29, make dashboards with AI.
+Phase 29 done: ✨ Make with AI / ✨ Fine-tune dashboards (chat + live preview, Undo, Save, 🔧 Ask AI to fix). Next: plan Phase 30.

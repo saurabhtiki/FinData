@@ -8,6 +8,8 @@
   <td {% dt_cell row "changed_by" %}>{{ row.changed_by|default:"—" }}</td>
   <td class="whitespace-nowrap text-right">
     <a class="btn btn-primary btn-soft btn-xs" href="{{ row.url }}" title="Open it: its queries run now on the current data">Open</a>
+    <button type="button" class="btn btn-ghost btn-xs" title="Change it by chatting with the AI in FinData, e.g. “make the bars green”. Nothing changes until you click Save."
+            @click="$dispatch('dashboard-ai', { id: '{{ row.id }}' })">✨ Fine-tune</button>
     <a class="btn btn-ghost btn-xs" href="{{ row.download_url }}" title="Save it as one .html file with today's data inside, to open offline or send. It won't refresh by itself.">⬇ HTML</a>
     <button type="button" class="btn btn-ghost btn-xs" title="Upload a new .html for it. The name stays the same."
             @click="$dispatch('dashboard-upload', { replace: '{{ row.id }}', name: '{{ row.name|escapejs }}' })">Replace…</button>

@@ -14,6 +14,14 @@
       {% for model in models %}<option value="{{ model }}" {% if model == current %}selected{% endif %}>{{ model }}</option>{% endfor %}
     </select>
   </fieldset>
+  <fieldset class="fieldset">
+    <legend class="fieldset-legend">Model for dashboards</legend>
+    <select name="dashboard_model" class="select w-full font-mono" title="The model that makes and changes dashboards (📊 Dashboards → ✨ Make with AI). A dashboard is a whole web page, so a stronger model often does better; it costs more per answer.">
+      <option value="">Same as above</option>
+      {% for model in models %}<option value="{{ model }}" {% if model == current_dashboard %}selected{% endif %}>{{ model }}</option>{% endfor %}
+    </select>
+    <p class="label">Optional, e.g. a fast model above for questions and a stronger one here.</p>
+  </fieldset>
   <button class="btn btn-primary self-start" title="Use this provider, key and model for this session">Save</button>
   <div id="ai-model-error"></div>
 </form>

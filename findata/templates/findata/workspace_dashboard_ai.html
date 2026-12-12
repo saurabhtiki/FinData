@@ -1,0 +1,104 @@
+{% extends base_template %}
+{% comment %}✨ Make with AI (Phase 29): the chat with the AI (left) and the draft's live preview
+(right, the same safety box as a saved dashboard). The chat part is redrawn by Ask, Undo and
+Cancel, and every 2 seconds while the AI works; when it says a new page is ready
+(data-version), the preview loads again.{% endcomment %}
+{% block title %}Make with AI · {{ workspace.name }}{% endblock %}
+{% block content %}
+{% include "findata/partials/company_tabs.html" %}
+<div class="mb-3 flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <a class="link link-hover text-sm text-base-content/60" href="{% url 'findata:workspace_dashboards' workspace.pk %}" title="Back to the dashboards of {{ workspace.name }}. An unsaved draft stays until you log out.">← Dashboards</a>
+    <h1 class="text-2xl font-semibold tracking-tight">{% if draft.dashboard_name %}✨ Fine-tune “{{ draft.dashboard_name }}”{% else %}✨ Make a dashboard with AI{% endif %}</h1>
+    <p class="mt-1 text-sm text-base-content/70">Workspace: <span class="font-medium text-base-content">{{ workspace.name }}</span>{% if version_name %} · <span title="The preview always shows the current version, after your steps">{{ version_name }}</span>{% endif %}</p>
+  </div>
+  {% if not problem %}
+  <div class="flex flex-wrap gap-1">
+    <a class="btn btn-ghost btn-sm" href="{% url 'findata:workspace_dashboard_style' workspace.pk %}" title="The look every dashboard should follow (filter pane, theme, numbers, logo). The AI here follows it too.">🎨 Dashboard style</a>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="dash_ai_settings_dialog.showModal()"
+      title="Pick the AI provider, paste the key, and pick the model (and the model for dashboards)">⚙ Settings</button>
+  </div>
+  {% endif %}
+</div>
+
+{% if problem %}
+<div role="alert" class="alert alert-soft alert-warning">
+  <span>{{ problem }}</span>
+  <a class="btn btn-sm" href="{% url 'findata:workspace_dashboards' workspace.pk %}" title="Back to the dashboards">← Dashboards</a>
+</div>
+{% else %}
+<div class="grid gap-4 lg:grid-cols-[minmax(20rem,26rem)_1fr]">
+  <div class="min-w-0">
+    {% include "findata/partials/dashboard_ai_chat.html" with whole_page=True %}
+    <div class="mt-3">{% include "findata/partials/dashboard_ai_save.html" %}</div>
+  </div>
+  <div class="min-w-0">
+    {# The safety box: no same-origin (no cookies, no FinData pages), no network (the frame's CSP) #}
+    <iframe id="dash-ai-frame" src="{{ frame_url }}?v={{ version }}" data-src="{{ frame_url }}" data-version="{{ version }}"
+            title="Preview of the dashboard" sandbox="allow-scripts allow-downloads"
+            style="height: calc(100vh - 11rem); min-height: 600px;"
+            class="block w-full rounded-box border border-base-300 bg-base-100"></iframe>
+    <div id="dash-ai-errors" role="alert" class="alert alert-soft alert-error mt-2 hidden items-start text-sm">
+      <div class="min-w-0">
+        <p class="font-medium">The page shows a script error, so part of it may not work:</p>
+        <ul id="dash-ai-error-list" class="mt-1 list-disc break-words pl-5 font-mono text-xs"></ul>
+      </div>
+      <button type="button" id="dash-ai-fix" class="btn btn-sm"
+        title="Send these errors to the AI and ask it to fix the page. It's one request, like typing it yourself.">🔧 Ask AI to fix</button>
+    </div>
+    <p class="mt-1 text-xs text-base-content/60">Preview with your current data. Nobody else sees it until you click 💾 Save.</p>
+  </div>
+</div>
+{% include "findata/partials/dashboard_bridge.html" with frame_id="dash-ai-frame" %}
+<script>
+  (function () {
+    const frame = document.getElementById("dash-ai-frame");
+    const box = document.getElementById("dash-ai-errors");
+    const list = document.getElementById("dash-ai-error-list");
+    let errors = [];
+    const clearErrors = () => { errors = []; list.replaceChildren(); box.classList.add("hidden"); box.classList.remove("flex"); };
+    // A new page is ready (or Undo took one back): load the preview again
+    document.body.addEventListener("htmx:afterSettle", () => {
+      const chat = document.getElementById("dash-ai-chat");
+      if (!chat || !chat.dataset.version || chat.dataset.version === frame.dataset.version) return;
+      frame.dataset.version = chat.dataset.version;
+      clearErrors();
+      frame.src = frame.dataset.src + "?v=" + chat.dataset.version;
+    });
+    // Script errors the preview tells us (dashboards.ERRORS_SCRIPT); only from our own frame
+    window.addEventListener("message", (event) => {
+      const told = event.data;
+      if (event.source !== frame.contentWindow || event.origin !== "null" || !told || told.findata !== "error") return;
+      const message = String(told.message || "").slice(0, 500);
+      if (!message || errors.includes(message) || errors.length >= 5) return;
+      errors.push(message);
+      const item = document.createElement("li");
+      item.textContent = message;
+      list.appendChild(item);
+      box.classList.remove("hidden"); box.classList.add("flex");
+    });
+    // 🔧 Ask AI to fix: one normal request with the errors in it (Q8: a click, never a loop)
+    document.getElementById("dash-ai-fix").addEventListener("click", () => {
+      const ask = document.querySelector("#dash-ai-chat form[hx-post]");
+      const request = document.getElementById("dash-ai-request");
+      if (!ask || !request || request.disabled || !errors.length) return;
+      request.value = "The page shows these script errors in the browser. Fix them:\n" +
+        errors.map((message) => "- " + message).join("\n").slice(0, {{ max_request }} - 80);
+      clearErrors();
+      ask.requestSubmit();
+    });
+  })();
+</script>
+
+<dialog id="dash_ai_settings_dialog" class="modal"{% if not ai_settings %} x-data x-init="$el.showModal()"{% endif %}>
+  <div class="modal-box max-w-xl">
+    <form method="dialog" class="absolute right-3 top-3"><button class="btn btn-ghost btn-sm btn-square" title="Close" aria-label="Close">✕</button></form>
+    {# The one AI setup, shared with Ask AI, Transform and Errors & flags; Save reloads this page #}
+    <div id="ai-dialog-body" hx-get="{{ ai_setup_url }}" hx-trigger="load">
+      <span class="loading loading-spinner loading-sm" aria-label="Loading the AI setup"></span>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endif %}
+{% endblock %}

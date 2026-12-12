@@ -1318,6 +1318,7 @@ def ai_test(request):
         {
             "models": candidate.models,
             "current": saved.model if saved else "",
+            "current_dashboard": saved.dashboard_model if saved else "",
             "candidate": candidate.settings,
             "candidate_id": candidate.candidate_id,
             "for_rules": for_rules,
@@ -1340,6 +1341,7 @@ def ai_model(request):
             request.POST.get("model", ""),
             tuple(conf.get("AI_PROVIDERS")),
             request.POST.get("candidate_id", ""),
+            request.POST.get("dashboard_model", ""),
         )
     except AiFailed as error:
         logger.info("AI model not saved: %s", error)

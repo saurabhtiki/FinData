@@ -1,0 +1,99 @@
+{% comment %}The chat of ✨ Make with AI: your requests and what the AI did, "Working…" with
+Cancel while it works (this part asks again every 2 seconds), ↶ Undo, the request box and the
+Save box. Redrawn whole. data-version tells the page when to load the preview again.{% endcomment %}
+<div id="dash-ai-chat" class="space-y-3" data-version="{{ version }}" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+  {% if job %}hx-get="{{ status_url }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+
+  <p class="rounded-box bg-base-200 px-3 py-2 text-xs text-base-content/70">
+    The AI sees your table and column names, row counts, column descriptions, relationships, 🎨 style and 📝 notes{% if send_rows %}, and {{ sample_rows }} sample rows per table{% else %} — no data rows{% endif %}.
+    {% if dashboard_model %}Model: <span class="font-mono">{{ dashboard_model }}</span>.{% endif %}
+  </p>
+
+  {% if not turns and not job %}
+  <div class="rounded-box border border-dashed border-base-300 p-4 text-sm text-base-content/70">
+    {% if has_page %}
+    <p class="font-medium text-base-content">Say what to change.</p>
+    <p class="mt-1">e.g. “Make the bars green”, “Add a Year filter”, “Put the cards in one row”.</p>
+    {% else %}
+    <p class="font-medium text-base-content">Describe the dashboard you want.</p>
+    <p class="mt-1">e.g. “Monthly sales with a Region filter, cards for total sales and invoices, and the top 10 customers.” Then fine-tune it in plain words.</p>
+    {% if ideas %}
+    <p class="mt-3 text-xs">Ideas from your columns:</p>
+    <div class="mt-1 flex flex-wrap gap-1">
+      {% for idea in ideas %}
+      <button type="button" class="btn btn-soft btn-primary btn-xs h-auto py-1 text-left font-normal" data-idea="{{ idea }}"
+        onclick="const box = document.getElementById('dash-ai-request'); box.value = this.dataset.idea; box.focus();"
+        title="Put this in the request box. Change it if you like, then click Make it.">{{ idea }}</button>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% for turn in turns %}
+  <section class="space-y-1" aria-label="Request {{ forloop.counter }}">
+    <div class="chat chat-end">
+      <div class="chat-bubble chat-bubble-primary whitespace-pre-line text-sm{% if turn.undone %} opacity-60{% endif %}">{{ turn.request }}</div>
+    </div>
+    <div class="chat chat-start">
+      <div class="chat-header text-xs text-base-content/60">✨ AI{% if turn.undone %} · <span class="badge badge-ghost badge-xs" title="↶ Undo took this change back">undone</span>{% endif %}</div>
+      <div class="chat-bubble whitespace-pre-line text-sm {% if turn.kind == 'problem' %}chat-bubble-error{% elif turn.kind == 'question' %}chat-bubble-info{% else %}bg-base-100 text-base-content{% endif %}{% if turn.undone %} line-through opacity-60{% endif %}"
+        {% if turn.kind == 'problem' %}role="alert"{% endif %}>{{ turn.note }}</div>
+    </div>
+  </section>
+  {% endfor %}
+
+  {% if job %}
+  <section class="space-y-1" aria-label="Working">
+    <div class="chat chat-end"><div class="chat-bubble chat-bubble-primary whitespace-pre-line text-sm">{{ job.request }}</div></div>
+    <div class="chat chat-start">
+      <div class="chat-header text-xs text-base-content/60">✨ AI</div>
+      <div class="chat-bubble bg-base-100 text-sm text-base-content" role="status"
+        x-data="{ s: {{ seconds }} }" x-init="setInterval(() => s++, 1000)">
+        <span class="loading loading-dots loading-xs"></span>
+        Working… <span class="font-mono" x-text="Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')">{{ seconds }}s</span>
+        <p class="mt-1 text-xs text-base-content/60">A new page can take 1 to 3 minutes; a small change is quicker.</p>
+        <button type="button" class="btn btn-ghost btn-xs mt-1" hx-post="{{ cancel_url }}" hx-target="#dash-ai-chat" hx-swap="outerHTML"
+          title="Stop waiting. The AI's answer is dropped and the dashboard stays as it is.">Cancel</button>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if problem %}
+  <div role="alert" class="alert alert-soft alert-error text-sm">{{ problem }}</div>
+  {% endif %}
+  {% if warnings %}
+  <div role="alert" class="alert alert-soft alert-warning text-xs">
+    <span>This page tries to load things from the internet, which are blocked inside the dashboard: {{ warnings|join:", " }}. Ask the AI to keep everything in the page.</span>
+  </div>
+  {% endif %}
+
+  <form class="card card-border bg-base-100" hx-post="{{ ask_url }}" hx-target="#dash-ai-chat" hx-swap="outerHTML"
+    x-data="{ busy: false }" @htmx:before-request="busy = true" @htmx:after-request="busy = false">
+    <div class="card-body gap-2 p-3">
+      <label for="dash-ai-request" class="sr-only">What the dashboard should show, or what to change</label>
+      <textarea id="dash-ai-request" name="request" rows="3" maxlength="{{ max_request }}" class="textarea w-full"
+        placeholder="{% if has_page %}What should change? e.g. Make the bars green{% else %}What should the dashboard show?{% endif %}"
+        title="Say it in plain words. Enter sends; Shift+Enter starts a new line."
+        @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); if (!busy) $el.form.requestSubmit() }"
+        {% if job or not ai_settings %}disabled{% endif %}>{{ text }}</textarea>
+      <label class="label cursor-pointer gap-2 text-xs" title="Sends the first {{ sample_rows }} rows of each table to the AI company, so the AI knows what the values look like (e.g. region names). Off: the AI sees only names and types.">
+        <input type="checkbox" name="send_rows" value="1" class="checkbox checkbox-xs" {% if send_rows %}checked{% endif %}>
+        Send {{ sample_rows }} sample rows per table
+      </label>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <button type="button" class="btn btn-ghost btn-sm" hx-post="{{ undo_url }}" hx-target="#dash-ai-chat" hx-swap="outerHTML"
+          {% if not can_undo %}disabled{% endif %}
+          title="{% if can_undo %}Take the last change back ({{ undo_left }} step{{ undo_left|pluralize }} left){% else %}Nothing to undo yet{% endif %}">↶ Undo</button>
+        <button class="btn btn-primary btn-sm" :disabled="busy" {% if job or not ai_settings %}disabled{% endif %}
+          title="{% if not ai_settings %}Set up the AI first: ⚙ Settings{% else %}Send to the AI{% endif %}">{% if has_page %}Change it{% else %}Make it{% endif %}</button>
+      </div>
+    </div>
+  </form>
+
+  {% comment %}The Save box sits under the chat, not in it: the checks every 2 seconds must not wipe a
+  name being typed. It is redrawn (out of band) after Ask, Undo, Cancel and when the AI is done.{% endcomment %}
+  {% if not whole_page %}{% if not polling or not job %}{% include "findata/partials/dashboard_ai_save.html" with oob=True %}{% endif %}{% endif %}
+</div>

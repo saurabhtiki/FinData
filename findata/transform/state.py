@@ -293,9 +293,10 @@ class TransformStore(DataStore):
             return self._ai_candidate
 
     def choose_ai_model(
-        self, model: str, allowed: tuple[str, ...], candidate_id: str
+        self, model: str, allowed: tuple[str, ...], candidate_id: str, dashboard_model: str = ""
     ) -> AiSettings:
-        """Save the tested settings with the picked model (if its provider is still allowed)."""
+        """Save the tested settings with the picked model (if its provider is still allowed).
+        dashboard_model: the model that makes dashboards (Phase 29); "" = the same model."""
         with self.lock:
             candidate = self.ai_candidate
             if candidate is not None and candidate.candidate_id != candidate_id:
@@ -313,7 +314,10 @@ class TransformStore(DataStore):
                 raise AiFailed("This provider is switched off here. Pick another one.")
             if model not in candidate.models:
                 raise AiFailed("Pick a model from the list.")
+            if dashboard_model and dashboard_model not in candidate.models:
+                raise AiFailed("Pick the model for dashboards from the list.")
             candidate.settings.model = model
+            candidate.settings.dashboard_model = "" if dashboard_model == model else dashboard_model
             self.ai_settings, self._ai_candidate = candidate.settings, None
             return self.ai_settings
 

@@ -356,20 +356,9 @@ def workspace_dashboard_query(request, pk: int, dashboard_pk: int):
     {"name", "values", "page"} → {"result": {"columns", "rows", "total", "offset"}} or
     {"error": "…"} (status 400)."""
     dashboard = _own_dashboard(request, pk, dashboard_pk)
-    try:
-        try:
-            asked = json.loads(request.body or b"{}")
-        except ValueError as error:
-            raise dashboards.DashboardProblem("The question was not valid JSON.") from error
-        if not isinstance(asked, dict):
-            raise dashboards.DashboardProblem("The question was not valid JSON.")
-        query = dashboards.linked_query(dashboard.queries, asked.get("name"))
-        store = ask.chat_store(request, dashboard.workspace)
-        result = dashboards.run_linked(store, query, asked.get("values"), asked.get("page"))
-    except (ask.AskProblem, dashboards.DashboardProblem) as error:
-        logger.info("Linked query of dashboard %s refused: %s", dashboard.pk, error)
-        return JsonResponse({"error": str(error)}, status=400)
-    return JsonResponse({"result": result})
+    return linked_answer(
+        request, dashboard.workspace, dashboard.queries, f"dashboard {dashboard.pk}"
+    )
 
 
 @require_POST
@@ -379,26 +368,72 @@ def workspace_dashboard_csv(request, pk: int, dashboard_pk: int):
     Asked for by the open page like a query ({"name", "values"}); a problem comes back as
     {"error"} (status 400), so the dashboard can show it and keeps its filters."""
     dashboard = _own_dashboard(request, pk, dashboard_pk)
+    return linked_csv(request, dashboard.workspace, dashboard.queries, f"dashboard {dashboard.pk}")
+
+
+def _asked(request) -> dict:
     try:
-        try:
-            asked = json.loads(request.body or b"{}")
-        except ValueError as error:
-            raise dashboards.DashboardProblem("The question was not valid JSON.") from error
-        if not isinstance(asked, dict):
-            raise dashboards.DashboardProblem("The question was not valid JSON.")
-        query = dashboards.linked_query(dashboard.queries, asked.get("name"))
-        store = ask.chat_store(request, dashboard.workspace)
+        asked = json.loads(request.body or b"{}")
+    except ValueError as error:
+        raise dashboards.DashboardProblem("The question was not valid JSON.") from error
+    if not isinstance(asked, dict):
+        raise dashboards.DashboardProblem("The question was not valid JSON.")
+    return asked
+
+
+def linked_answer(request, workspace: Workspace, queries: list[dict], label: str):
+    """A linked query's page as JSON, from the given saved queries (a dashboard's, or a
+    draft's in Make with AI)."""
+    try:
+        asked = _asked(request)
+        query = dashboards.linked_query(queries, asked.get("name"))
+        store = ask.chat_store(request, workspace)
+        result = dashboards.run_linked(store, query, asked.get("values"), asked.get("page"))
+    except (ask.AskProblem, dashboards.DashboardProblem) as error:
+        logger.info("Linked query of %s refused: %s", label, error)
+        return JsonResponse({"error": str(error)}, status=400)
+    return JsonResponse({"result": result})
+
+
+def linked_csv(request, workspace: Workspace, queries: list[dict], label: str):
+    try:
+        asked = _asked(request)
+        query = dashboards.linked_query(queries, asked.get("name"))
+        store = ask.chat_store(request, workspace)
         content, kept, total = dashboards.linked_csv(store, query, asked.get("values"))
     except (ask.AskProblem, dashboards.DashboardProblem) as error:
-        logger.info("Linked CSV of dashboard %s refused: %s", dashboard.pk, error)
+        logger.info("Linked CSV of %s refused: %s", label, error)
         return JsonResponse({"error": str(error)}, status=400)
     name = _file_name(query["name"])
     if kept < total:  # cut (Q2): the file name says so
         logger.info("Linked CSV %s cut at %s of %s rows", query["name"], kept, total)
         name += f"-first-{kept}-of-{total}"
-    logger.info("Linked CSV %s of dashboard %s: %s rows", query["name"], dashboard.pk, kept)
+    logger.info("Linked CSV %s of %s: %s rows", query["name"], label, kept)
     response = HttpResponse(content, content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="{name}.csv"'
+    return response
+
+
+def page_info(workspace: Workspace, store, name: str) -> dict:
+    """window.FINDATA_INFO: names, version, time, and the house style's logo (Phase 29: the
+    AI in the app is told to show it from here, so the logo is never sent to the AI)."""
+    info = {
+        "dashboard": name,
+        "workspace": workspace.name,
+        "version": getattr(store, "ask_version", ""),
+        "refreshed": timezone.localtime().replace(microsecond=0).isoformat(),
+    }
+    logo = dashboard_style.logo_data_url(workspace.dashboard_style or {})
+    if logo:
+        info["logo"] = logo
+    return info
+
+
+def framed(content: str) -> HttpResponse:
+    """The page inside the safety box (Q3)."""
+    response = HttpResponse(content, content_type="text/html; charset=utf-8")
+    response["Content-Security-Policy"] = FRAME_POLICY
+    response["Cache-Control"] = "no-store"
     return response
 
 
@@ -411,12 +446,7 @@ def _page(request, dashboard: Dashboard, offline: bool = False) -> str:
     if offline:
         pages, more = dashboards.snapshot_linked(store, dashboard.queries)
         notes += more
-    info = {
-        "dashboard": dashboard.name,
-        "workspace": dashboard.workspace.name,
-        "version": getattr(store, "ask_version", ""),
-        "refreshed": timezone.localtime().replace(microsecond=0).isoformat(),
-    }
+    info = page_info(dashboard.workspace, store, dashboard.name)
     logger.info("Dashboard %s refreshed: %s queries, %s notes", dashboard.pk, len(data), len(notes))
     return dashboards.render(dashboard.html, data, notes, info, pages)
 
@@ -434,10 +464,7 @@ def workspace_dashboard_frame(request, pk: int, dashboard_pk: int):
         content = render(
             request, "findata/partials/dashboard_problem.html", {"problem": str(error)}
         ).content.decode()
-    response = HttpResponse(content, content_type="text/html; charset=utf-8")
-    response["Content-Security-Policy"] = FRAME_POLICY
-    response["Cache-Control"] = "no-store"
-    return response
+    return framed(content)
 
 
 @require_GET

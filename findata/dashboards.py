@@ -505,6 +505,25 @@ NOTES_SCRIPT = """document.addEventListener("DOMContentLoaded", function () {
 });"""
 
 
+# Script errors of the page (Phase 29): told to the FinData page around the frame, which shows
+# them under ✨ Make with AI's preview with 🔧 Ask AI to fix (the open dashboard ignores them).
+ERRORS_SCRIPT = """(function () {
+  if (window.parent === window) return;
+  var told = 0;
+  function tell(message) {
+    if (told++ >= 5) return;
+    window.parent.postMessage({findata: "error", message: String(message).slice(0, 500)}, "*");
+  }
+  window.addEventListener("error", function (event) {
+    tell(event.message || "Script error");  // no line number: FinData's own scripts come first
+  });
+  window.addEventListener("unhandledrejection", function (event) {
+    var reason = event.reason;
+    tell("Unhandled: " + (reason && reason.message ? reason.message : reason));
+  });
+})();"""
+
+
 # FINDATA.query and FINDATA.downloadCsv (Phase 27). The frame has no network, so it asks the
 # FinData page around it by message; that page checks the message came from its own frame and
 # asks the server. In the offline snapshot (FINDATA_OFFLINE) query gives the saved first page.
@@ -556,6 +575,7 @@ def render(text: str, data: dict, notes: list[str], info: dict, offline=None) ->
     snapshot (snapshot_linked)."""
     added = (
         '<meta charset="utf-8">\n'
+        f"<script>{ERRORS_SCRIPT}</script>\n"
         f"<script>{_chart_js()}</script>\n"
         f"<script>window.FINDATA = {_script_json(data)};\n"
         f"window.FINDATA_INFO = {_script_json(info)};\n"
@@ -584,10 +604,9 @@ def _outside_code(pattern: re.Pattern, text: str) -> int | None:
 # ---------- the kit (Option 2) ----------
 
 
-def kit_zip(store, workspace, company: str = "") -> bytes:
-    """schema.md, sample/<table>.csv (or <table>.FAKE.csv), README-for-your-AI.md (with the
-    workspace's house style), a working example-dashboard.html made from the workspace's own
-    first table, and the logo when the style has one."""
+def kit_context(store, workspace, company: str = "") -> tuple[dict, dict, dict]:
+    """What the kit's README and schema are made from (also the rules the AI in the app gets,
+    Phase 29): (context, {table: frame}, {sample path: frame}). Raises DashboardProblem."""
     with store.lock:
         tables = {name: table.frame for name, table in store.result.items()}
     if not tables:
@@ -623,6 +642,15 @@ def kit_zip(store, workspace, company: str = "") -> bytes:
         "big": big,
         "style": dashboard_style.rules(style, company),
     }
+    return context, tables, samples
+
+
+def kit_zip(store, workspace, company: str = "") -> bytes:
+    """schema.md, sample/<table>.csv (or <table>.FAKE.csv), README-for-your-AI.md (with the
+    workspace's house style), a working example-dashboard.html made from the workspace's own
+    first table, and the logo when the style has one."""
+    context, tables, samples = kit_context(store, workspace, company)
+    style = getattr(workspace, "dashboard_style", None) or {}
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as kit:
         kit.writestr("schema.md", render_to_string("findata/dashboard_kit/schema.md", context))

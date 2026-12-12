@@ -4,6 +4,7 @@ from . import (
     api_views,
     ask_views,
     browse_views,
+    dashboard_ai_views,
     dashboard_views,
     db_views,
     edit_views,
@@ -83,6 +84,56 @@ urlpatterns = [
         "workspaces/<int:pk>/dashboards/upload/",
         dashboard_views.workspace_dashboard_upload,
         name="workspace_dashboard_upload",
+    ),
+    path(
+        "workspaces/<int:pk>/dashboards/ai/new/",
+        dashboard_ai_views.dashboard_ai_new,
+        name="dashboard_ai_new",
+    ),
+    path(
+        "workspaces/<int:pk>/dashboards/ai/<str:draft_id>/",
+        dashboard_ai_views.dashboard_ai_page,
+        name="dashboard_ai_page",
+    ),
+    path(
+        "workspaces/<int:pk>/dashboards/ai/<str:draft_id>/ask/",
+        dashboard_ai_views.dashboard_ai_ask,
+        name="dashboard_ai_ask",
+    ),
+    path(
+        "workspaces/<int:pk>/dashboards/ai/<str:draft_id>/status/",
+        dashboard_ai_views.dashboard_ai_status,
+        name="dashboard_ai_status",
+    ),
+    path(
+        "workspaces/<int:pk>/dashboards/ai/<str:draft_id>/cancel/",
+        dashboard_ai_views.dashboard_ai_cancel,
+        name="dashboard_ai_cancel",
+    ),
+    path(
+        "workspaces/<int:pk>/dashboards/ai/<str:draft_id>/undo/",
+        dashboard_ai_views.dashboard_ai_undo,
+        name="dashboard_ai_undo",
+    ),
+    path(
+        "workspaces/<int:pk>/dashboards/ai/<str:draft_id>/save/",
+        dashboard_ai_views.dashboard_ai_save,
+        name="dashboard_ai_save",
+    ),
+    path(
+        "workspaces/<int:pk>/dashboards/ai/<str:draft_id>/frame/",
+        dashboard_ai_views.dashboard_ai_frame,
+        name="dashboard_ai_frame",
+    ),
+    path(
+        "workspaces/<int:pk>/dashboards/ai/<str:draft_id>/query/",
+        dashboard_ai_views.dashboard_ai_query,
+        name="dashboard_ai_query",
+    ),
+    path(
+        "workspaces/<int:pk>/dashboards/ai/<str:draft_id>/csv/",
+        dashboard_ai_views.dashboard_ai_csv,
+        name="dashboard_ai_csv",
     ),
     path(
         "workspaces/<int:pk>/dashboards/<int:dashboard_pk>/",

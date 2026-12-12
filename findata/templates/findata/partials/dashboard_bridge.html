@@ -1,0 +1,41 @@
+{% comment %}Linked queries (Phase 27), for the frame with id frame_id (the open page, and the
+preview of ✨ Make with AI). The frame has no network, so it asks this page by
+message. Only messages from our own frame are answered; the server runs only the dashboard's
+saved linked queries, with the values bound as parameters. Each reply carries the frame's own
+token, so after 🔄 Refresh a late answer for the old page is dropped.{% endcomment %}
+<span id="{{ frame_id }}-token" class="hidden">{% csrf_token %}</span>
+<script>
+  (function () {
+    const frame = document.getElementById("{{ frame_id }}");
+    const csrf = document.querySelector("#{{ frame_id }}-token [name=csrfmiddlewaretoken]").value;
+    const urls = { query: "{{ query_url|escapejs }}", csv: "{{ csv_url|escapejs }}" };
+    const ask = (url, body) => fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+      body: JSON.stringify(body),
+    });
+    window.addEventListener("message", async (event) => {
+      const asked = event.data;
+      // a sandboxed frame has no origin of its own ("null")
+      if (event.source !== frame.contentWindow || event.origin !== "null" || !asked || !urls[asked.findata]) return;
+      const reply = (answer) => frame.contentWindow.postMessage({ findataReply: true, id: asked.id, token: asked.token, ...answer }, "*");
+      try {
+        const response = await ask(urls[asked.findata], { name: asked.name, values: asked.values, page: asked.page });
+        if (asked.findata === "csv" && response.ok) {
+          const name = (response.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(await response.blob());
+          link.download = name ? name[1] : "rows.csv";
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+          reply({ result: { downloaded: link.download } });
+          return;
+        }
+        const answer = await response.json();
+        reply(answer.error ? { error: answer.error } : { result: answer.result });
+      } catch (error) {
+        reply({ error: "FinData could not be reached, or your sign-in ran out. Reload the page and try again." });
+      }
+    });
+  })();
+</script>
