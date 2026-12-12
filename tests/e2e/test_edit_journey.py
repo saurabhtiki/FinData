@@ -28,8 +28,14 @@ def test_edit_a_cell_delete_ticked_review_and_confirm(acme_page, site, tmp_path)
     expect(page.get_by_text("1 change not saved")).to_be_visible()
     expect(body.locator("tr", has_text="Cash").locator(".badge")).to_have_text("edited")
 
-    # Tick Capital and delete it
+    # Tick Capital: one ticked row offers the Edit form, not "Set a column"
     body.locator("tr", has_text="Capital").locator("input[name=row_tick]").check()
+    expect(page.get_by_role("button", name="Set a column…")).to_be_hidden()
+    page.get_by_role("button", name="Edit row…").click()
+    expect(form.locator("input[name=c_account_name]")).to_have_value("Capital")
+    form.get_by_role("button", name="Cancel").click()
+
+    # ...and delete it
     page.once("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Delete ticked").click()
     expect(page.get_by_text("2 changes not saved")).to_be_visible()

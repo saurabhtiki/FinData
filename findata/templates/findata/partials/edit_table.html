@@ -18,7 +18,12 @@
     <template x-if="ticked.length">
       <div class="flex flex-wrap items-center gap-2 rounded-box bg-base-100 px-2 py-1 shadow-sm">
         <span class="text-sm font-medium" x-text="(all ? '{{ table.page.paginator.count|intcomma }}' : ticked.length) + ' ticked'"></span>
-        <button type="button" class="btn btn-xs" title="Give one column the same value in every ticked row" @click="$refs.setDialog.showModal()">Set a column…</button>
+        <button type="button" class="btn btn-xs btn-primary btn-soft" x-show="ticked.length === 1 && !all" title="Open this row in a form and change any of its values"
+                @click="const box = [...$root.querySelectorAll('input[name=row_tick]')].find(tick => tick.value === ticked[0]);
+                        if (!box || !box.dataset.editUrl) { alert('This row is marked to delete. Press Undo edit on it first to change it.'); return; }
+                        htmx.ajax('GET', box.dataset.editUrl, {target: '#findata-row-form-body', swap: 'innerHTML'});
+                        document.getElementById('findata-row-form').showModal()">Edit row…</button>
+        <button type="button" class="btn btn-xs" x-show="ticked.length > 1 || all" title="Give one column the same value in every ticked row" @click="$refs.setDialog.showModal()">Set a column…</button>
         <form method="post" action="{% url 'findata:edit_delete' dataset.id %}" @submit="if (!confirm('Mark ' + (all ? '{{ table.page.paginator.count }}' : ticked.length) + ' row(s) to delete? They go only when you save your edits.')) $event.preventDefault()">
           {% csrf_token %}
           <input type="hidden" name="back" value="{{ back }}">

@@ -210,6 +210,8 @@ def test_data_page_edit_switch_shows_ticks_and_buttons(acme, chart):
     assert "row_tick" not in plain and "Edit rows" in plain
     page = data_page(acme, chart).content.decode()
     assert 'name="row_tick"' in page and "+ Add row" in page and "Set a column" in page
+    # one ticked row opens the row form: each tick box carries its Edit form link
+    assert "Edit row…" in page and 'data-edit-url="/findata/' in page
 
 
 def test_edit_form_changes_one_cell_and_the_row_shows_edited(acme, chart):
