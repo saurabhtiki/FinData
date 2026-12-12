@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 32 done (approvals on ticked errors / flags: hooks APPROVAL_ROUTE + REQUEST_APPROVAL, `findata/approvals.py`; `docs/plan.md`).
+Phase 33 done (tasks for periodic reports: hooks TASK_PEOPLE + MAKE_TASK + UPDATE_TASK, `findata/tasks.py`, `manage.py findata_daily`; `docs/plan.md`).

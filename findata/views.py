@@ -16,7 +16,7 @@ from django_datatable.datatable import CHOICE, DATE, NUMBER, Column, RowsTable, 
 
 from findata.core import conf as core_conf
 
-from . import api_source, conf, db_source, definition, naming
+from . import api_source, conf, db_source, definition, naming, tasks
 from . import company as companies
 from .models import Dataset, DatasetColumn, DbConnection
 from .sample import SampleRejected, guess_from_file
@@ -298,6 +298,7 @@ def delete(request, pk: int):
         messages.error(request, message)
         return redirect("findata:datasets")
     with transaction.atomic():
+        tasks.cancel_all(dataset)  # its open tasks in the host go too, once this commits
         forget_dataset(dataset)
         drop_table(TableState.of(dataset))
         dataset.delete()

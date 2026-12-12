@@ -15,6 +15,9 @@ FINDATA = {
     "NOTIFY": None,                                # optional: event dict -> None (new errors, upload saved / undone)
     "APPROVAL_ROUTE": None,                        # optional: request -> {"flow": [...]} or {"people": [...]}
     "REQUEST_APPROVAL": None,                      # optional: request, dict -> link (approvals on errors / flags)
+    "TASK_PEOPLE": None,                           # optional: request -> [("12", "Ravi"), ...] (task owners)
+    "MAKE_TASK": None,                             # optional: dict -> task id (a task per expected date)
+    "UPDATE_TASK": None,                           # optional: id, action, **data -> None / "by_hand"
     "UPLOAD_DIR": None,                            # optional; files wait here until confirm (default: temp folder)
     # Database servers as a source (SQLite files always work). Off by default.
     "ALLOW_DB_CONNECT": False,                     # True = staff may save PostgreSQL / MySQL servers
@@ -77,3 +80,9 @@ Example host: CoinErp's `apps/findata_link` (bell, email, Telegram); the demo em
 approval**: a reason, then the host's flow (or people picked from `APPROVAL_ROUTE`). The host calls
 `findata.approvals.record_decision(...)` when the request ends. Approved findings leave the counts until
 their row changes, the row breaks again, or the rule's check changes. See `findata/approvals.py`.
+
+**Tasks for periodic reports (Phase 33).** On a report's Dates page an admin switches **Tasks** on (owner,
+show before, due after). With `MAKE_TASK` / `UPDATE_TASK` set, the host gets one task per expected as-of
+date, closed by the upload that brings that date and opened again if it is undone. Without them, Tasks
+means a daily late notice through `NOTIFY`. Run `manage.py findata_daily` every morning (CoinErp
+schedules it). See `findata/tasks.py`.

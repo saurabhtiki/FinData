@@ -1,0 +1,66 @@
+{% comment %}
+The Tasks box of the Dates page (Phase 33). With a host that makes tasks (CoinErp): one task per
+expected date, owner + show before + due after. Standalone: a daily late notice, due after only.
+Needs: task_settings, tasks_making, task_people, task_has_plan, next_task, open_tasks, can_edit.
+{% endcomment %}
+{% with s=task_settings %}
+{% if can_edit %}
+  <details class="dropdown dropdown-end">
+    <summary class="btn btn-sm {% if s.on %}btn-primary btn-soft{% endif %}"
+             title="{% if tasks_making %}Make a task for each expected date, closed by the upload that brings it{% else %}Send a notice each morning listing expected dates whose data is late{% endif %}">
+      {% if tasks_making %}Tasks: {% if s.on %}{{ s.owner_name }}{% else %}off{% endif %}{% else %}Late notices: {% if s.on %}on{% else %}off{% endif %}{% endif %} ▾
+    </summary>
+    <form method="post" action="{% url 'findata:dates_tasks' dataset.id %}"
+          class="dropdown-content z-10 mt-2 w-[min(26rem,90vw)] space-y-3 rounded-box border border-base-300 bg-base-100 p-4 shadow-lg"
+          x-data="{ on: {{ s.on|yesno:'true,false' }} }">
+      {% csrf_token %}
+      {% if notify_missing %}
+        <p class="text-sm text-warning">No message channel is set up (FINDATA "NOTIFY"), so late notices can't be sent yet.</p>
+      {% endif %}
+      {% if not task_has_plan %}
+        <p class="text-sm text-warning">Set the expected dates first (not "Any date"): {% if tasks_making %}tasks{% else %}late notices{% endif %} follow them.</p>
+      {% endif %}
+      <label class="flex items-center gap-2 text-sm font-medium"
+             title="{% if tasks_making %}On: a task appears for each expected date. Off: open tasks are cancelled.{% else %}On: each morning a notice lists expected dates past their due date with no data.{% endif %}">
+        <input type="checkbox" name="on" class="toggle toggle-primary toggle-sm" x-model="on" {% if not task_has_plan %}disabled{% endif %}>
+        {% if tasks_making %}Make tasks{% else %}Send late notices{% endif %}
+      </label>
+      <div class="space-y-3" x-show="on" x-cloak>
+        {% if tasks_making %}
+          <label class="form-control block">
+            <span class="label-text text-sm">Owner</span>
+            <select name="owner" class="select select-sm w-full" :required="on"
+                    title="Who gets the tasks. Changing it moves the open tasks to the new person.">
+              <option value="">Pick a person…</option>
+              {% for person_id, name in task_people %}<option value="{{ person_id }}" {% if person_id == s.owner %}selected{% endif %}>{{ name }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="form-control block">
+            <span class="label-text text-sm">Show before (days)</span>
+            <input type="number" name="show_before" min="0" max="60" value="{{ s.show_before }}" class="input input-sm w-24"
+                   title="How many days before the as-of date the task appears, so the owner can plan. Example: 3 → the 5th's task appears on the 2nd.">
+          </label>
+        {% endif %}
+        <label class="form-control block">
+          <span class="label-text text-sm">Due after (days)</span>
+          <input type="number" name="due_after" min="0" max="60" value="{{ s.due_after }}" class="input input-sm w-24"
+                 title="Days after the as-of date the data is due. 0 = due on the as-of date itself.">
+        </label>
+        {% if next_task %}
+          <p class="text-xs text-base-content/70">Next:
+            as of {{ next_task.as_of|date:"d-m-Y" }}{% if tasks_making %}, appears {{ next_task.shows|date:"d-m-Y" }}{% endif %}, due {{ next_task.due|date:"d-m-Y" }}{% if tasks_making %} (the task app may move a due date that falls on a holiday){% endif %}.
+            Saved values are used: save to see new ones.</p>
+        {% endif %}
+      </div>
+      <div class="flex items-center justify-between gap-2">
+        {% if tasks_making and open_tasks %}<span class="text-xs text-base-content/60" title="Tasks made by FinData that are still open">{{ open_tasks }} open task{{ open_tasks|pluralize }}</span>{% else %}<span></span>{% endif %}
+        <button class="btn btn-sm btn-primary" title="Save the task settings">Save</button>
+      </div>
+    </form>
+  </details>
+{% elif s.on %}
+  <span class="text-sm text-base-content/70" title="Set by your administrator">
+    {% if tasks_making %}Tasks: {{ s.owner_name }}{% else %}Late notices: on{% endif %}
+  </span>
+{% endif %}
+{% endwith %}

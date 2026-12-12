@@ -39,7 +39,7 @@ from psycopg import sql
 from findata.core.loading import FILE_ROW, UploadRejected, load_file, preview_file, quote_name
 from findata.core.store import DataStore
 
-from . import conf, notify, values
+from . import conf, notify, tasks, values
 from .models import ROW_ID, Dataset, DatasetColumn, Upload
 from .rules.engine import run_after_change
 from .schema_builder import (
@@ -1170,6 +1170,7 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
     _remove_file(upload)
     logger.info("Upload %s into %s confirmed by %s", upload.id, plan.dataset.name, user)
     notify.upload_saved(upload)
+    tasks.refresh(plan.dataset, upload.user)  # close the task of each date it brought
     run_after_change(plan.dataset, upload)
 
 
@@ -1318,6 +1319,7 @@ def undo(upload: Upload, user: str) -> None:
         ) from error
     logger.info("Upload %s of %s undone by %s", upload.id, dataset.name, user)
     notify.upload_undone(upload)
+    tasks.refresh(dataset)  # a date left with no data opens its task again
     run_after_change(dataset, upload)
 
 
@@ -1464,6 +1466,7 @@ def remove_dates(dataset: Dataset, days: list[date], user: str) -> Upload:
             [problem(f"{which} can't be removed: other data still uses these rows.")]
         ) from error
     logger.info("%s (%s rows) from %s by %s", name, rows, dataset.name, user)
+    tasks.refresh(dataset)
     run_after_change(dataset, upload)
     return upload
 

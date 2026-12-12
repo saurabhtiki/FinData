@@ -20,11 +20,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .company import _hook
-from .models import Rule, RuleRun, Upload
+from .models import Dataset, Rule, RuleRun, Upload
 
 logger = logging.getLogger(__name__)
 
 ERRORS_FOUND, UPLOAD_SAVED, UPLOAD_UNDONE = "errors_found", "upload_saved", "upload_undone"
+LATE_REPORT, TASK_PROBLEM = "late_report", "task_problem"  # Phase 33: no upload behind them
 
 
 def _never_fails(build):
@@ -146,3 +147,39 @@ def errors_found(upload: Upload, runs: list[RuleRun]) -> None:
         # a linked dataset's rules can be the ones that broke: name that dataset
         event.update(dataset=dataset.name, dataset_id=dataset_id, counts=counts)
         _send(event)
+
+
+def _dataset_event(kind: str, dataset: Dataset, title: str, message: str, path: str) -> dict:
+    """An event from the daily job: no upload and nobody who made a change."""
+    return {
+        "kind": kind,
+        "company": dataset.company_key,
+        "dataset": dataset.name,
+        "dataset_id": dataset.pk,
+        "upload_id": None,
+        "by": "",
+        "title": title,
+        "message": message,
+        "link": link(dataset.company_key, path),
+        "counts": {},
+    }
+
+
+SHOWN_DATES = 20
+
+
+@_never_fails
+def late_report(dataset: Dataset, days: list) -> None:
+    """Standalone daily notice: dates past their due date with no data, e.g. 'Missing: 30-11-2026'."""
+    shown = ", ".join(f"{day:%d-%m-%Y}" for day in days[:SHOWN_DATES])
+    more = f" and {len(days) - SHOWN_DATES} more" if len(days) > SHOWN_DATES else ""
+    title = f"{dataset.name}: late, {_plural(len(days), 'date')} missing"
+    path = reverse("findata:dates", args=[dataset.pk])
+    _send(_dataset_event(LATE_REPORT, dataset, title, f"Missing: {shown}{more}.", path))
+
+
+@_never_fails
+def task_problem(dataset: Dataset, text: str) -> None:
+    """The daily job could not make a task, e.g. the owner can't receive tasks any more."""
+    path = reverse("findata:dates", args=[dataset.pk])
+    _send(_dataset_event(TASK_PROBLEM, dataset, f"{dataset.name}: {text}", text, path))

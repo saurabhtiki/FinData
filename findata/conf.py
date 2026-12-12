@@ -10,6 +10,9 @@ FINDATA = {
     "NOTIFY": "myapp.hooks.notify",                  # event dict -> None (see findata/notify.py)
     "APPROVAL_ROUTE": "myapp.hooks.approval_route",  # request -> {"flow": [...]} / {"people": [...]}
     "REQUEST_APPROVAL": "myapp.hooks.request_approval",  # request, dict -> link (findata/approvals.py)
+    "TASK_PEOPLE": "myapp.hooks.task_people",        # request -> [("12", "Ravi"), ...]
+    "MAKE_TASK": "myapp.hooks.make_task",            # dict -> task id (findata/tasks.py)
+    "UPDATE_TASK": "myapp.hooks.update_task",        # task id, action, **data -> None / "by_hand"
     "ALLOW_DB_CONNECT": True,
     "DB_ALLOWED_HOSTS": ["192.168.1.20"],
 }
@@ -40,6 +43,11 @@ DEFAULTS = {
     # REQUEST_APPROVAL there are no tick boxes and no "Send for approval" button.
     "APPROVAL_ROUTE": None,
     "REQUEST_APPROVAL": None,
+    # Optional: a host task per expected date of a periodic report (findata/tasks.py). Without
+    # MAKE_TASK / UPDATE_TASK, "Tasks" on a report means a daily late notice through NOTIFY.
+    "TASK_PEOPLE": None,
+    "MAKE_TASK": None,
+    "UPDATE_TASK": None,
     # Folder for uploaded files between "upload" and "confirm". None = the system temp folder.
     "UPLOAD_DIR": None,
     # Folder for saved Transform workspaces (one DuckDB file per version). None = workspaces off.

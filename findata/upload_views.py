@@ -4,7 +4,7 @@ import calendar
 import io
 import json
 import logging
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from django.contrib import messages
@@ -28,7 +28,7 @@ from findata.core import conf as core_conf
 from findata.core.databases import KINDS
 from findata.transform.screens import odd_block, sheet_blocks
 
-from . import api_source, browse, conf, db_source, mapping, periods
+from . import api_source, browse, conf, db_source, mapping, periods, tasks
 from . import company as companies
 from . import upload as uploads
 from .browse_views import FILTER_TYPES, YES_NO, page_context
@@ -1011,10 +1011,79 @@ def dates(request, pk: int):
         "missing_count": len(missing),
         "schedule_json": dataset.schedule,
         "today": today.isoformat(),
+        **_tasks_context(request, dataset, today),
     }
     return table_response(
         request, table, "findata/dates.html", "findata/partials/dates_table.html", context
     )
+
+
+def _tasks_context(request, dataset: Dataset, today: date) -> dict:
+    """The Tasks box of the Dates page: settings, who may own the tasks, the next task."""
+    settings = tasks.settings_of(dataset)
+    making = tasks.tasks_on()
+    next_task = None
+    if tasks.has_plan(dataset):
+        ahead = periods.expected_dates(dataset.schedule, today, today + timedelta(days=400))
+        if ahead:
+            day = ahead[0]
+            next_task = {
+                "as_of": day,
+                "shows": day - timedelta(days=settings["show_before"]),
+                "due": day + timedelta(days=settings["due_after"]),
+            }
+    can_edit = companies.can_edit_definitions(request)
+    return {
+        "task_settings": settings,
+        "tasks_making": making,
+        "task_people": (tasks.people(request) or []) if making and can_edit else [],
+        "notify_missing": not making and conf.get("NOTIFY") is None,
+        "task_has_plan": tasks.has_plan(dataset),
+        "next_task": next_task,
+        "open_tasks": dataset.due_tasks.filter(state="open").count() if making else 0,
+    }
+
+
+@require_POST
+@company_required(edit=True)
+def task_settings(request, pk: int):
+    """Admins switch tasks on / off for a periodic report and pick the owner and the days."""
+    dataset = _own_dataset(request, pk)
+    if not dataset.is_snapshot:
+        logger.warning("Task settings refused: %s is not a periodic report", dataset.name)
+        raise Http404("Only periodic reports have As-of dates.")
+    choices = tasks.people(request) if tasks.tasks_on() else []  # None: the host's list failed
+    settings, problems = tasks.clean_settings(request.POST, dataset, choices, tasks.current_day())
+    if problems:
+        logger.warning("Task settings refused for %s: %s", dataset.name, problems)
+        for problem in problems:
+            messages.error(request, problem)
+        return redirect("findata:dates", dataset.id)
+    Dataset.objects.filter(pk=dataset.pk).update(task_settings=settings)
+    dataset.task_settings = settings
+    try:  # straight away, so a refused owner shows here, not only in tomorrow's notice
+        task_problems = tasks.sync(dataset)
+    except Exception:
+        logger.exception("Tasks of %s could not be updated after a settings change", dataset.name)
+        task_problems = [
+            "The tasks could not be updated now. FinData tries again tomorrow morning."
+        ]
+    for problem in task_problems:
+        logger.warning("Tasks of %s: %s", dataset.name, problem)
+        messages.error(request, problem)
+    if not settings["on"]:
+        text = "Tasks are off" if tasks.tasks_on() else "Late notices are off"
+        messages.success(request, f"{dataset.name}: {text}.")
+    elif tasks.tasks_on():
+        messages.success(
+            request,
+            f"{dataset.name}: tasks go to {settings['owner_name']}, shown "
+            f"{settings['show_before']} day(s) before each date, due {settings['due_after']} "
+            "day(s) after it.",
+        )
+    else:
+        messages.success(request, f"{dataset.name}: a late notice goes out each morning.")
+    return redirect("findata:dates", dataset.id)
 
 
 @require_POST
@@ -1039,6 +1108,8 @@ def how_often(request, pk: int):
             messages.error(request, problem)
     else:
         Dataset.objects.filter(pk=dataset.pk).update(schedule=schedule)
+        dataset.schedule = schedule
+        tasks.refresh(dataset)  # dates no longer expected: their open tasks are cancelled
         messages.success(request, f"{dataset.name} is now expected: {periods.describe(schedule)}.")
     return redirect("findata:dates", dataset.id)
 

@@ -29,6 +29,10 @@ class Dataset(models.Model):
     # e.g. {"type": "weekly", "every": 2, "weekdays": [0, 3], "start": "2026-01-05"}.
     # {} = any date. Shape and meaning: periods.py.
     schedule = models.JSONField(default=dict, blank=True)
+    # Periodic reports: a host task per expected date (findata/tasks.py), e.g.
+    # {"on": true, "owner": "12", "owner_name": "Ravi", "show_before": 3, "due_after": 0,
+    #  "since": "2026-12-12"}. {} = never set up.
+    task_settings = models.JSONField(default=dict, blank=True)
     # File header -> column name ("" = skip), so next month's file maps itself.
     remembered_mapping = models.JSONField(default=dict, blank=True)
     # The last database read, for "Pull again": {"kind": "server", "connection": 3,
@@ -628,3 +632,35 @@ class Dashboard(models.Model):
 
     def __str__(self):
         return f"{self.workspace.name} · {self.name}"
+
+
+class DueTask(models.Model):
+    """One host task for one expected As-of date of a periodic report (Phase 33).
+    Example: Trial balance, as of 31-12-2026, due 31-12-2026, the host's task "57", open."""
+
+    OPEN, DONE, CANCELLED, BY_HAND = "open", "done", "cancelled", "by_hand"
+    STATE_CHOICES = [
+        (OPEN, "Open"),
+        (DONE, "Done by FinData"),  # the upload closed it: an undo opens it again
+        (CANCELLED, "Cancelled"),
+        (BY_HAND, "Closed by a person"),  # finished in the host: FinData leaves it alone
+    ]
+
+    company_key = models.CharField(max_length=40, db_index=True)
+    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="due_tasks")
+    as_of = models.DateField()
+    due_date = models.DateField()
+    owner = models.CharField(max_length=150, blank=True, default="")  # the host's person id
+    task_ref = models.CharField(max_length=100)  # the host's task id
+    state = models.CharField(max_length=10, choices=STATE_CHOICES, default=OPEN)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["dataset", "as_of"]
+        constraints = [
+            models.UniqueConstraint(fields=["dataset", "as_of"], name="findata_one_task_per_date")
+        ]
+
+    def __str__(self):
+        return f"{self.dataset.name} · {self.as_of:%d-%m-%Y} ({self.state})"

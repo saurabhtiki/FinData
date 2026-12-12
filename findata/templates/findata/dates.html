@@ -33,6 +33,7 @@
   {% else %}
     <span class="text-sm text-base-content/70" title="Set by your administrator">Expected: {{ dataset.schedule_text }}</span>
   {% endif %}
+  {% include "findata/partials/dates_tasks.html" %}
 </div>
 
 {% if missing_in_year %}

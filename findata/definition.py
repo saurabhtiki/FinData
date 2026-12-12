@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from django.db import transaction
 from django.utils import timezone
 
-from . import naming, periods
+from . import naming, periods, tasks
 from .models import ROW_ID, Dataset, DatasetColumn
 from .schema_builder import TableState, apply_changes
 
@@ -329,6 +329,7 @@ def save(company_key: str, checked: Checked, dataset: Dataset | None = None) -> 
         Dataset.objects.filter(pk=dataset.pk).update(schedule=clean["schedule"])
         dataset.schedule = clean["schedule"]
         logger.info("Saved expected dates of %s for %s", dataset.name, company_key)
+        tasks.refresh(dataset)  # dates no longer expected: their open tasks are cancelled
         return dataset
     with transaction.atomic():
         before = TableState.of(dataset) if dataset is not None else None
@@ -367,4 +368,5 @@ def save(company_key: str, checked: Checked, dataset: Dataset | None = None) -> 
             column.save()
         apply_changes(dataset, before)
     logger.info("Saved definition %s (%s) for %s", dataset.name, dataset.table_name, company_key)
+    tasks.refresh(dataset)
     return dataset

@@ -66,6 +66,9 @@ FINDATA = {
     "NOTIFY": "myapp.hooks.notify",  # optional: event -> None, new errors / upload saved / undone (findata/notify.py)
     "APPROVAL_ROUTE": "myapp.hooks.approval_route",  # optional: request -> flow steps or people to pick
     "REQUEST_APPROVAL": "myapp.hooks.request_approval",  # optional: request, dict -> link (findata/approvals.py)
+    "TASK_PEOPLE": "myapp.hooks.task_people",  # optional: request -> people who may own report tasks
+    "MAKE_TASK": "myapp.hooks.make_task",  # optional: dict -> task id (findata/tasks.py)
+    "UPDATE_TASK": "myapp.hooks.update_task",  # optional: id, action, **data -> None / "by_hand"
     "WORKSPACE_DIR": BASE_DIR / "data" / "workspaces",  # saved Transform workspaces (one folder per company)
 }
 TRANSFORM_DATA = {
@@ -108,8 +111,8 @@ TRANSFORM_DATA = {
 30. Filter company data before loading (`plan-phase-30.md`; done): **＋ Filter rows** under each ticked company dataset (is one of / is not one of / from – to / contains / empty, relative dates), run as a `WHERE` in Postgres so only matching rows are read; the row limit counts filtered rows; filters are kept in the recipe and run again on ⟳ Update data. The "is one of" list shows each value's rows, and "≈ N rows will load" counts as you type.
 
 31. Link with CoinErp (`plan-phase-31.md`; done): FinData runs inside CoinErp with one login; CoinErp companies and roles via hooks; a `NOTIFY` hook sends new errors / upload saved / upload undone as CoinErp messages (bell, email, Telegram). Standalone stays the `demo/` project.
-32. Approvals on selected errors / flags (`plan.md`; done): tick open findings → Send for approval with a reason → the host's approval flow (hooks `APPROVAL_ROUTE`, `REQUEST_APPROVAL`; result back through `findata.approvals.record_decision`). Approved = out of the counts until the row changes, breaks again, or the rule's check changes. Tabs Open · Waiting · Approved · Cleared.
-33. Tasks, incl. late periodic reports (later, optional).
+32. Approvals on selected errors / flags (`plan-phase-32.md`; done): tick open findings → Send for approval with a reason → the host's approval flow (hooks `APPROVAL_ROUTE`, `REQUEST_APPROVAL`; result back through `findata.approvals.record_decision`). Approved = out of the counts until the row changes, breaks again, or the rule's check changes. Tabs Open · Waiting · Approved · Cleared.
+33. Tasks for periodic reports (`plan.md`; done): a report with a date plan makes one host task per expected as-of date (shown N days before, due N days after), closed by the upload that brings that date, reopened on undo; standalone sends a daily late notice instead.
 
 On hold: one recipe → several datasets.
 
