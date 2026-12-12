@@ -21,7 +21,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 
-from .. import conf
+from .. import conf, notify
 from ..models import Dataset, Finding, Rule, RuleRun, Upload
 from . import frames, sources
 from .sources import ROW_KEY, RuleError
@@ -297,6 +297,7 @@ def run_after_change(dataset: Dataset, upload: Upload) -> list[RuleRun]:
         return []
     if runs:
         logger.info("Upload %s of %s re-ran %s rule(s)", upload.pk, dataset.name, len(runs))
+        notify.errors_found(upload, runs)  # host hook: new errors only, after commit
     return runs
 
 

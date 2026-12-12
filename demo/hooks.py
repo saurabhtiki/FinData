@@ -16,3 +16,27 @@ def list_companies(request):
 
 def can_edit_definitions(request):
     return True  # demo: everyone may define datasets
+
+
+def set_company(request, key):
+    """Switch the picker to this company, e.g. from a message's link. False if unknown."""
+    if key not in COMPANIES:
+        return False
+    request.session[SESSION_KEY] = key
+    return True
+
+
+def notify(event):
+    """Standalone example: email FinData's events to settings.ADMINS (the console in development).
+    A real host picks the people itself, e.g. CoinErp sends bell / email / Telegram."""
+    import logging
+
+    from django.conf import settings
+    from django.core.mail import mail_admins
+
+    if not settings.ADMINS:
+        logging.getLogger(__name__).info("FinData event not emailed (no ADMINS): %s", event["title"])
+        return
+    company = COMPANIES.get(event["company"], event["company"])
+    site = getattr(settings, "SITE_URL", "http://localhost:8000").rstrip("/")  # the link is a path
+    mail_admins(f"{company} · {event['title']}", f"{event['message']}\n\nOpen: {site}{event['link']}")

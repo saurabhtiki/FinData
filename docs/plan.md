@@ -1,94 +1,115 @@
-# Phase 30 plan: Filter company data before loading
+# Phase 31 plan: Link FinData with CoinErp (login, companies, permissions, notifications)
 
-**Status: done** (step 1: 37 tests in `tests/test_company_filters.py`; step 2: 31 in
-`tests/test_company_filters_step2.py` + browser test `tests/e2e/test_company_filters_journey.py`).
-Phase 29 plan: `docs/plan-phase-29.md`.
+**Status: done** (FinData: 14 tests in `tests/test_notify.py`; CoinErp: 20 in `apps/findata_link/tests/`,
+run on PostgreSQL with `--ds=config.settings.test_postgres`). Phase 30 plan: `docs/plan-phase-30.md`.
 
-Build notes (step 2): relative dates are ops `last` (values `["12", "months"]`, boxes `:number` / `:unit`)
-and `this_fy`; `company_data.date_span(name, item, today)` turns them into dates on every read
-(`FY_START_MONTH` = 4). Optional host hooks `filter_values` (top `MAX_VALUES` = 200, NULL and "" both
-"(empty)", search any case) and `count`, served by `transform_data:company_values` (JSON) and
-`company_count` (HTML, `?dataset=`; the count line has its own `hx-target="this"`, else it inherits the
-form's). A host without them: values typed one per line, no count.
-
-Build notes (step 1): the filters are `company_data.read_filters` (form → `[{"column", "op", "values"}]`),
-`OPS` / `OPS_BY_KIND` (date columns: from – to, empty; yes/no: is one of, empty), `filter_words` / `filters_text`.
-The host's `datasets()` gives each dataset's `columns` (that turns ＋ Filter rows on) and `read(..., filters=…)`
-builds the WHERE in `transform_company._filter_where` (values parsed by `values`, sent as parameters; `contains`
-escapes % and _; "is not one of" keeps blank rows unless (empty) is listed; a date-and-time column's "to" date
-counts the whole day in the site's time zone). `rules.sources.where_of` joins it with the As-of dates for both the
-count and the read. Typed values in step 1: one per line; (empty) already works when typed.
+Build notes: the event has no company name (FinData doesn't know it); CoinErp adds it to the title
+("Acme Ltd · Sales: 3 new errors"). The link page is `/findata/open/` (not `?company=` on the home page).
+CoinErp core got `COMPANY_CODE_CHECKS` (core.masters), `extra_head` / `main_width` / `before_content`
+blocks in its base template, and a login-required middleware for `/findata/` and `/transform/`.
 
 ## The idea
-In a workspace, **🏢 Company data**: tick *Sales*, click **＋ Filter rows**, pick
-*Region is one of North, West*, then Load. Only those rows leave Postgres (a `WHERE` in the
-database), not all 3 million rows to be filtered later in Transform. Faster, less memory, and
-big datasets that are refused today ("more than 5,00,000 rows") can load once filtered.
+FinData runs **inside CoinErp** as one more app: same website, same login, same users. CoinErp's
+companies are FinData's companies, and CoinErp roles decide who may open it. When new errors appear
+or an upload is saved, the right people get a CoinErp message (bell, email, Telegram).
 
-## Why (what happens today)
-- `transform_company.read()` → `rules.sources._read_rows()` reads **every row** of the dataset
-  (only "Dates to bring" adds a `WHERE`), and `_checked_count()` refuses on the **whole** dataset's rows.
-- "Advanced: write your own SELECT" (`transform_company.query()`) also copies each whole dataset
-  into DuckDB first, then runs the SELECT there. It is not faster.
+FinData itself never mentions CoinErp. It only calls **hooks** (settings that point at a host
+function). Without CoinErp (the `demo/` project), the same FinData works alone.
+
+Example: Ravi logs into CoinErp, opens **FinData** from the menu, picks ACME, and uploads Sales.
+3 rows break "Cash below 0". Ravi and Amit (FinData admin of ACME) get one message:
+*"ACME · Sales: 3 new errors (Cash below 0: 3)"*, with a **View errors** link.
+
+## Later phases (agreed, not in this one)
+- **32** Approvals on selected errors / flags (tick findings → Send for approval with a reason →
+  CoinErp approval flow; approved = out of the counts, reopened if the row changes; rejected stays open
+  with the remark; many in one request; button hidden without the hook).
+- **33** Tasks (e.g. "Upload April sales by 5th"), including "periodic report is late". Optional.
 
 ## What we agreed (grill-me)
-- **Q1 Where**: under each ticked dataset (next to "Table name") a **＋ Filter rows** link; each line is
-  `[Column ▾] [condition ▾] [values]`.
-- **Q2 Conditions**: **is one of**, **is not one of**, **from – to** (numbers, dates; one end may be blank),
-  **contains** (text), **is empty / is not empty**.
-- **Q3** All lines must match (AND). OR on one column = "is one of". At most 5 lines per dataset.
-- **Q4 Values**: for is one of / is not one of, a searchable list of the column's real values with counts
-  (the 200 most common, e.g. "North (12,400)"); a value not listed can still be typed.
-- **Q5 Kept in the recipe**: the filters are saved in the table's source; ⟳ Update data and recipe runs
-  apply them again. Label `company: Sales (2 filters)`, hover shows them in words.
-- **Q6 Limit counts filtered rows**: the row limit (DB_MAX_ROWS) checks rows *after* the filters.
-  Too many → "Sales has 2,10,000 rows with these filters, more than 1,00,000. Add a filter."
-- **Q7 Live count**: "≈ 21,200 rows will load" under the filters, updated as they change.
-- **Q8** Works together with "Dates to bring" (both apply).
-- **Q9** No editing filters after loading: load again under the same name to change them.
-- **Q10** The SELECT box stays as it is; add a tip "For big datasets, use ＋ Filter rows first: it's faster."
-- **Q11 Relative dates**: a date column also offers **in the last [N] [days / months / years]** and
-  **this financial year** (April–March), worked out again on every ⟳ Update data.
-- **Q12** contains ignores case; is one of is exact.
-- **Q13** The value list includes **(empty)**.
-- **Q14 Filter column gone later**: ⟳ Update data stops: "Sales: the filter on Region can't run, that
-  column is gone. Load Sales again with new filters." Never quietly brings all rows.
-- **Q15** "Pick the dataset to use as X" (replacing a missing recipe table): no filters, none carried over.
-- **Q16** Ask AI and the Dashboards AI get one line per filtered table:
-  *"Sales holds only rows where Region is one of North, West."*
+- **Q1** Three phases: 31 link + notifications, 32 approvals on errors/flags, 33 tasks.
+- **Q2** FinData gets general hooks only. CoinErp gets one small linking app, `apps/findata_link/`.
+- **Q3** A company picker in FinData's top bar lists only companies where the user's CoinErp role
+  gives FinData access. Remembered in the session; with one company it is picked by itself.
+- **Q4** Company key = CoinErp code in lower case, other characters → `_` (`ACME` → `acme`,
+  `GLX-IN` → `glx_in`). A code is **locked** in CoinErp once that company has FinData data.
+- **Q5** FinData is registered in CoinErp's registry. A role with app *FinData* = open + upload;
+  FinData *app admin* of the company = define datasets; no role = not in the menu, "no access".
+- **Q6** In CoinErp, FinData is switched on **only when the database is PostgreSQL**. CoinErp's own
+  SQLite tests stay as they are; the link tests run on Postgres.
+- **Q7** Notify on: **new errors** after a data change, **upload saved**, **upload undone**.
+  Not flags (too noisy). "Report is late" moves to Phase 33.
+- **Q8** CoinErp takes **FinData's colours** (teal buttons, blue, amber, softer corners) for the whole
+  app; its dark mode stays, re-tinted to match. FinData pages use CoinErp's page frame (`BASE_TEMPLATE`).
+- **Q9** Standalone = the `demo/` project. Default for notifications: send nothing; the demo shows a
+  simple email hook. No user / company screens inside FinData.
+- **Q15** New errors → the person who made the change + the company's FinData admins.
+  Upload saved / undone → FinData admins only.
+- **Q16** One message per change (not per row), **new** errors only, counts per rule.
+- **Q17** CoinErp's usual channels: bell + email + Telegram, each person's own choice respected.
+- **Q18** The link opens FinData on **that company** (picker switched) and that dataset's Errors & flags.
+  Lost access → "You no longer have access to ACME in FinData."
+- **Q19** Screen edits that bring new errors notify too (never as "upload saved").
+- **Q20** Sent after the save, in CoinErp's background queue (django-q2). A failed send never undoes
+  the upload; it is logged in CoinErp's notification log.
 
 ## How (build notes)
-- Filters are kept as data, never as SQL text: `[{"column": "Region", "op": "in", "values": ["North", "West"]}]`
-  in the source (`company_data.source_of(..., filters=...)`), column by its label.
-- The host maps labels → stored columns (`_labels`), and builds the `WHERE` with
-  `psycopg.sql.Identifier` + `%s` parameters (no typed value ever goes into the SQL text).
-  `_read_rows` gets an optional extra `WHERE` beside `days`; the count uses the same `WHERE`.
-- New optional host hooks (like `query`): `filter_values(request, name, column, search)` and
-  `count(request, name, dates, filters)`. A host without them → no value list / no live count; typing still works.
-- Checked on the server too: known column, known condition, condition fits the column type, ≤ 5 lines,
-  values parse as the column's type (plain message per line, e.g. "Amount: “abc” is not a number.").
 
-## Steps (one commit each)
-- **Step 1**: ＋ Filter rows lines (typed values), all conditions except relative dates, `WHERE` in Postgres,
-  limit after filtering (Q6), saved in the recipe and re-run on ⟳ Update data, label + hover, Q14 message,
-  Q16 AI line.
-- **Step 2**: searchable value list with counts and (empty), live row count, relative dates (Q11),
-  SELECT-box tip, docs (`project.md`, user guide), browser test, `/code-review` fixes.
+### A. FinData (this repo)
+1. **New hook `NOTIFY`** in `findata/conf.py` (default `None` = nothing sent). FinData calls
+   `notify(event)` with one plain dict and lets the host pick the people:
+   ```python
+   {"kind": "errors_found",          # or "upload_saved", "upload_undone"
+    "company": "acme", "company_name": "ACME Ltd",
+    "dataset": "Sales", "by": "ravi",  # username who made the change
+    "title": "ACME · Sales: 3 new errors",
+    "message": "Cash below 0: 3",
+    "link": "/findata/?company=acme&next=/findata/12/rules/",  # path inside the site
+    "counts": {"Cash below 0": 3}}
+   ```
+   New module `findata/notify.py`: builds the event, calls the hook **after the database transaction
+   commits** (`transaction.on_commit`), logs and swallows hook errors (the save must never fail).
+2. **Where it is called**:
+   - `rules/engine.run_after_change()`: sum `RuleRun.opened` of **error** rules → `errors_found`
+     (skipped when 0). Covers uploads, screen edits, undo and date removal.
+   - `upload.confirm()` → `upload_saved` (not for mode "Screen edits").
+   - `upload.undo()` → `upload_undone`.
+3. **Open on a company from a link**: `?company=acme&next=…` on FinData's home switches the company
+   through a new optional hook **`SET_COMPANY`** (request, key → bool). Refused → the "no longer have
+   access" page. `next` must be a FinData path (no outside redirects).
+4. **Demo**: `demo/hooks.py` gets `notify()` that emails the event to `settings.ADMINS`
+   (console email backend in development).
+5. Docs: `docs/project.md` settings block and roadmap; README "Running inside another app" note.
+
+### B. CoinErp (other repo: `C:\Users\ittik\OneDrive\Documents\AI\CoinErp`)
+1. Add `findata` as a dependency (from GitHub, like django-datatable) and to `INSTALLED_APPS`
+   **only when the database is PostgreSQL**; `path("findata/", include("findata.urls"))` the same way.
+2. New app **`apps/findata_link/`** (the only place that knows both apps):
+   - `hooks.py`: `current_company`, `list_companies`, `set_company`, `can_edit_definitions`,
+     `can_upload`, `notify`, all using `core.access.services` (roles for app code `findata`).
+   - `company_key(company)`: `ACME` → `acme`.
+   - `notify(event)`: picks the people (Q15), queues one `core.notifications.services.notify()` per
+     person through django-q2, with the link.
+   - Registry entry (menu "FinData", app admin permission) in its `AppConfig.ready()`.
+   - Code lock (Q4): a check on `Company` save that refuses a code change when schema `co_<key>`
+     has FinData datasets, with the message "ACME already has FinData data, so its code can't change."
+3. **Top-bar company picker** for FinData pages inside CoinErp's frame.
+4. **Theme**: replace `erp-light` in `frontend/source.css` with FinData's colours and corners,
+   re-tint `erp-dark`; add the `@source` lines for FinData's templates and `.py` files; rebuild CSS.
+   Check the frame loads htmx 2, Alpine 3, DaisyUI 5 and django-datatable's files.
+5. CoinErp rules note: FinData's own models don't extend `BaseModel` (it's an outside add-on);
+   written in CoinErp's docs as an approved exception. Access goes through the hooks above.
 
 ## Tests
-- Each condition gives the right rows (text, number, date, empty); AND of several lines; with "Dates to bring".
-- Only the filtered rows are read from Postgres (query has the `WHERE`; a 600,000-row dataset filtered to
-  50,000 loads; filtered still too big → the "Add a filter" message).
-- Bad input refused with a plain message: unknown column, wrong condition for the type, "abc" as a number, 6 lines.
-  A value like `x' OR 1=1 --` is just a value (no rows, no error).
-- Recipe: filters saved; ⟳ Update data brings new matching rows only; column gone → Q14 message, nothing loaded.
-- Relative dates move with today's date; financial year April–March.
-- Value list: top 200 with counts, (empty), search; live count matches what Load brings.
-- Another company's dataset → refused; "use as X" picker has no filters.
-- Ask AI / Dashboards AI prompt has the filter line.
-- Browser test: tick Sales, filter Region is one of North, see the count, Load, ⟳ Update data.
-- Whole existing suite still passes.
+- FinData (`tests/test_notify.py`): event built right for each kind; only new **error** counts;
+  nothing for 0 new errors or for flags; screen edits don't send `upload_saved`; hook not set = nothing
+  called; a hook that raises doesn't break the upload; sent only after commit; `?company=` switch,
+  refusal page and unsafe `next` blocked.
+- CoinErp (`apps/findata_link/tests/`, run on Postgres): company key rule; companies listed by role;
+  no role = no access; app admin = can define; who gets each message; code lock; theme builds.
+- Browser test: log in to CoinErp → FinData → pick company → upload with a broken row → bell shows
+  the message → link opens Errors & flags on that company.
 
 ## Not in this phase
-Changing filters after loading; OR between lines; filters on a linked dataset's column
-(e.g. Sales where the Customer's city is Pune); running the SELECT box inside Postgres.
+Approvals (32), tasks and late reports (33), flags in messages, notifications for Transform
+workspace rules (⟳ Update data on workspace tables: those findings aren't saved or tracked as "new").

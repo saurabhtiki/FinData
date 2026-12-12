@@ -89,3 +89,19 @@ def can_edit_definitions(request) -> bool:
 def can_upload(request) -> bool:
     hook = _hook("CAN_UPLOAD")
     return True if hook is None else bool(hook(request))
+
+
+def switch_company(request, company_key: str) -> bool:
+    """Make this company the current one, through the host's SET_COMPANY hook. True when the
+    user now works on it (also when it already was the current one)."""
+    current = current_company(request)
+    if current is not None and current.key == company_key:
+        return True
+    hook = _hook("SET_COMPANY")
+    if hook is None:
+        logger.info("No SET_COMPANY hook: can't switch %s to %s", request.user, company_key)
+        return False
+    if not hook(request, company_key):
+        logger.warning("%s may not switch to company %s", request.user, company_key)
+        return False
+    return True

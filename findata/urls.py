@@ -19,6 +19,7 @@ app_name = "findata"
 
 urlpatterns = [
     path("", views.datasets, name="datasets"),
+    path("open/", views.open_company, name="open"),
     path("new/", views.new_dataset, name="new"),
     path("new/blank/", views.new_blank, name="new_blank"),
     path("new/sample/", views.new_from_sample, name="new_sample"),

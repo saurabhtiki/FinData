@@ -15,3 +15,6 @@ TRANSFORM_DATA = {
 
 # Saved workspaces: tests that need them give a temporary folder (tmp_path).
 FINDATA = {**FINDATA, "WORKSPACE_DIR": None}
+
+# Messages: tests that need them set their own hook.
+FINDATA = {**FINDATA, "NOTIFY": None}

@@ -3,11 +3,13 @@ blank Excel template."""
 
 import logging
 from functools import wraps
+from urllib.parse import urlsplit
 
 from django.contrib import messages
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import Resolver404, resolve, reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from django_datatable.datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_response
@@ -84,6 +86,50 @@ def company_required(edit: bool = False, upload: bool = False):
 def _own_dataset(request, pk: int) -> Dataset:
     """A dataset of the current company only (another company's id gives "not found")."""
     return get_object_or_404(Dataset, pk=pk, company_key=request.findata_company.key)
+
+
+# ---------- open on a company (links in messages) ----------
+
+
+def _findata_page(wanted: str) -> bool:
+    """True if `wanted` is a path on this site that lands on a FinData page (no host, no ../)."""
+    parts = urlsplit(wanted)
+    if parts.scheme or parts.netloc or ".." in parts.path or not parts.path.startswith("/"):
+        return False
+    try:
+        return resolve(parts.path).namespace == "findata"
+    except Resolver404:
+        return False
+
+
+@require_GET
+def open_company(request):
+    """/findata/open/?company=acme&next=/findata/12/rules/: switch to that company (host's
+    SET_COMPANY hook, which must check the user may use it), then go to `next`, a FinData page
+    only. Used by the links in messages. A switch is said on the page, so it is never silent."""
+    key = request.GET.get("company", "")
+    wanted = request.GET.get("next", "")
+    if not _findata_page(wanted):
+        if wanted:
+            logger.warning("Refused next=%r on findata open", wanted)
+        wanted = reverse("findata:datasets")
+    before = companies.current_company(request)
+    if not companies.COMPANY_KEY.fullmatch(key) or not companies.switch_company(request, key):
+        logger.warning("%s refused on findata open for company %r", request.user, key)
+        return _page(
+            request,
+            "findata/message.html",
+            {
+                "title": "No access",
+                "text": f"You no longer have access to {key.upper() or 'this company'} in "
+                "FinData. Ask your administrator if you still need it.",
+            },
+            status=403,
+        )
+    if before is None or before.key != key:
+        now = companies.current_company(request)
+        messages.info(request, f"Now working on {now.name if now else key.upper()}.")
+    return redirect(wanted)
 
 
 # ---------- list ----------

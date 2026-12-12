@@ -6,6 +6,8 @@ FINDATA = {
     "LIST_COMPANIES": "myapp.hooks.my_companies",    # request -> [("acme", "ACME Ltd"), ...]
     "CAN_EDIT_DEFINITIONS": "myapp.hooks.can_edit",  # request -> bool
     "CAN_UPLOAD": "myapp.hooks.can_upload",          # request -> bool
+    "SET_COMPANY": "myapp.hooks.set_company",        # request, "acme" -> bool (switched?)
+    "NOTIFY": "myapp.hooks.notify",                  # event dict -> None (see findata/notify.py)
     "ALLOW_DB_CONNECT": True,
     "DB_ALLOWED_HOSTS": ["192.168.1.20"],
 }
@@ -25,6 +27,13 @@ DEFAULTS = {
     "CAN_EDIT_DEFINITIONS": None,
     # Optional: who may upload and undo. None = everyone who can work on the company.
     "CAN_UPLOAD": None,
+    # Optional: switch the user to another company, e.g. from a message's link
+    # (/findata/open/?company=acme&next=...). Returns False if the user may not work on it.
+    # None = the link only opens FinData if that company is already the current one.
+    "SET_COMPANY": None,
+    # Optional: told after new errors, a saved upload or an undo, to send messages.
+    # None = nothing is sent. The event is described in findata/notify.py.
+    "NOTIFY": None,
     # Folder for uploaded files between "upload" and "confirm". None = the system temp folder.
     "UPLOAD_DIR": None,
     # Folder for saved Transform workspaces (one DuckDB file per version). None = workspaces off.

@@ -43,7 +43,9 @@ PREVIEW = "findata/partials/rule_preview.html"
 
 
 def _user(request) -> str:
-    return getattr(request.user, "username", "") or ""
+    """The login name (get_username: also for hosts whose users log in with email, e.g. CoinErp)."""
+    user = getattr(request, "user", None)
+    return user.get_username() if user is not None and user.is_authenticated else ""
 
 
 def _own_rule(request, pk: int, rule_id: int) -> Rule:

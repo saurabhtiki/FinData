@@ -39,7 +39,7 @@ from psycopg import sql
 from findata.core.loading import FILE_ROW, UploadRejected, load_file, preview_file, quote_name
 from findata.core.store import DataStore
 
-from . import conf, values
+from . import conf, notify, values
 from .models import ROW_ID, Dataset, DatasetColumn, Upload
 from .rules.engine import run_after_change
 from .schema_builder import (
@@ -1169,6 +1169,7 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
         ) from error
     _remove_file(upload)
     logger.info("Upload %s into %s confirmed by %s", upload.id, plan.dataset.name, user)
+    notify.upload_saved(upload)
     run_after_change(plan.dataset, upload)
 
 
@@ -1316,6 +1317,7 @@ def undo(upload: Upload, user: str) -> None:
             ]
         ) from error
     logger.info("Upload %s of %s undone by %s", upload.id, dataset.name, user)
+    notify.upload_undone(upload)
     run_after_change(dataset, upload)
 
 

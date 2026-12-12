@@ -11,6 +11,8 @@ FINDATA = {
     "LIST_COMPANIES": "myapp.hooks.my_companies",  # optional, for "Copy from another company"
     "CAN_EDIT_DEFINITIONS": None,                  # optional; default = staff users
     "CAN_UPLOAD": None,                            # optional; default = everyone on the company
+    "SET_COMPANY": None,                           # optional: request, "acme" -> bool (message links switch company)
+    "NOTIFY": None,                                # optional: event dict -> None (new errors, upload saved / undone)
     "UPLOAD_DIR": None,                            # optional; files wait here until confirm (default: temp folder)
     # Database servers as a source (SQLite files always work). Off by default.
     "ALLOW_DB_CONNECT": False,                     # True = staff may save PostgreSQL / MySQL servers
@@ -63,3 +65,8 @@ Django creates a throw-away `test_<DB_NAME>` database, so the DB user needs CREA
 
 ## CSS
 After changing classes: `.\tools\build_css.ps1`.
+
+**Messages (Phase 31).** With `NOTIFY` set, FinData hands the host one event after new errors, a saved upload
+or an undo (fields in `findata/notify.py`), after the save commits; the host picks who hears about it.
+Its `link` (`/findata/open/?company=acme&next=…`) switches company through `SET_COMPANY`.
+Example host: CoinErp's `apps/findata_link` (bell, email, Telegram); the demo emails `ADMINS`.

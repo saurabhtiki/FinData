@@ -101,6 +101,8 @@ FINDATA = {
     "GET_COMPANY": "demo.hooks.current_company",
     "LIST_COMPANIES": "demo.hooks.list_companies",
     "CAN_EDIT_DEFINITIONS": "demo.hooks.can_edit_definitions",
+    "SET_COMPANY": "demo.hooks.set_company",
+    "NOTIFY": "demo.hooks.notify",  # emails events to ADMINS (console in development)
     "WORKSPACE_DIR": BASE_DIR / "data" / "workspaces",  # saved Transform work (data/ is ignored)
 }
 

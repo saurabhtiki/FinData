@@ -62,6 +62,8 @@ FINDATA = {
     "GET_COMPANY": "myapp.hooks.current_company",  # request -> ("acme", "ACME Ltd") or None
     "LIST_COMPANIES": "myapp.hooks.my_companies",  # optional: request -> [("acme", "ACME Ltd"), ...]
     "CAN_EDIT_DEFINITIONS": None,  # optional: request -> bool (default: staff users)
+    "SET_COMPANY": "myapp.hooks.set_company",  # optional: request, "acme" -> bool (links in messages)
+    "NOTIFY": "myapp.hooks.notify",  # optional: event -> None, new errors / upload saved / undone (findata/notify.py)
     "WORKSPACE_DIR": BASE_DIR / "data" / "workspaces",  # saved Transform workspaces (one folder per company)
 }
 TRANSFORM_DATA = {
@@ -101,7 +103,11 @@ TRANSFORM_DATA = {
 27. Dashboards follow-ups (`plan-phase-27.md`; done): upload limit 50 MB. **🎨 Dashboard style** per workspace (filter pane, theme, tables, numbers, "last updated", company name and logo, other rules) is written into the kit's README so every AI-made dashboard follows it. **Linked queries** for big tables (`mode="linked"`): the page asks `FINDATA.query(name, {year: 2025}, {offset, limit, sort})` for a page at a time, with the filters bound as `$values`. `FINDATA.downloadCsv` gives every matching row (up to 10,00,000). The frame still has no network: it asks through the open page. The kit says to use linked queries for tables of more than 50,000 rows. The offline snapshot keeps the first 100 rows.
 28. Workspace fixes (`plan-phase-28.md`; done): each workspace opens with **👁 View** (read-only, takes no edit lock; the name opens it) or **✏️ Edit** (people who may upload); **✏️ Switch to edit** on the View bar, and **Done editing** stays on the page in View. **Errors & flags** are django-datatable tables: All found rows (filter by kind, rule, table; search, CSV), Rules, and one rule's found rows with the row's own columns. A **Table name** box when loading (each file sheet, database table or query, web API, company dataset), e.g. `FILE – Sheet1` → `Sales`; a missing recipe table is suggested. Names can't be changed after loading.
 29. Dashboards step 3 (`plan-phase-29.md`; done): **✨ Make with AI** on the Dashboards page and **✨ Fine-tune** on every dashboard: chat on the left, live preview with real data on the right. The AI gets the kit's rules and schema (no rows unless "Send 5 sample rows per table" is ticked), works in the background (Working… / Cancel), sends only changes after the first page, and every page is checked like an upload (one retry). Draft in memory with ↶ Undo (20), 💾 Save / Save as new with a "changed meanwhile" warning, 🔧 Ask AI to fix for preview script errors, starter ideas from the columns, and an optional **Model for dashboards** in ⚙ Settings.
-30. Filter company data before loading (`plan.md`; done): **＋ Filter rows** under each ticked company dataset (is one of / is not one of / from – to / contains / empty, relative dates), run as a `WHERE` in Postgres so only matching rows are read; the row limit counts filtered rows; filters are kept in the recipe and run again on ⟳ Update data. The "is one of" list shows each value's rows, and "≈ N rows will load" counts as you type.
+30. Filter company data before loading (`plan-phase-30.md`; done): **＋ Filter rows** under each ticked company dataset (is one of / is not one of / from – to / contains / empty, relative dates), run as a `WHERE` in Postgres so only matching rows are read; the row limit counts filtered rows; filters are kept in the recipe and run again on ⟳ Update data. The "is one of" list shows each value's rows, and "≈ N rows will load" counts as you type.
+
+31. Link with CoinErp (`plan.md`; done): FinData runs inside CoinErp with one login; CoinErp companies and roles via hooks; a `NOTIFY` hook sends new errors / upload saved / upload undone as CoinErp messages (bell, email, Telegram). Standalone stays the `demo/` project.
+32. Approvals on selected errors / flags through CoinErp's approval flow (planned).
+33. Tasks, incl. late periodic reports (later, optional).
 
 On hold: one recipe → several datasets.
 
