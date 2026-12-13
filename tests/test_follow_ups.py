@@ -137,6 +137,14 @@ def test_mapping_and_template_leave_follow_ups_out(acme, report):
     assert b"Remarks" not in template_file.build_template(report)
 
 
+def test_preview_page_opens_on_a_report_with_follow_ups(acme, report):
+    upload, response = send(acme, report, DAY1, as_of="2026-12-12")
+    assert response.status_code == 302, response.content
+    page = acme.get(f"/findata/uploads/{upload.id}/")
+    assert page.status_code == 200
+    assert b"INV-7" in page.content and b"Remarks" not in page.content
+
+
 def test_reupload_keeps_values_on_a_keyed_report(acme, db):
     payload = copy.deepcopy(OUTSTANDING)
     payload.update(name="Keyed", has_row_id=False)
@@ -224,7 +232,8 @@ def test_a_rule_on_a_gone_column_is_skipped(acme, report):
 
 
 def test_people_see_and_save_only_their_own_rows_on_the_latest_date(acme, report):
-    ravi, priya = make_user("ravi"), make_user("priya")
+    ravi = make_user("ravi")
+    make_user("priya")  # a second person, who must not see Ravi's rows
     load(acme, report, DAY1, "2026-12-12")
     follow_ups.save_rule(report, [{"column": "Area", "op": "in", "values": ["Pune"]}],
                          (str(ravi.pk), "Ravi"), "boss")  # fmt: skip

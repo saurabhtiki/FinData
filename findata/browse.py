@@ -192,7 +192,7 @@ def preview_model(upload: Upload) -> type:
     plus _status, _changed (names) and _old (their old values). Kept per upload, so two
     previews of one dataset don't replace each other's model; only the newest few are kept."""
     dataset = upload.dataset
-    columns = list(dataset.columns.all())
+    columns = dataset.data_columns()  # follow-up columns (Remarks...) aren't in the preview table
     stamp = (dataset.updated_at, dataset.schema, len(columns), dataset.has_row_id)
     cached = _preview_models.get(upload.id)
     if cached and cached[0] == stamp:
