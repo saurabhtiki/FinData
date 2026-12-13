@@ -1,3 +1,4 @@
+from django.contrib.auth.decorators import login_not_required
 from django.http import JsonResponse
 from django.shortcuts import redirect
 from django.views.decorators.http import require_GET, require_POST
@@ -15,6 +16,7 @@ def pick_company(request):
     return redirect("findata:datasets")
 
 
+@login_not_required  # a pretend outside API: it checks its own key, not a login
 @require_GET
 def sample_ledgers(request):
     """A pretend ERP API for trying the API tab: GET /demo/api/ledgers/ (Rows at: data.ledgers)."""

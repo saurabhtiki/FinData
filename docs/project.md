@@ -73,6 +73,9 @@ FINDATA = {
     "FOLLOW_UP_MANAGER": "myapp.hooks.is_sales_head",  # optional: request -> bool (default: staff)
     "WORKSPACE_DIR": BASE_DIR / "data" / "workspaces",  # saved Transform workspaces (one folder per company)
 }
+# Standalone only (a host with its own login leaves these out):
+LOGIN_URL = "findata_auth:login"  # urls.py: path("accounts/", include("findata.auth_urls"))
+MIDDLEWARE += ["django.contrib.auth.middleware.LoginRequiredMiddleware"]  # every page needs a login
 TRANSFORM_DATA = {
     # ...
     "WORKSPACES": "findata.transform_workspaces",  # optional: saved workspaces with versions
@@ -115,7 +118,8 @@ TRANSFORM_DATA = {
 31. Link with CoinErp (`plan-phase-31.md`; done): FinData runs inside CoinErp with one login; CoinErp companies and roles via hooks; a `NOTIFY` hook sends new errors / upload saved / upload undone as CoinErp messages (bell, email, Telegram). Standalone stays the `demo/` project.
 32. Approvals on selected errors / flags (`plan-phase-32.md`; done): tick open findings → Send for approval with a reason → the host's approval flow (hooks `APPROVAL_ROUTE`, `REQUEST_APPROVAL`; result back through `findata.approvals.record_decision`). Approved = out of the counts until the row changes, breaks again, or the rule's check changes. Tabs Open · Waiting · Approved · Cleared.
 33. Tasks for periodic reports (`plan.md`; done): a report with a date plan makes one host task per expected as-of date (shown N days before, due N days after), closed by the upload that brings that date, reopened on undo; standalone sends a daily late notice instead.
-34. Follow-up columns on periodic reports (`plan.md`; done): e.g. Receivables + Remarks, Expected date, Expected amount, Status (pick-list), typed on screen and never touched by uploads. An automatic **Allotted to** column. Each new date's rows take the last date's values, matched on the **Match on** columns (look-alike rows in order; a changed count = blank + "Please re-check"). A person sees and saves (per row, at once, logged old → new) only their own rows on the latest date; managers (hook, default staff) see all and **Allot**: tick rows or all matching, or save the filter as a rule (top to bottom, first match wins; by-hand rows stay with their person). **My follow-ups** lists the reports. Undo warns of values typed since.
+34. Follow-up columns on periodic reports (`plan-phase-34.md`; done): e.g. Receivables + Remarks, Expected date, Expected amount, Status (pick-list), typed on screen and never touched by uploads. An automatic **Allotted to** column. Each new date's rows take the last date's values, matched on the **Match on** columns (look-alike rows in order; a changed count = blank + "Please re-check"). A person sees and saves (per row, at once, logged old → new) only their own rows on the latest date; managers (hook, default staff) see all and **Allot**: tick rows or all matching, or save the filter as a rule (top to bottom, first match wins; by-hand rows stay with their person). **My follow-ups** lists the reports. Undo warns of values typed since.
+35. Login for a standalone site (`plan.md`; done): optional FinData login / logout / change-my-password pages (`findata.auth_urls`). A standalone site switches them on with Django's `LoginRequiredMiddleware` + `LOGIN_URL = "findata_auth:login"`: every page needs a login, then goes back to the page asked for. Users are added in Django admin (`/admin/`; tick Staff for managers). The top bar shows the user's name with Change my password · Users (admin, staff only) · Log out. CoinErp keeps its own login and leaves these off.
 
 On hold: one recipe → several datasets. Reminders for follow-ups (expected date passed, no remark).
 

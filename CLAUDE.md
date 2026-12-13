@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 34 done (follow-up columns on periodic reports: carry-over, allot rules, per-row save; hooks FOLLOW_UP_PEOPLE + FOLLOW_UP_MANAGER; `findata/follow_ups.py`; `docs/plan.md`).
+Phase 35 done (optional login / logout / change-password pages `findata.auth_urls`; standalone turns on `LoginRequiredMiddleware`, users in Django admin; `docs/plan.md`).

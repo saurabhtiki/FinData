@@ -4,7 +4,16 @@ named test_<DB_NAME>, so the DB user needs the CREATEDB right."""
 from .development import *
 
 DEBUG = False
-MIDDLEWARE = [m for m in MIDDLEWARE if m != "whitenoise.middleware.WhiteNoiseMiddleware"]
+# Login is tested on its own (tests/test_login.py); other tests open pages without logging in.
+MIDDLEWARE = [
+    m
+    for m in MIDDLEWARE
+    if m
+    not in (
+        "whitenoise.middleware.WhiteNoiseMiddleware",
+        "django.contrib.auth.middleware.LoginRequiredMiddleware",
+    )
+]
 
 # Transform's own tests run it standalone (no company); company tests switch it on themselves.
 TRANSFORM_DATA = {

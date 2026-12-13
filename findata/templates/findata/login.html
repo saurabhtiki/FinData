@@ -1,0 +1,25 @@
+{% extends base_template %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+<div class="mx-auto mt-10 max-w-sm">
+  <div class="card border border-base-300 bg-base-100 shadow-sm">
+    <form method="post" class="card-body gap-4" novalidate>
+      {% csrf_token %}
+      <h1 class="card-title text-xl">Log in</h1>
+      {% if form.non_field_errors %}
+        <div role="alert" class="alert alert-error alert-soft"><span>That user name and password don't match. Please try again.</span></div>
+      {% endif %}
+      <fieldset class="fieldset">
+        <label class="fieldset-legend" for="id_username">User name</label>
+        <input id="id_username" name="username" class="input w-full" autocomplete="username" autofocus required
+               value="{{ form.username.value|default:'' }}" title="The user name your admin gave you">
+        <label class="fieldset-legend" for="id_password">Password</label>
+        <input id="id_password" name="password" type="password" class="input w-full" autocomplete="current-password" required>
+      </fieldset>
+      <input type="hidden" name="next" value="{{ next }}">
+      <button class="btn btn-primary w-full">Log in</button>
+      <p class="text-sm text-base-content/60">Forgot your password? Ask your admin to set a new one.</p>
+    </form>
+  </div>
+</div>
+{% endblock %}
