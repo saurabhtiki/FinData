@@ -8,6 +8,7 @@
     <p class="mt-1 max-w-2xl text-sm text-base-content/70">The tables of your financial database: what columns each one has, its key, and which other dataset it links to.</p>
   </div>
   <div class="flex flex-wrap gap-2">
+    <a href="{% url 'findata:follow_up_home' %}" class="btn" title="Reports where you type remarks, expected dates and amounts for your rows">My follow-ups</a>
     <a href="{% url 'findata:recent_uploads' %}" class="btn" title="Every upload into any dataset of {{ company.name }}, newest first">Recent uploads</a>
   {% if can_edit %}
     {% if servers_on %}<a href="{% url 'findata:connections' %}" class="btn" title="Database servers this company reads from (no passwords are saved)">Connections</a>{% endif %}

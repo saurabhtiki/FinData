@@ -1,0 +1,19 @@
+<h3 id="findata-fu-history-title" class="mb-1 text-lg font-semibold">Follow-up history</h3>
+<p class="mb-3 text-sm text-base-content/70">{{ key_text }}{% if match %} · rows with the same {{ match }} on every date{% endif %}</p>
+{% if events %}
+<ul class="timeline timeline-vertical timeline-compact">
+  {% for event in events %}
+  <li>
+    {% if not forloop.first %}<hr>{% endif %}
+    <div class="timeline-middle text-primary">●</div>
+    <div class="timeline-end mb-3">
+      <p class="text-xs text-base-content/60">{{ event.at|date:"d-m-Y H:i" }}{% if event.by %} · {{ event.by }}{% endif %} · as of {{ event.as_of|date:"d-m-Y" }}</p>
+      <p class="text-sm"><strong>{{ event.column }}</strong>: <span class="text-base-content/60 line-through">{{ event.old|default:"(blank)" }}</span> → {{ event.new|default:"(blank)" }}</p>
+    </div>
+    {% if not forloop.last %}<hr>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="text-sm text-base-content/70">Nothing changed yet.</p>
+{% endif %}

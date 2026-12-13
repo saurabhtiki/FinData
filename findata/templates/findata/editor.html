@@ -103,6 +103,7 @@
                 <th class="text-center"><span class="tooltip tooltip-bottom" data-tip="No two rows may have the same value (blanks allowed)">Unique</span></th>
                 <th class="min-w-44"><span class="tooltip tooltip-bottom" data-tip="Each value must exist in another dataset's key, e.g. Account code must be in Chart of Accounts">Links to</span></th>
                 <th class="min-w-44">Help text</th>
+                <th class="text-center" x-show="kind === 'snapshot' && followUps.length"><span class="tooltip tooltip-bottom" data-tip="Finds the same row on the next date, so the follow-up values (remarks, expected date…) carry over, e.g. Party + Bill no + Bill date. None ticked = the Key columns.">Match on</span></th>
                 <th></th>
               </tr>
             </thead>
@@ -141,6 +142,7 @@
                     </select>
                   </td>
                   <td class="align-top"><input class="input input-sm w-full" x-model="column.help_text" maxlength="200" placeholder="optional" title="A hint shown on the Excel template and upload screens"></td>
+                  <td class="align-top pt-3 text-center" x-show="kind === 'snapshot' && followUps.length"><input type="checkbox" class="checkbox checkbox-sm checkbox-secondary" x-model="column.match_on" :title="`Use ${column.label || 'this column'} to find the same row on the next date`"></td>
                   <td class="align-top whitespace-nowrap">
                     <button type="button" class="btn btn-ghost btn-xs" @click="move(index, -1)" :disabled="index === 0" title="Move up">↑</button>
                     <button type="button" class="btn btn-ghost btn-xs" @click="move(index, 1)" :disabled="index === columns.length - 1" title="Move down">↓</button>
@@ -152,6 +154,53 @@
           </table>
         </div>
         <div><button type="button" class="btn btn-sm btn-ghost" @click="addColumn()" title="Add a column at the end">+ Add column</button></div>
+      </div>
+    </div>
+
+    <div class="card mt-4 border border-base-300 bg-base-100" x-show="kind === 'snapshot'" x-cloak>
+      <div class="card-body p-3 sm:p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="font-semibold"><span class="tooltip tooltip-right" data-tip="Columns your team types on screen for each row, e.g. Remarks, Expected date, Expected amount. Uploads never fill or wipe them, and they carry over to the next date's rows.">Follow-up columns</span> <span class="font-normal text-base-content/50" x-text="`(${followUps.length})`"></span></h2>
+          <p class="text-xs text-base-content/60" x-show="followUps.length">An <strong>Allotted to</strong> column is added for you: who follows up each row.</p>
+        </div>
+        <p class="text-sm text-base-content/60" x-show="!followUps.length">None yet. Example: Receivables + Remarks (text), Expected date (date), Expected amount (decimal).</p>
+        <div class="overflow-x-auto" x-show="followUps.length">
+          <table class="table table-sm">
+            <thead><tr><th class="min-w-56">Column name</th><th class="min-w-44">Type</th><th class="min-w-56"><span class="tooltip tooltip-bottom" data-tip="Only for a pick-list: the choices, separated by commas">Choices</span></th><th class="min-w-44">Help text</th><th></th></tr></thead>
+            <tbody>
+              <template x-for="(column, index) in followUps" :key="column._uid">
+                <tr :class="rowErrors[column._uid] ? 'bg-error/5' : ''">
+                  <td class="align-top">
+                    <input class="input input-sm w-full" x-model="column.label" @input="labelChanged(column)" maxlength="100" placeholder="e.g. Remarks" title="The name people see">
+                    <div class="mt-1 flex items-center gap-1 text-xs text-base-content/60">
+                      <span title="Name in the database">db:</span>
+                      <input class="input input-xs w-40 font-mono" x-model="column.name" @input="column._nameTouched = true" maxlength="50" title="Name in the database. Made from the label; change it only if you need to.">
+                    </div>
+                    <template x-for="message in (rowErrors[column._uid] || [])"><div class="mt-1 text-xs text-error" x-text="message"></div></template>
+                  </td>
+                  <td class="align-top">
+                    <select class="select select-sm w-full" x-model="column.data_type" title="What people type: words, a date, an amount, Yes / No, or one of a fixed list">
+                      <template x-for="type in followUpTypes" :key="type.value"><option :value="type.value" x-text="type.label" :selected="type.value === column.data_type"></option></template>
+                    </select>
+                    <template x-if="column.data_type === 'decimal'">
+                      <label class="mt-1 flex items-center gap-1 text-xs text-base-content/60">Decimal places
+                        <input type="number" min="0" max="6" class="input input-xs w-14" x-model.number="column.decimal_places" title="Digits after the point: 2 for money">
+                      </label>
+                    </template>
+                  </td>
+                  <td class="align-top"><input class="input input-sm w-full" x-model="column.choicesText" x-show="column.data_type === 'choice'" maxlength="2000" placeholder="e.g. Promised, Disputed, Legal" title="The choices people pick from, separated by commas (up to 50)"></td>
+                  <td class="align-top"><input class="input input-sm w-full" x-model="column.help_text" maxlength="200" placeholder="optional" title="A hint shown next to the column on the follow-up screen"></td>
+                  <td class="align-top whitespace-nowrap">
+                    <button type="button" class="btn btn-ghost btn-xs" @click="moveFollowUp(index, -1)" :disabled="index === 0" title="Move up">↑</button>
+                    <button type="button" class="btn btn-ghost btn-xs" @click="moveFollowUp(index, 1)" :disabled="index === followUps.length - 1" title="Move down">↓</button>
+                    <button type="button" class="btn btn-ghost btn-xs text-error" @click="followUps.splice(index, 1)" title="Remove this follow-up column{% if row_count %} (what people typed in it is deleted){% endif %}">✕</button>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+        <div><button type="button" class="btn btn-sm btn-ghost" @click="addFollowUp()" title="Add a column your team fills in on screen, e.g. Remarks">+ Add follow-up column</button></div>
       </div>
     </div>
 
@@ -172,16 +221,29 @@ function datasetEditor() {
   const payload = read("fd-payload");
   const serverErrors = read("fd-row-errors");
   let uid = 0;
-  const prepare = (column) => ({ ...column, references: column.references || 0, _uid: ++uid, _nameTouched: !!column.id });
-  const columns = payload.columns.map(prepare);
+  const prepare = (column) => {
+    const choices = column.choices || [];
+    const pickList = column.is_follow_up && (column.data_type === "choice" || choices.length);
+    return { ...column, references: column.references || 0, _uid: ++uid, _nameTouched: !!column.id,
+             is_follow_up: !!column.is_follow_up, match_on: !!column.match_on,
+             data_type: pickList ? "choice" : column.data_type, choicesText: choices.join(", ") };
+  };
+  const everyColumn = payload.columns.map(prepare);
   const rowErrors = {};
-  columns.forEach((column, index) => { if (serverErrors[index]) rowErrors[column._uid] = serverErrors[index]; });
+  everyColumn.forEach((column, index) => { if (serverErrors[index]) rowErrors[column._uid] = serverErrors[index]; });
+  const columns = everyColumn.filter((c) => !c.is_follow_up);
+  const followUps = everyColumn.filter((c) => c.is_follow_up);
   const sheets = read("fd-sheets");
   return {
     name: payload.name, kind: payload.kind, description: payload.description,
     hasRowId: !!payload.has_row_id, savedRowId: {{ dataset.has_row_id|yesno:"true,false" }},
     schedule: findataSchedule.normalize(payload.schedule, "{{ today }}"),
-    columns, rowErrors, targets: read("fd-targets"), types: read("fd-types"),
+    columns, followUps, rowErrors, targets: read("fd-targets"), types: read("fd-types"),
+    followUpTypes: [
+      { value: "text", label: "Text" }, { value: "choice", label: "Pick-list" },
+      { value: "date", label: "Date" }, { value: "decimal", label: "Decimal (amount)" },
+      { value: "integer", label: "Whole number" }, { value: "boolean", label: "Yes / No" },
+    ],
     reserved: read("fd-reserved"), sheets, sheetIndex: 0, keyNote: sheets.length ? sheets[0].key_note : "",
     toDbName(label) {
       let name = (label || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
@@ -199,6 +261,10 @@ function datasetEditor() {
       this.columns.push(prepare({ id: null, label: "", name: "", data_type: "text", decimal_places: 2, is_key: false, required: false, unique: false, references: 0, help_text: "", samples: [] }));
     },
     remove(index) { this.columns.splice(index, 1); },
+    addFollowUp() {
+      this.followUps.push(prepare({ id: null, label: "", name: "", data_type: "text", decimal_places: 2, is_key: false, required: false, unique: false, references: 0, help_text: "", samples: [], is_follow_up: true, choices: [] }));
+    },
+    moveFollowUp(index, step) { const [column] = this.followUps.splice(index, 1); this.followUps.splice(index + step, 0, column); },
     move(index, step) { const [column] = this.columns.splice(index, 1); this.columns.splice(index + step, 0, column); },
     useSheet() {
       const sheet = this.sheets[this.sheetIndex];
@@ -215,10 +281,16 @@ function datasetEditor() {
       const repeated = names.filter((n, i) => names.indexOf(n) !== i);
       if (repeated.length) found.push(`Database name used twice: ${[...new Set(repeated)].join(", ")}.`);
       if (this.columns.some((c) => !c.label.trim())) found.push("Some columns have no name.");
+      if (this.kind === "snapshot" && this.followUps.length && !this.keyCount() && !this.columns.some((c) => c.match_on)) found.push("Follow-up columns: tick Match on for the columns that find the same row on the next date, e.g. Party + Bill no.");
+      if (this.kind !== "snapshot" && this.followUps.length) found.push("Follow-up columns are only for periodic reports: they are left out unless Kind is Periodic report.");
       return found;
     },
     serialize() {
-      const columns = this.columns.map(({ _uid, _nameTouched, ...column }) => ({ ...column, references: column.references || null }));
+      const followUps = this.kind === "snapshot" ? this.followUps : [];
+      const columns = [...this.columns, ...followUps].map(({ _uid, _nameTouched, choicesText, ...column }) => ({
+        ...column, references: column.references || null,
+        choices: column.data_type === "choice" ? (choicesText || "").split(",").map((c) => c.trim()).filter(Boolean) : [],
+      }));
       this.$refs.definition.value = JSON.stringify({ name: this.name, kind: this.kind, description: this.description, schedule: this.schedule, has_row_id: this.hasRowId, columns });
     },
   };

@@ -90,8 +90,9 @@ def key_of(dataset: Dataset, cells: dict) -> dict:
     return {name: browse._plain(cells.get(name)) for name in key_names(dataset)}
 
 
-def saved_row(dataset: Dataset, key: dict):
-    """The saved row with this key (capitals ignored), or None."""
+def saved_row(dataset: Dataset, key: dict, lock: bool = False):
+    """The saved row with this key (capitals ignored), or None. `lock`: held until the
+    transaction ends, so its ctid stays the same (inside transaction.atomic only)."""
     by_name = {column.name: column for column in dataset.columns.all()}
     filters = {}
     for name, value in key.items():
@@ -102,7 +103,8 @@ def saved_row(dataset: Dataset, key: dict):
             filters[f"{browse.attr(column)}__iexact"] = value
         elif column is not None:
             filters[browse.attr(column)] = value
-    return browse.rows(dataset).filter(**filters).first()
+    found = browse.rows(dataset).filter(**filters)
+    return (found.select_for_update() if lock else found).first()
 
 
 def used_by(dataset: Dataset, keys: list[dict]) -> list[str]:

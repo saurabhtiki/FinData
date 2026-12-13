@@ -613,7 +613,7 @@ def preview(request, upload_id: int):
         )
         params["view"] = view
     only_changed = params.get("only_changed") == "1"
-    columns = list(dataset.columns.all())
+    columns = dataset.data_columns()
     shown = [
         column
         for column in browse.with_row_id(dataset, columns)
@@ -909,11 +909,14 @@ def undo(request, upload_id: int):
     problems = uploads.undo_problems(upload)
     if problems:
         logger.warning("Undo of upload %s not possible: %s", upload.id, problems)
+    from .follow_ups import typed_since
+
     context = {
         "company": request.findata_company,
         "dataset": upload.dataset,
         "upload": upload,
         "problems": problems,
+        "typed_since": 0 if problems else typed_since(upload),
     }
     return _page(request, "findata/undo.html", context)
 

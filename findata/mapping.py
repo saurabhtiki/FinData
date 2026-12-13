@@ -27,7 +27,7 @@ def targets(dataset: Dataset) -> list[tuple[str, str, bool]]:
     found = [(AS_OF, AS_OF_LABEL, False)] if dataset.is_snapshot else []
     return found + [
         (column.name, column.label, column.required or column.is_key)
-        for column in dataset.columns.all()
+        for column in dataset.data_columns()
     ]
 
 
@@ -36,7 +36,7 @@ def _plain(text: str) -> str:
 
 
 def guess(dataset: Dataset, headers: list[str]) -> dict[str, str]:
-    columns = list(dataset.columns.all())
+    columns = dataset.data_columns()
     names = {name for name, _, _ in targets(dataset)}
     remembered = dataset.remembered_mapping or {}
     mapping: dict[str, str] = {}

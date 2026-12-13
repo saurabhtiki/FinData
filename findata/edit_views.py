@@ -70,7 +70,7 @@ def row_form(request, pk: int):
     """GET: the form in the pop-up (Add when there is no key). POST: into the draft, then back
     to the Data screen (htmx follows HX-Redirect); with errors, the form again."""
     dataset = _own_dataset(request, pk)
-    columns = list(dataset.columns.select_related("references"))
+    columns = list(dataset.columns.filter(is_follow_up=False).select_related("references"))
     source = request.POST if request.method == "POST" else request.GET
     key_text = source.get("key", "")
     key = _key_from(dataset, key_text) if key_text else None
@@ -205,7 +205,7 @@ def set_column(request, pk: int):
     dataset = _own_dataset(request, pk)
     columns = {
         column.name: column
-        for column in dataset.columns.select_related("references")
+        for column in dataset.columns.filter(is_follow_up=False).select_related("references")
         if not column.is_key
     }
     column = columns.get(request.POST.get("column", ""))

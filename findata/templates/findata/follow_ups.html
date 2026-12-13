@@ -1,0 +1,28 @@
+{% extends base_template %}
+{% load humanize %}
+{% block title %}{{ dataset.name }} · follow-ups{% endblock %}
+{% block content %}
+{% include "findata/partials/dataset_header.html" %}
+<div class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-box border border-base-300 bg-base-100 p-3">
+  <div class="flex flex-wrap items-center gap-2 text-sm">
+    {% if day %}<span title="Only the latest date can be changed; older dates are kept as history">As of <strong>{{ day|date:"d-m-Y" }}</strong></span>{% else %}<span class="text-base-content/70">Nothing loaded yet.</span>{% endif %}
+    <div role="tablist" class="tabs tabs-box tabs-sm">
+      {% for key, label, tip in shows %}
+        <a role="tab" class="tab gap-1{% if key == show %} tab-active{% endif %}" href="?show={{ key }}" title="{{ tip }}"{% if key == show %} aria-selected="true"{% endif %}>{{ label }}
+          {% if key == 'mine' %}<span class="badge badge-xs">{{ numbers.mine|intcomma }}</span>{% elif key == 'not_allotted' and numbers.not_allotted %}<span class="badge badge-xs badge-warning">{{ numbers.not_allotted|intcomma }}</span>{% elif key == 'recheck' and numbers.recheck %}<span class="badge badge-xs badge-error">{{ numbers.recheck|intcomma }}</span>{% endif %}
+        </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% if manager %}<a class="btn btn-sm btn-secondary btn-soft" href="{% url 'findata:follow_up_allot' dataset.id %}" title="Give rows to people: tick and allot, or save a filter as a rule that runs on every new date">Allot rows…</a>{% endif %}
+</div>
+<p class="mb-2 text-xs text-base-content/60">Type in the boxes and press <strong>Save</strong> on that row: it is saved at once. Uploads never change these values; they carry over to the next date's rows.</p>
+<div x-data>{% include "findata/partials/follow_up_table.html" %}</div>
+<dialog id="findata-fu-history" class="modal" aria-labelledby="findata-fu-history-title">
+  <div class="modal-box max-w-2xl">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" title="Close" aria-label="Close">✕</button></form>
+    <div id="findata-fu-history-body"><span class="loading loading-spinner loading-sm" aria-label="Loading"></span></div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endblock %}

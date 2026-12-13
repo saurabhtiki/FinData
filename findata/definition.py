@@ -5,7 +5,12 @@ The editor posts the whole definition as JSON, e.g.
      "schedule": {},   (periodic reports: which As-of dates are expected, see periods.py)
      "columns": [{"id": null, "label": "Voucher no", "name": "voucher_no", "data_type": "text",
                   "decimal_places": 2, "is_key": true, "required": true, "unique": false,
-                  "references": null, "help_text": ""}, ...]}
+                  "references": null, "help_text": "", "is_follow_up": false, "choices": [],
+                  "match_on": false}, ...]}
+
+Periodic reports may have follow-up columns (Phase 34): typed on screen, never uploaded, e.g.
+Remarks. Their type may be "choice" (a pick-list: text with `choices`). Saving adds the automatic
+"Allotted to" column, which the editor never shows.
 """
 
 import json
@@ -16,13 +21,15 @@ from django.db import transaction
 from django.utils import timezone
 
 from . import naming, periods, tasks
-from .models import ROW_ID, Dataset, DatasetColumn
+from .models import ALLOTTED_TO, ROW_ID, Dataset, DatasetColumn
 from .schema_builder import TableState, apply_changes
 
 logger = logging.getLogger(__name__)
 
 MAX_COLUMNS = 200
 MAX_DECIMAL_PLACES = 6
+MAX_CHOICES, MAX_CHOICE_LENGTH = 50, 60
+CHOICE = "choice"  # a follow-up pick-list: a text column with fixed choices
 TYPES = dict(DatasetColumn.TYPE_CHOICES)
 KINDS = dict(Dataset.KIND_CHOICES)
 
@@ -47,7 +54,8 @@ def blank_column() -> dict:
     return {
         "id": None, "label": "", "name": "", "data_type": DatasetColumn.TEXT,
         "decimal_places": 2, "is_key": False, "required": False, "unique": False,
-        "references": None, "help_text": "", "samples": [],
+        "references": None, "help_text": "", "samples": [], "is_follow_up": False,
+        "choices": [], "match_on": False,
     }  # fmt: skip
 
 
@@ -71,7 +79,7 @@ def payload_of(dataset: Dataset) -> dict:
                 "id": column.id,
                 "label": column.label,
                 "name": column.name,
-                "data_type": column.data_type,
+                "data_type": CHOICE if column.choices else column.data_type,
                 "decimal_places": column.decimal_places,
                 "is_key": column.is_key,
                 "required": column.required,
@@ -79,8 +87,12 @@ def payload_of(dataset: Dataset) -> dict:
                 "references": column.references_id,
                 "help_text": column.help_text,
                 "samples": [],
+                "is_follow_up": column.is_follow_up,
+                "choices": column.choices or [],
+                "match_on": column.match_on,
             }
             for column in dataset.columns.all()
+            if not (column.is_follow_up and column.name == ALLOTTED_TO)
         ],
     }
 
@@ -200,6 +212,15 @@ def check(company_key: str, payload: dict, dataset: Dataset | None = None) -> Ch
         column["name"] = _text(item.get("name"), 60) or naming.to_db_name(column["label"])
         column["help_text"] = _text(item.get("help_text"), 200)
         column["data_type"] = item.get("data_type") if item.get("data_type") in TYPES else ""
+        column["is_follow_up"] = bool(item.get("is_follow_up"))
+        column["match_on"] = bool(item.get("match_on")) and not column["is_follow_up"]
+        if column["is_follow_up"] and item.get("data_type") == CHOICE:
+            column["data_type"] = DatasetColumn.TEXT
+            column["choices"] = _choices(item.get("choices"))
+            if not column["choices"]:
+                checked.row_error(
+                    index, "Type the choices of this pick-list, e.g. Promised, Disputed."
+                )
         try:
             column["decimal_places"] = int(item.get("decimal_places", 2))
         except (TypeError, ValueError):
@@ -232,9 +253,57 @@ def check(company_key: str, payload: dict, dataset: Dataset | None = None) -> Ch
             column["decimal_places"] = 2
         if column["references"] is not None:
             _check_link(checked, index, column, targets, dataset)
+        if column["name"] == ALLOTTED_TO and any(
+            isinstance(other, dict) and other.get("is_follow_up") for other in columns_in
+        ):
+            checked.row_error(
+                index, f"“{ALLOTTED_TO}” is kept for FinData's own Allotted to column. Rename it."
+            )
+        if column["is_follow_up"]:
+            _check_follow_up(checked, index, column, clean["kind"])
 
     _check_row_id(checked, clean, dataset, bool(columns_in))
+    _check_match_on(checked, clean)
     return checked
+
+
+def _choices(raw) -> list[str]:
+    """A pick-list's choices, cleaned: ["Promised", "Disputed"] or "Promised, Disputed"."""
+    items = raw.split(",") if isinstance(raw, str) else raw if isinstance(raw, list) else []
+    found = []
+    for item in items:
+        text = str(item or "").strip()[:MAX_CHOICE_LENGTH]
+        if text and text.casefold() not in {seen.casefold() for seen in found}:
+            found.append(text)
+    return found[:MAX_CHOICES]
+
+
+def _check_follow_up(checked: Checked, index: int, column: dict, kind: str) -> None:
+    """A follow-up column is typed on screen: only on periodic reports, never a key or a rule."""
+    if kind != Dataset.SNAPSHOT:
+        checked.row_error(index, "Follow-up columns are only for periodic reports.")
+        return
+    if column["is_key"] or column["required"] or column["unique"] or column["references"]:
+        checked.row_error(
+            index,
+            "A follow-up column is filled on screen, so it can't be Key, Required, Unique or a "
+            "link. Untick those.",
+        )
+
+
+def _check_match_on(checked: Checked, clean: dict) -> None:
+    """Follow-ups need a way to find yesterday's row: Match on columns, or Key columns."""
+    if clean["kind"] != Dataset.SNAPSHOT:
+        for column in clean["columns"]:
+            column["match_on"] = False
+        return
+    if not any(column["is_follow_up"] for column in clean["columns"]):
+        return
+    if not any(column["match_on"] or column["is_key"] for column in clean["columns"]):
+        checked.form_errors.append(
+            "Tick Match on for the columns that find the same bill on the next date, e.g. "
+            "Party + Bill no + Bill date. Follow-up values are carried over with them."
+        )
 
 
 def _check_row_id(checked: Checked, clean: dict, dataset: Dataset | None, any_columns: bool):
@@ -301,7 +370,7 @@ def _check_link(checked: Checked, index: int, column: dict, targets: dict, datas
 
 _COLUMN_FIELDS = (
     "id", "label", "name", "data_type", "decimal_places", "is_key", "required", "unique",
-    "references", "help_text",
+    "references", "help_text", "is_follow_up", "choices", "match_on",
 )  # fmt: skip
 
 
@@ -310,7 +379,13 @@ def _same_apart_from_schedule(dataset: Dataset, clean: dict) -> bool:
     saved = payload_of(dataset)
 
     def shape(payload):
-        columns = [tuple(column[key] for key in _COLUMN_FIELDS) for column in payload["columns"]]
+        columns = [
+            tuple(
+                DatasetColumn.TEXT if key == "data_type" and column[key] == CHOICE else column[key]
+                for key in _COLUMN_FIELDS
+            )
+            for column in payload["columns"]
+        ]
         return (
             payload["name"], payload["kind"], payload["description"], payload["has_row_id"],
             columns,
@@ -357,8 +432,21 @@ def save(company_key: str, checked: Checked, dataset: Dataset | None = None) -> 
             column.unique = item["unique"]
             column.references_id = item["references"]
             column.help_text = item["help_text"]
+            column.is_follow_up = item["is_follow_up"]
+            column.choices = item["choices"]
+            column.match_on = item["match_on"]
             column.position = position
             kept.append(column)
+        if any(column.is_follow_up for column in kept):  # the automatic "Allotted to"
+            allotted = next(
+                (c for c in existing.values() if c.is_follow_up and c.name == ALLOTTED_TO),
+                DatasetColumn(dataset=dataset, name=ALLOTTED_TO, is_follow_up=True),
+            )
+            allotted.label = "Allotted to"
+            allotted.data_type = DatasetColumn.TEXT
+            allotted.help_text = "Who follows this row up. Set on the Allot page."
+            allotted.position = len(kept)
+            kept.append(allotted)
         dataset.columns.exclude(id__in=[column.id for column in kept if column.id]).delete()
         # Renamed columns first get a temporary name, so two columns can swap names.
         for column in kept:

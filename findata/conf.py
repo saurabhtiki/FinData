@@ -13,6 +13,8 @@ FINDATA = {
     "TASK_PEOPLE": "myapp.hooks.task_people",        # request -> [("12", "Ravi"), ...]
     "MAKE_TASK": "myapp.hooks.make_task",            # dict -> task id (findata/tasks.py)
     "UPDATE_TASK": "myapp.hooks.update_task",        # task id, action, **data -> None / "by_hand"
+    "FOLLOW_UP_PEOPLE": "myapp.hooks.sales_people",  # request -> [("12", "Ravi"), ...]
+    "FOLLOW_UP_MANAGER": "myapp.hooks.is_sales_head",  # request -> bool
     "ALLOW_DB_CONNECT": True,
     "DB_ALLOWED_HOSTS": ["192.168.1.20"],
 }
@@ -48,6 +50,11 @@ DEFAULTS = {
     "TASK_PEOPLE": None,
     "MAKE_TASK": None,
     "UPDATE_TASK": None,
+    # Optional: follow-up columns on periodic reports (findata/follow_ups.py). Who rows can be
+    # allotted to ([(user id, name)]; None = the active Django users) and who manages them
+    # (sees every row, allots, keeps the rules; None = staff users).
+    "FOLLOW_UP_PEOPLE": None,
+    "FOLLOW_UP_MANAGER": None,
     # Folder for uploaded files between "upload" and "confirm". None = the system temp folder.
     "UPLOAD_DIR": None,
     # Folder for saved Transform workspaces (one DuckDB file per version). None = workspaces off.

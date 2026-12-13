@@ -1,0 +1,38 @@
+{% comment %}One row of the follow-up table: the data (read-only), an input per follow-up column, Save. Also sent alone after a save (htmx swaps the row).{% endcomment %}{% load datatable %}<tr {% if row.recheck %}{% dt_row row "bg-warning/10" %}{% else %}{% dt_row row %}{% endif %}>
+  {% for cell in row.cells %}<td {% dt_cell row cell.name cell.right|yesno:"text-right tabular-nums max-w-56 truncate,max-w-56 truncate" %}><span title="{{ cell.text }}">{{ cell.text }}</span></td>{% endfor %}
+  {% for f in row.inputs %}<td {% dt_cell row f.attr "min-w-36 align-top" %}>
+    {% if row.can_edit %}
+      {% if f.input_type == "choice" %}
+        <select form="{{ row.dom_id }}" name="{{ f.input_name }}" class="select select-xs w-full{% if f.error %} select-error{% endif %}" title="{{ f.label }}: {{ f.tip }}" aria-label="{{ f.label }}">
+          <option value="">—</option>{% for choice in f.choices %}<option{% if choice == f.value %} selected{% endif %}>{{ choice }}</option>{% endfor %}
+        </select>
+      {% elif f.input_type == "yesno" %}
+        <select form="{{ row.dom_id }}" name="{{ f.input_name }}" class="select select-xs w-full{% if f.error %} select-error{% endif %}" title="{{ f.label }}: {{ f.tip }}" aria-label="{{ f.label }}">
+          <option value="">—</option><option{% if f.value == "Yes" %} selected{% endif %}>Yes</option><option{% if f.value == "No" %} selected{% endif %}>No</option>
+        </select>
+      {% else %}
+        <input form="{{ row.dom_id }}" type="{{ f.input_type }}" name="{{ f.input_name }}" value="{{ f.value }}"{% if f.step %} step="{{ f.step }}"{% endif %} class="input input-xs w-full{% if f.error %} input-error{% endif %}" title="{{ f.label }}: {{ f.tip }}" aria-label="{{ f.label }}">
+      {% endif %}
+      {% if f.error %}<p class="mt-1 text-xs text-error">{{ f.error }}</p>{% endif %}
+    {% else %}<span title="{{ f.label }}">{{ f.value }}</span>{% endif %}
+  </td>{% endfor %}
+  <td {% dt_cell row "allotted_to" "whitespace-nowrap" %}>{% if row.allotted %}{{ row.allotted }}{% if row.by_hand %} <span class="badge badge-xs badge-ghost" title="Allotted by hand: the rules leave it alone, and it stays on the next dates">by hand</span>{% endif %}{% else %}<span class="text-base-content/50" title="No rule took this row and nobody allotted it">not allotted</span>{% endif %}</td>
+  <td class="whitespace-nowrap text-right align-top">
+    <form id="{{ row.dom_id }}" method="post" action="{% url 'findata:follow_up_save' dataset.id %}" class="inline" hx-post="{% url 'findata:follow_up_save' dataset.id %}" hx-target="closest tr" hx-swap="outerHTML" hx-push-url="false">{% csrf_token %}
+      <input type="hidden" name="key" value="{{ row.key_json }}">
+      {% if row.can_edit %}<button class="btn btn-primary btn-xs" title="Save this row's values now (each change is kept in its history)">Save</button>{% endif %}
+    </form>
+    {% if row.recheck and row.can_edit %}
+      <form method="post" action="{% url 'findata:follow_up_checked' dataset.id %}" class="inline" hx-post="{% url 'findata:follow_up_checked' dataset.id %}" hx-target="closest tr" hx-swap="outerHTML" hx-push-url="false">{% csrf_token %}
+        <input type="hidden" name="key" value="{{ row.key_json }}">
+        <button class="btn btn-ghost btn-xs" title="The values here look right: take the Please re-check mark off">Looks right</button>
+      </form>
+    {% endif %}
+    <button type="button" class="btn btn-ghost btn-xs" title="Every change to this row's follow-ups, on all dates: who, when, old → new"
+      hx-get="{% url 'findata:follow_up_history' dataset.id %}?key={{ row.key_json|urlencode }}" hx-target="#findata-fu-history-body" hx-swap="innerHTML" hx-push-url="false"
+      onclick="document.getElementById('findata-fu-history').showModal()">History</button>
+    {% if note %}<div class="text-xs text-success" role="status">{{ note }}</div>{% endif %}
+    {% if error %}<div class="max-w-56 whitespace-normal text-xs text-error" role="alert">{{ error }}</div>{% endif %}
+    {% if row.recheck %}<div class="text-xs text-warning" title="Yesterday had a different number of look-alike rows, so the values were not copied: please type them again">Please re-check</div>{% endif %}
+  </td>
+</tr>

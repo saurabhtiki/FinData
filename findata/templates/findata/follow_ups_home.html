@@ -1,0 +1,33 @@
+{% extends base_template %}
+{% load humanize %}
+{% block title %}My follow-ups · {{ company.name }}{% endblock %}
+{% block content %}
+<a href="{% url 'findata:datasets' %}" class="btn btn-ghost btn-sm mb-2" title="Back to all datasets of {{ company.name }}">← Datasets</a>
+<p class="text-sm text-base-content/60">{{ company.name }}</p>
+<h1 class="mb-1 text-2xl font-semibold tracking-tight">My follow-ups</h1>
+<p class="mb-4 max-w-2xl text-sm text-base-content/70">Reports where you type remarks, expected dates and amounts for each row. You work on the latest date; what you type carries over to the next date's list.</p>
+{% if reports %}
+<div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+  {% for item in reports %}
+  <a href="{% url 'findata:follow_ups' item.dataset.id %}{% if not manager %}?show=mine{% endif %}" class="card border border-base-300 bg-base-100 transition hover:border-primary" title="Open {{ item.dataset.name }}'s follow-ups">
+    <div class="card-body gap-2 p-4">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="card-title text-base">{{ item.dataset.name }}</h2>
+        {% if item.day %}<span class="badge badge-sm badge-ghost" title="The latest As-of date: the one you work on">{{ item.day|date:"d-m-Y" }}</span>{% endif %}
+      </div>
+      <div class="flex flex-wrap gap-2 text-sm">
+        <span class="badge badge-primary badge-soft" title="Rows allotted to you on the latest date">{{ item.mine|intcomma }} mine</span>
+        {% if manager %}
+          <span class="badge badge-soft" title="All rows on the latest date">{{ item.rows|intcomma }} rows</span>
+          {% if item.not_allotted %}<span class="badge badge-warning badge-soft" title="Rows no rule took and nobody allotted">{{ item.not_allotted|intcomma }} not allotted</span>{% endif %}
+        {% endif %}
+        {% if item.recheck %}<span class="badge badge-error badge-soft" title="Rows whose values couldn't be carried over safely: please look again">{{ item.recheck|intcomma }} to re-check</span>{% endif %}
+      </div>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div role="alert" class="alert alert-info alert-soft"><span>{% if manager %}No report has follow-up columns yet. Add them when editing a periodic report (Follow-up columns).{% else %}Nothing is allotted to you yet.{% endif %}</span></div>
+{% endif %}
+{% endblock %}

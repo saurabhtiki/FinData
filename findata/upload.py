@@ -40,7 +40,7 @@ from findata.core.loading import FILE_ROW, UploadRejected, load_file, preview_fi
 from findata.core.store import DataStore
 
 from . import conf, notify, tasks, values
-from .models import ROW_ID, Dataset, DatasetColumn, Upload
+from .models import FOLLOW_UP_SYSTEM, ROW_ID, Dataset, DatasetColumn, Upload
 from .rules.engine import run_after_change
 from .schema_builder import (
     AS_OF,
@@ -383,7 +383,7 @@ class Plan:
     def all_columns(self) -> list[ColumnSpec]:
         """The preview's columns: Row ID (if any), the As-of date, then the dataset's."""
         row_id = [ROW_ID_SPEC] if self.state.has_row_id else []
-        return row_id + ([AS_OF_SPEC] if self.by_date else []) + list(self.state.columns)
+        return row_id + ([AS_OF_SPEC] if self.by_date else []) + self.state.data_columns
 
     @property
     def values(self) -> list[ColumnSpec]:
@@ -424,7 +424,7 @@ class Plan:
 def plan_for(dataset: Dataset, mapping: dict[str, str]) -> Plan:
     state = TableState.of(dataset)
     chosen = set(mapping.values())
-    mapped = [column for column in state.columns if column.name in chosen]
+    mapped = [column for column in state.data_columns if column.name in chosen]
     if state.is_snapshot:
         mapped.insert(0, AS_OF_SPEC)  # from a file column, or the date picked for the file
     return Plan(dataset, state, mapped)
@@ -1154,6 +1154,10 @@ def confirm(upload: Upload, user: str, delete_ticked: bool) -> None:
                 ),
                 (upload.id,),
             )
+            if plan.state.has_follow_ups:  # yesterday's remarks onto today's rows, then allot
+                from .follow_ups import after_upload
+
+                after_upload(plan.dataset, upload.id)
             drop_work_tables(upload)
             drop_draft_table(upload)
             upload.status = Upload.DONE
@@ -1257,9 +1261,13 @@ def undo(upload: Upload, user: str) -> None:
     keys = ([AS_OF_SPEC] if state.is_snapshot else []) + state.match_keys
     by_key = _match(keys, "t", "r")
     record = sql.SQL("NULL::{}").format(state.ident)
-    all_names = ([AS_OF] if state.is_snapshot else []) + [c.name for c in state.columns]
+    all_names = ([AS_OF] if state.is_snapshot else []) + [c.name for c in state.data_columns]
     all_names += [ROW_ID] if state.has_row_id else []  # a row put back keeps its number
     all_names += ["_batch_id", "_updated_at"]
+    # Follow-up values: a deleted row comes back with its own; a changed row keeps what was
+    # typed since (the upload never changed them).
+    follow_names = [c.name for c in state.columns if c.follow_up]
+    follow_names += list(FOLLOW_UP_SYSTEM) if state.has_follow_ups else []
     try:
         with transaction.atomic():
             _lock(dataset)
@@ -1296,8 +1304,10 @@ def undo(upload: Upload, user: str) -> None:
                     "WHERE c.upload_id = %s AND c.action = 'deleted'"
                 ).format(
                     t=state.ident,
-                    names=sql.SQL(", ").join(map(sql.Identifier, all_names)),
-                    r_names=sql.SQL(", ").join(sql.Identifier("r", name) for name in all_names),
+                    names=sql.SQL(", ").join(map(sql.Identifier, all_names + follow_names)),
+                    r_names=sql.SQL(", ").join(
+                        sql.Identifier("r", name) for name in all_names + follow_names
+                    ),
                     c=changes,
                     rec=record,
                 ),

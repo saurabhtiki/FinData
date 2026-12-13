@@ -85,6 +85,29 @@ class Dataset(models.Model):
 
         return describe(self.schedule)
 
+    def data_columns(self) -> list["DatasetColumn"]:
+        """The columns uploads fill (not the follow-up columns typed on screen)."""
+        return [column for column in self.columns.all() if not column.is_follow_up]
+
+    def follow_up_columns(self, with_allotted: bool = False) -> list["DatasetColumn"]:
+        """Follow-up columns people type on screen (Phase 34), e.g. Remarks, Expected date.
+        `with_allotted` adds the automatic "Allotted to" column."""
+        return [
+            column
+            for column in self.columns.all()
+            if column.is_follow_up and (with_allotted or column.name != ALLOTTED_TO)
+        ]
+
+    @property
+    def has_follow_ups(self) -> bool:
+        return self.is_snapshot and bool(self.follow_up_columns())
+
+    def match_columns(self) -> list["DatasetColumn"]:
+        """How a new date's row finds yesterday's row for the follow-up values: the columns
+        ticked "Match on", else the Key columns."""
+        ticked = [column for column in self.data_columns() if column.match_on]
+        return ticked or self.own_key_columns()
+
     def own_key_columns(self) -> list["DatasetColumn"]:
         """The columns ticked Key (none when Row ID is the key)."""
         return [column for column in self.columns.all() if column.is_key]
@@ -116,6 +139,13 @@ class Dataset(models.Model):
 
 
 ROW_ID = "row_id"  # the column "Add Row ID" adds
+# Follow-up columns (Phase 34): "Allotted to" is a real column (so Browse, rules and dashboards
+# see it); the others are system columns kept next to the data.
+ALLOTTED_TO = "allotted_to"
+OWNER = "_owner"  # the person's id (the host's user id)
+OWNER_BY_HAND = "_owner_by_hand"  # allotted by hand: rules leave it alone, it carries over
+RECHECK = "_recheck"  # yesterday's values couldn't be matched safely: please look again
+FOLLOW_UP_SYSTEM = (OWNER, OWNER_BY_HAND, RECHECK)
 
 
 class DatasetColumn(models.Model):
@@ -152,6 +182,12 @@ class DatasetColumn(models.Model):
     )
     help_text = models.CharField(max_length=200, blank=True)
     position = models.PositiveIntegerField(default=0)
+    # Phase 34, periodic reports only. A follow-up column is typed on screen (never uploaded),
+    # e.g. Remarks; `choices` makes a text one a pick-list. `match_on` (data columns): how a
+    # new date's row finds yesterday's row, e.g. Party + Bill no.
+    is_follow_up = models.BooleanField(default=False)
+    choices = models.JSONField(default=list, blank=True)
+    match_on = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["position", "id"]
@@ -664,3 +700,44 @@ class DueTask(models.Model):
 
     def __str__(self):
         return f"{self.dataset.name} · {self.as_of:%d-%m-%Y} ({self.state})"
+
+
+class AllotRule(models.Model):
+    """A saved filter that allots a periodic report's rows to a person (Phase 34), e.g.
+    Area is one of Pune, Nashik -> Ravi. Rules run top to bottom; the first match wins."""
+
+    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="allot_rules")
+    position = models.PositiveIntegerField(default=0)
+    # Phase 30's filter shape: [{"column": "Area", "test": "in", "values": ["Pune"]}, ...]
+    filters = models.JSONField(default=list)
+    person_id = models.CharField(max_length=150)
+    person_name = models.CharField(max_length=150)
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return f"{self.dataset.name} → {self.person_name}"
+
+
+class FollowUpLog(models.Model):
+    """One change to one follow-up value (or to "Allotted to"), e.g.
+    Receivables, 13-12-2026, INV-102, Expected date: 15-12-2026 -> 20-12-2026, by ravi."""
+
+    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="follow_up_log")
+    as_of = models.DateField()
+    row_key = models.CharField(max_length=500)  # browse.key_text of the row
+    column = models.CharField(max_length=100)  # the label people saw
+    old = models.TextField(blank=True)
+    new = models.TextField(blank=True)
+    by = models.CharField(max_length=150, blank=True)
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-at", "-id"]
+        indexes = [models.Index(fields=["dataset", "row_key"], name="findata_fu_log_row")]
+
+    def __str__(self):
+        return f"{self.dataset.name} · {self.row_key} · {self.column}"

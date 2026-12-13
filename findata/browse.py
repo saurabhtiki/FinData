@@ -22,7 +22,7 @@ from django.db.models import Func, OuterRef, Subquery, TextField, Value
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast
 
-from .models import ROW_ID, Dataset, DatasetColumn, Upload
+from .models import OWNER, OWNER_BY_HAND, RECHECK, ROW_ID, Dataset, DatasetColumn, Upload
 from .schema_builder import AS_OF, table_exists
 from .upload import CHANGES, display
 
@@ -101,6 +101,7 @@ def row_model(dataset: Dataset) -> type:
     columns = list(dataset.columns.all())
     stamp = (
         dataset.updated_at, dataset.schema, dataset.table_name, len(columns), dataset.has_row_id,
+        dataset.has_follow_ups,
     )  # fmt: skip
     cached = _row_models.get(dataset.id)
     if cached and cached[0] == stamp:
@@ -114,6 +115,10 @@ def row_model(dataset: Dataset) -> type:
         fields[attr(column)] = _field(column)
     fields["_batch_id"] = models.BigIntegerField(null=True, db_column="_batch_id")
     fields["_updated_at"] = models.DateTimeField(null=True, db_column="_updated_at")
+    if dataset.has_follow_ups:  # who follows the row up (Phase 34)
+        fields[OWNER] = models.TextField(null=True, db_column=OWNER)
+        fields[OWNER_BY_HAND] = models.BooleanField(null=True, db_column=OWNER_BY_HAND)
+        fields[RECHECK] = models.BooleanField(null=True, db_column=RECHECK)
     model = _model(
         f"Rows{dataset.id}v{next(_versions)}",
         _table(dataset.schema, dataset.table_name),

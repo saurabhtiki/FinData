@@ -11,6 +11,9 @@
     <li><strong>{{ upload.changed|intcomma }}</strong> changed row{{ upload.changed|pluralize }} get{{ upload.changed|pluralize:"s," }} the old values back</li>
     <li><strong>{{ upload.deleted|intcomma }}</strong> deleted row{{ upload.deleted|pluralize }} {{ upload.deleted|pluralize:"is,are" }} put back</li>
   </ul>
+  {% if typed_since %}
+    <div role="alert" class="alert alert-warning alert-soft mb-4 text-sm"><span><strong>{{ typed_since|intcomma }}</strong> row{{ typed_since|pluralize }} this upload added {{ typed_since|pluralize:"has,have" }} follow-up values typed since (remarks, expected dates…). Undo removes those rows, so their values go too. Each row's follow-up history still keeps what was typed.</span></div>
+  {% endif %}
   {% if problems %}
     <div role="alert" class="alert alert-warning alert-soft"><ul class="list-disc pl-5 text-sm">{% for item in problems %}<li>{{ item }}</li>{% endfor %}</ul></div>
   {% else %}

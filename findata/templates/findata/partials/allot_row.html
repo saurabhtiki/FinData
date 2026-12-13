@@ -1,0 +1,6 @@
+{% load datatable %}<tr {% dt_row row %}>
+  <td class="dt-lead"><input type="checkbox" name="keys" form="fd-allot-form" value="{{ row.key_json }}" x-model="ticked" class="checkbox checkbox-xs" aria-label="Tick this row"></td>
+  {% for cell in row.cells %}<td {% dt_cell row cell.name cell.right|yesno:"text-right tabular-nums max-w-56 truncate,max-w-56 truncate" %}><span title="{{ cell.text }}">{{ cell.text }}</span></td>{% endfor %}
+  {% for f in row.inputs %}<td {% dt_cell row f.attr "max-w-48 truncate text-base-content/70" %}><span title="{{ f.value }}">{{ f.value }}</span></td>{% endfor %}
+  <td {% dt_cell row "allotted_to" "whitespace-nowrap" %}>{% if row.allotted %}{{ row.allotted }}{% if row.by_hand %} <span class="badge badge-xs badge-ghost" title="Allotted by hand: the rules leave it alone">by hand</span>{% endif %}{% else %}<span class="text-base-content/50">not allotted</span>{% endif %}</td>
+</tr>

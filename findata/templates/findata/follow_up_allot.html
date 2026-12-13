@@ -1,0 +1,97 @@
+{% extends base_template %}
+{% load humanize %}
+{% block title %}Allot · {{ dataset.name }}{% endblock %}
+{% block content %}
+{% include "findata/partials/dataset_header.html" %}
+<a href="{% url 'findata:follow_ups' dataset.id %}" class="btn btn-ghost btn-sm mb-2" title="Back to the follow-up rows">← Follow-ups</a>
+<div class="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+  <h2 class="text-lg font-semibold">Allot rows{% if day %} <span class="text-sm font-normal text-base-content/60">as of {{ day|date:"d-m-Y" }}</span>{% endif %}</h2>
+  <span class="text-sm text-base-content/70">{{ numbers.rows|intcomma }} rows · <a class="link {% if numbers.not_allotted %}link-warning{% endif %}" href="?only=free" title="Show only the rows no rule took and nobody allotted">{{ numbers.not_allotted|intcomma }} not allotted</a></span>
+</div>
+
+<div class="grid gap-4 xl:grid-cols-3">
+  <div class="card border border-base-300 bg-base-100 xl:col-span-2">
+    <div class="card-body gap-3 p-3 sm:p-4">
+      <h3 class="font-semibold"><span class="tooltip tooltip-right" data-tip="Pick the rows by their columns, e.g. Area is one of Pune, Nashik. All lines must match. Then tick rows and allot them, or save the filter as a rule.">1. Filter the rows</span></h3>
+      {{ allot_columns|json_script:"fd-allot-columns" }}{{ filter_ops|json_script:"fd-allot-ops" }}{{ filters|json_script:"fd-allot-filters" }}
+      <form method="get" class="space-y-2" x-data="allotFilters()">
+        <template x-for="(line, index) in lines" :key="line.id">
+          <div class="flex flex-wrap items-start gap-1 text-sm">
+            <select class="select select-sm w-44" :name="field(line, 'column')" x-model="line.column" @change="line.op = opsFor(line.column)[0] || ''" title="The column to filter on" aria-label="Column">
+              <option value="">Column…</option>
+              <template x-for="col in cols" :key="col.name"><option :value="col.name" x-text="col.name" :selected="col.name === line.column"></option></template>
+            </select>
+            <select class="select select-sm w-36" :name="field(line, 'op')" x-model="line.op" :disabled="!line.column" title="is one of: any of these values (one per line). from – to: numbers or dates in that range. contains: text that has it anywhere." aria-label="Condition">
+              <template x-for="op in opsFor(line.column)" :key="op"><option :value="op" x-text="ops.words[op]" :selected="op === line.op"></option></template>
+            </select>
+            <template x-if="line.op === 'in' || line.op === 'not_in'">
+              <textarea class="textarea textarea-sm w-56" rows="2" :name="field(line, 'value')" x-model="line.text" placeholder="One per line, e.g.&#10;Pune&#10;Nashik" title="One value per line, spelt as in the data (capitals count). (empty) = rows with no value." aria-label="Values"></textarea>
+            </template>
+            <template x-if="line.op === 'range'">
+              <span class="flex gap-1">
+                <input class="input input-sm w-32" :name="field(line, 'from')" x-model="line.from" :placeholder="kindOf(line.column) === 'date' ? 'From 01-04-2026' : 'From 1000'" title="Lowest value (blank: no lower limit)" aria-label="From">
+                <input class="input input-sm w-32" :name="field(line, 'to')" x-model="line.to" :placeholder="kindOf(line.column) === 'date' ? 'To 31-03-2027' : 'To 50000'" title="Highest value (blank: no upper limit)" aria-label="To">
+              </span>
+            </template>
+            <template x-if="line.op === 'contains'">
+              <input class="input input-sm w-44" :name="field(line, 'value')" x-model="line.text" placeholder="e.g. Tata" title="Rows whose value has this text anywhere (capitals ignored)" aria-label="Text">
+            </template>
+            <button type="button" class="btn btn-ghost btn-sm btn-square" @click="lines.splice(index, 1)" title="Remove this filter" aria-label="Remove this filter">✕</button>
+          </div>
+        </template>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class="btn btn-ghost btn-sm" x-show="lines.length < {{ max_filters }}" @click="add()" title="Add a condition; all of them must match">＋ Filter line</button>
+          <label class="label cursor-pointer gap-2 text-sm" title="Show only rows no rule took and nobody allotted"><input type="checkbox" name="only" value="free" class="checkbox checkbox-sm"{% if only_free %} checked{% endif %}> Only not allotted</label>
+          <button class="btn btn-sm" title="Show the rows that match">Show rows</button>
+          {% if filters or only_free %}<a class="btn btn-ghost btn-sm" href="{% url 'findata:follow_up_allot' dataset.id %}" title="Remove every filter">Clear</a>{% endif %}
+        </div>
+        {% if filter_error %}<div role="alert" class="alert alert-warning alert-soft text-sm"><span>{{ filter_error }}</span></div>{% endif %}
+        {% if filter_words %}<p class="text-xs text-base-content/70">Showing: {{ filter_words|join:" and " }}</p>{% endif %}
+      </form>
+    </div>
+  </div>
+
+  <div class="card border border-base-300 bg-base-100">
+    <div class="card-body gap-2 p-3 sm:p-4">
+      <h3 class="font-semibold"><span class="tooltip tooltip-left" data-tip="Run top to bottom on every new date: the first rule a row matches decides who gets it. Rows allotted by hand are left alone.">Allot rules</span> <span class="font-normal text-base-content/50">({{ rules|length }})</span></h3>
+      {% for item in rules %}
+        <div class="flex items-start gap-2 rounded-box border border-base-300 p-2 text-sm{% if item.problem %} border-warning{% endif %}">
+          <span class="badge badge-sm badge-ghost">{{ forloop.counter }}</span>
+          <div class="min-w-0 flex-1">
+            <p>{{ item.words }} → <strong>{{ item.rule.person_name }}</strong></p>
+            {% if item.problem %}<p class="text-xs text-warning">Can't run: {{ item.problem }}</p>{% endif %}
+          </div>
+          <form method="post" action="{% url 'findata:follow_up_rule' dataset.id item.rule.id %}" class="flex shrink-0">{% csrf_token %}
+            <button name="action" value="up" class="btn btn-ghost btn-xs"{% if forloop.first %} disabled{% endif %} title="Move up: wins over the rules below">↑</button>
+            <button name="action" value="down" class="btn btn-ghost btn-xs"{% if forloop.last %} disabled{% endif %} title="Move down">↓</button>
+            <button name="action" value="delete" class="btn btn-ghost btn-xs text-error" title="Delete this rule; the latest date is allotted again" onclick="return confirm('Delete this rule?')">✕</button>
+          </form>
+        </div>
+      {% empty %}
+        <p class="text-sm text-base-content/70">No rules yet. Filter the rows, pick a person, then <strong>Save as rule</strong>: e.g. Area is one of Pune → Ravi.</p>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<h3 class="mb-2 mt-4 font-semibold"><span class="tooltip tooltip-right" data-tip="Tick rows and allot them to a person by hand (rules then leave them alone), or allot every matching row at once.">2. Tick and allot</span></h3>
+{% include "findata/partials/allot_table.html" %}
+
+<script>
+function allotFilters() {
+  const read = (id) => JSON.parse(document.getElementById(id).textContent);
+  const saved = read("fd-allot-filters");
+  let next = 0;
+  const line = (item) => ({ id: next++, column: item.column || "", op: item.op || "",
+    text: (item.op === "in" || item.op === "not_in") ? (item.values || []).join("\n") : ((item.values || [])[0] || ""),
+    from: item.op === "range" ? (item.values || [])[0] || "" : "", to: item.op === "range" ? (item.values || [])[1] || "" : "" });
+  return {
+    cols: read("fd-allot-columns"), ops: read("fd-allot-ops"), lines: saved.length ? saved.map(line) : [line({})],
+    kindOf(column) { return (this.cols.find((col) => col.name === column) || {}).kind; },
+    opsFor(column) { return this.ops.kinds[this.kindOf(column)] || []; },
+    field(line, part) { return `filter:allot:${line.id}:${part}`; },
+    add() { this.lines.push(line({})); },
+  };
+}
+</script>
+{% endblock %}

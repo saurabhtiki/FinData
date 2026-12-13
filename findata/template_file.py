@@ -16,7 +16,7 @@ def build_template(dataset: Dataset) -> bytes:
     workbook = Workbook()
     data_sheet = workbook.active
     data_sheet.title = "Data"
-    columns = list(dataset.columns.select_related("references"))
+    columns = list(dataset.columns.filter(is_follow_up=False).select_related("references"))
     for position, column in enumerate(columns, start=1):
         cell = data_sheet.cell(row=1, column=position, value=column.label)
         cell.font = Font(bold=True)
