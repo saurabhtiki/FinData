@@ -708,8 +708,13 @@ class AllotRule(models.Model):
 
     dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="allot_rules")
     position = models.PositiveIntegerField(default=0)
-    # Phase 30's filter shape: [{"column": "Area", "test": "in", "values": ["Pune"]}, ...]
-    filters = models.JSONField(default=list)
+    # The follow-up table's own filter (Phase 36), as its URL query: column filters, the
+    # Advanced filter and the Find box, e.g. "area=pune&af=amount:gt:5000". What you see is
+    # what the rule takes.
+    table_filter = models.TextField(blank=True, default="")
+    # Phase 34's filter shape, kept only for an old rule that couldn't be turned into a
+    # table filter: [{"column": "Area", "op": "in", "values": ["Pune"]}, ...]
+    filters = models.JSONField(default=list, blank=True)
     person_id = models.CharField(max_length=150)
     person_name = models.CharField(max_length=150)
     created_by = models.CharField(max_length=150, blank=True)

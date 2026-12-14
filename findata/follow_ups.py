@@ -23,9 +23,12 @@ A person's id is their Django user id (FinData runs inside the host with one log
 import logging
 from dataclasses import dataclass
 from datetime import date
+from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import EmptyResultSet
 from django.db import transaction
+from django.http import QueryDict
 from psycopg import sql
 
 from findata.core.loading import UploadRejected
@@ -42,6 +45,7 @@ from .models import (
     Dataset,
     DatasetColumn,
     FollowUpLog,
+    Upload,
 )
 from .schema_builder import AS_OF, _run, match_expr, table_exists
 from .upload import CHANGES, LOCK_SPACE, display
@@ -150,9 +154,10 @@ def counts(dataset: Dataset, person_id: str = "") -> dict[str, int]:
     }
 
 
-def datasets_for(company_key: str, person_id: str, manager: bool) -> list[dict]:
+def datasets_for(company_key: str, person_id: str, manager: bool, user: str = "") -> list[dict]:
     """The company's reports with follow-ups, for "My follow-ups": [{"dataset", "day",
-    "rows", "mine", "not_allotted", "recheck"}]. A person sees only reports with rows of theirs."""
+    "rows", "mine", "not_allotted", "recheck", "uploader"}]. A person sees only reports with
+    rows of theirs, or whose latest date they uploaded."""
     found = []
     for dataset in Dataset.objects.filter(
         company_key=company_key, kind=Dataset.SNAPSHOT
@@ -160,9 +165,46 @@ def datasets_for(company_key: str, person_id: str, manager: bool) -> list[dict]:
         if not dataset.has_follow_ups:
             continue
         numbers = counts(dataset, person_id)
-        if manager or numbers["mine"]:
-            found.append({"dataset": dataset, **numbers})
+        uploader = bool(user) and user in uploaders(dataset, numbers["day"])
+        if manager or uploader or numbers["mine"]:
+            found.append({"dataset": dataset, "uploader": uploader, **numbers})
     return found
+
+
+def uploaders(dataset: Dataset, day: date | None) -> set[str]:
+    """Who uploaded the file(s) of this date (user names): they may fill in every row of it.
+    An automatic pull (API, database server) or a screen edit gives nobody this right."""
+    if day is None:
+        return set()
+    found = Upload.objects.filter(
+        dataset=dataset, status=Upload.DONE, dates__contains=[{"date": day.isoformat()}]
+    )
+    # A removed or replaced date starts again: only the uploads from then on hold its rows.
+    restart = (
+        found.filter(mode__in=(Upload.REMOVE_DATE, Upload.DATES, Upload.FULL_REFRESH))
+        .order_by("-id")
+        .values_list("id", flat=True)
+        .first()
+    )
+    if restart is not None:
+        found = found.filter(id__gte=restart)
+    found = (
+        found.exclude(source_kind__in=(Upload.API, Upload.SERVER, Upload.SCREEN))
+        .exclude(mode=Upload.REMOVE_DATE)
+        .exclude(user="")
+    )
+    return set(found.values_list("user", flat=True))
+
+
+def is_uploader(request, dataset: Dataset) -> bool:
+    """True if this person uploaded the latest date's list (Phase 36)."""
+    name = user_name(request)
+    return bool(name) and name in uploaders(dataset, latest_date(dataset))
+
+
+def edits_all(request, dataset: Dataset) -> bool:
+    """May fill in every row of the latest date: managers and its uploader(s)."""
+    return is_manager(request) or is_uploader(request, dataset)
 
 
 # ---------- after an upload: carry yesterday's values over, then allot ----------
@@ -352,11 +394,89 @@ def carry_over(dataset: Dataset, upload_id: int, day: date, source, skip=None) -
     logger.info("Follow-ups of %s carried over to %s", dataset.name, day)
 
 
+# ---------- the follow-up table: its filters are what an allot rule keeps ----------
+
+TABLE_ID = "findata-follow-ups"
+NOT_KEPT = ("hl", "page", "sort", "per_page")  # table settings that aren't part of a filter
+
+
+def table_columns(dataset: Dataset) -> list:
+    """The table's columns: the report's own, then the follow-ups and Allotted to."""
+    from django_datatable.datatable import Column
+
+    from .browse_views import FILTER_TYPES, YES_NO
+
+    columns = [*dataset.data_columns(), *dataset.follow_up_columns(with_allotted=True)]
+    return [
+        Column(
+            browse.attr(column),
+            column.label,
+            type=FILTER_TYPES[column.data_type],
+            choices=YES_NO if column.data_type == DatasetColumn.BOOLEAN else None,
+        )
+        for column in columns
+    ]
+
+
+def make_table(params, dataset: Dataset, queryset, **options):
+    """The follow-up table (follow-up page, Allot page and every allot rule use this one, so a
+    rule takes exactly the rows the screen showed)."""
+    from django_datatable.datatable import DataTable
+
+    data = dataset.data_columns()
+    options.setdefault("table_id", TABLE_ID)
+    return DataTable(
+        params,
+        queryset,
+        table_columns(dataset),
+        default_sort=[browse.attr(column) for column in dataset.key_columns()],
+        search_fields=[browse.attr(c) for c in data if c.data_type == DatasetColumn.TEXT],
+        search_placeholder="Find a row",
+        noun="rows",
+        **options,
+    )
+
+
+def table_filter(table) -> str:
+    """The table's search and filters as a query string (what a rule keeps)."""
+    pairs = QueryDict(table.filter_query).lists()
+    return urlencode([(n, v) for n, values in pairs if n not in NOT_KEPT for v in values if v])
+
+
+def filter_problem(dataset: Dataset, table) -> str:
+    """Why the table's filter can't be an allot rule ("" = it can)."""
+    from django_datatable.datatable import ADVANCED
+
+    if table.errors:
+        return table.errors[0]
+    used = {name for name in table.conditions if name != ADVANCED}
+    used |= {rule["column"].name for rule in table.builder_rules}
+    typed = {browse.attr(c): c.label for c in dataset.follow_up_columns(with_allotted=True)}
+    bad = [typed[name] for name in typed if name in used]
+    if bad:
+        return (
+            f"A rule can filter only on the report's own columns, not on {', '.join(bad)} "
+            "(people change those). Tick the rows and allot them by hand instead."
+        )
+    if not table.search and not table.conditions:
+        return "Filter the table first, e.g. Area contains Pune: a rule needs a filter."
+    return ""
+
+
+def filter_words(table) -> str:
+    """The filter in words, e.g. "Area: Pune and Advanced: Amount > 5000"."""
+    return " and ".join(chip["text"] for chip in table.chips)
+
+
+def _rule_table(dataset: Dataset, rule: AllotRule, day: date | None):
+    return make_table(QueryDict(rule.table_filter), dataset, rows_on(dataset, day))
+
+
 # ---------- allot rules ----------
 
 
 def rule_where(dataset: Dataset, filters: list) -> tuple[sql.Composable, list]:
-    """A rule's filters as a WHERE (Phase 30's filters). Raises UploadRejected with a plain
+    """An old rule's filters (Phase 34's shape) as a WHERE. Raises UploadRejected with a plain
     message, e.g. a column that is gone."""
     from .transform_company import _filter_columns, _filter_where  # they import upload, as we do
 
@@ -380,13 +500,120 @@ def rule_where(dataset: Dataset, filters: list) -> tuple[sql.Composable, list]:
     return where
 
 
+def rule_condition(dataset: Dataset, rule: AllotRule, day: date) -> tuple[sql.Composable, list]:
+    """The rule's rows of `day` as a WHERE on the report's table. Raises UploadRejected when
+    the rule can't run now, e.g. its column is gone."""
+    if not rule.table_filter:
+        return rule_where(dataset, rule.filters)
+    table = _rule_table(dataset, rule, day)
+    problem = filter_problem(dataset, table)
+    if problem:
+        raise UploadRejected(problem)
+    try:
+        raw, params = table.filtered.values(browse._CTID).query.sql_with_params()
+    except EmptyResultSet:  # a filter that can never match, e.g. "is one of" nothing
+        return sql.SQL("false"), []
+    return sql.SQL("ctid IN ({})").format(sql.SQL(raw)), list(params)
+
+
 def rule_problem(rule: AllotRule) -> str:
     """Why a saved rule can't run now ("" = it can)."""
+    dataset = rule.dataset
     try:
-        rule_where(rule.dataset, rule.filters)
+        if rule.table_filter:
+            problem = filter_problem(dataset, _rule_table(dataset, rule, None))
+            if problem:
+                return problem
+        else:
+            rule_where(dataset, rule.filters)
     except UploadRejected as error:
         return str(error)
     return ""
+
+
+def rule_words(rule: AllotRule) -> str:
+    """The rule's filter in words, e.g. "Area: Pune and Advanced: Amount > 5000"."""
+    if rule.table_filter:
+        return filter_words(_rule_table(rule.dataset, rule, None))
+    from .transform import company_data as filters_of
+
+    return " and ".join(filters_of.filter_words(item) for item in rule.filters)
+
+
+def convert_old_rules(dataset: Dataset) -> None:
+    """Phase 34 rules (their own filter lines) become table filters, once. A rule that can't be
+    turned into one exactly keeps its lines and still runs; the Allot page asks to save it again."""
+    for rule in dataset.allot_rules.filter(table_filter="").exclude(filters=[]):
+        try:
+            query = old_filter_as_table(dataset, rule.filters)
+        except UploadRejected as error:  # e.g. a column that is gone: it stays as it is
+            logger.info("Allot rule %s of %s not converted: %s", rule.id, dataset.name, error)
+            continue
+        if query is None:
+            continue
+        AllotRule.objects.filter(pk=rule.pk).update(table_filter=query, filters=[])
+        logger.info("Allot rule %s of %s now uses the table's filter", rule.id, dataset.name)
+
+
+def old_filter_as_table(dataset: Dataset, filters: list) -> str | None:
+    """An old rule's lines as the table's filter query, or None when it can't say exactly the
+    same. Numbers and dates: "is one of" → Advanced "is" (one value: AND with the rest; many: OR, alone); "from – to"
+    → the column's range; "contains" → the column's text box; "(empty)" → "is blank"."""
+    from .transform import company_data as filters_of
+    from .transform_company import _filter_columns, _filter_value
+
+    by_label = {label.casefold(): stored for label, (stored, _) in _filter_columns(dataset).items()}
+    by_name = {column.name: column for column in dataset.data_columns()}
+    pairs, singles, either = [], [], []
+    for item in filters:
+        stored = by_label.get(str(item.get("column", "")).casefold())
+        column = by_name.get(stored)
+        if column is None or column.data_type in (DatasetColumn.BOOLEAN, DatasetColumn.DATETIME):
+            return None
+        name, kind = browse.attr(column), column.data_type
+        op, typed = item.get("op"), [str(value) for value in item.get("values") or []]
+
+        def text(raw, column=column, kind=kind):
+            value = _filter_value(dataset, column.label, kind, raw)
+            return value.isoformat() if isinstance(value, date) else str(value)
+
+        if op == filters_of.RANGE and kind != DatasetColumn.TEXT:
+            low, high = ([*typed, "", ""])[:2]
+            if any(found.startswith(name + "_m") for found, _ in pairs):
+                return None  # two ranges on one column: the table keeps only one
+            pairs += [
+                (name + end, text(raw)) for end, raw in (("_min", low), ("_max", high)) if raw
+            ]
+        elif op == filters_of.CONTAINS and kind == DatasetColumn.TEXT and typed:
+            if any(found == name for found, _ in pairs):
+                return None
+            pairs.append((name, typed[0]))
+        elif op == filters_of.EMPTY:
+            singles.append(f"{name}:blank")
+        elif op == filters_of.NOT_EMPTY:
+            singles.append(f"{name}:nblank")
+        elif op == filters_of.IN and typed and kind == DatasetColumn.TEXT:
+            return None  # the old "is one of" minded capitals; the table's "is" doesn't
+        elif op == filters_of.IN and typed:
+            found = [
+                f"{name}:blank" if raw == filters_of.EMPTY_VALUE else f"{name}:eq:{text(raw)}"
+                for raw in typed
+            ]
+            if len(found) == 1:
+                singles += found
+            elif either:
+                return None
+            else:
+                either = found
+        else:  # "is not one of", "last N days" …: no exact match in the table's filters
+            return None
+    if either and singles:
+        return None
+    rules = either or singles
+    query = pairs + [("af", rule) for rule in rules]
+    if either:
+        query.append(("af_join", "or"))
+    return urlencode(query) if query else None
 
 
 def apply_rules(dataset: Dataset, day: date | None = None) -> int:
@@ -395,10 +622,11 @@ def apply_rules(dataset: Dataset, day: date | None = None) -> int:
     day = day or latest_date(dataset)
     if day is None or not dataset.has_follow_ups:
         return 0
+    convert_old_rules(dataset)
     whens = []
     for rule in dataset.allot_rules.all():
         try:
-            condition, params = rule_where(dataset, rule.filters)
+            condition, params = rule_condition(dataset, rule, day)
         except UploadRejected as error:
             logger.warning("Allot rule %s of %s skipped: %s", rule.id, dataset.name, error)
             continue
@@ -437,9 +665,12 @@ def _case(whens: list, value_of) -> tuple[sql.Composable, list]:
     return sql.SQL("(CASE {} END)").format(sql.SQL(" ").join(parts)), params
 
 
-def save_rule(dataset: Dataset, filters: list, person: tuple[str, str], user: str) -> AllotRule:
-    """A new rule at the bottom of the list; the latest date is allotted again at once."""
-    rule_where(dataset, filters)  # refuses a rule that can't run
+def save_rule(dataset: Dataset, table, person: tuple[str, str], user: str) -> AllotRule:
+    """The follow-up table's current filter → person, as a new rule at the bottom of the list;
+    the latest date is allotted again at once."""
+    problem = filter_problem(dataset, table)
+    if problem:
+        raise UploadRejected(problem)
     if dataset.allot_rules.count() >= MAX_RULES:
         raise UploadRejected(f"A report can have at most {MAX_RULES} allot rules.")
     last = dataset.allot_rules.order_by("-position").values_list("position", flat=True).first()
@@ -448,7 +679,7 @@ def save_rule(dataset: Dataset, filters: list, person: tuple[str, str], user: st
         rule = AllotRule.objects.create(
             dataset=dataset,
             position=(last or 0) + 1,
-            filters=filters,
+            table_filter=table_filter(table),
             person_id=person[0],
             person_name=person[1],
             created_by=user,
@@ -562,8 +793,9 @@ def read_row(dataset: Dataset, post, prefix: str = "fu_") -> Typed:
     return Typed(found, errors)
 
 
-def can_edit_row(row, person_id: str, manager: bool) -> bool:
-    return manager or (bool(person_id) and row._owner == person_id)
+def can_edit_row(row, person_id: str, edit_all: bool) -> bool:
+    """edit_all: a manager, or the latest date's uploader (see edits_all)."""
+    return edit_all or (bool(person_id) and row._owner == person_id)
 
 
 def save_row(dataset: Dataset, key: dict, typed: dict, person_id: str, manager: bool, user: str):
@@ -606,6 +838,73 @@ def save_row(dataset: Dataset, key: dict, typed: dict, person_id: str, manager: 
             _log(dataset, row, column.label, _shown(column, old), _shown(column, new), user)
     logger.info("%s saved %s follow-up value(s) on %s", user, len(changed), dataset.name)
     return [column.label for column, _, _ in changed]
+
+
+def save_rows(dataset: Dataset, entries: list, person_id: str, edit_all: bool, user: str):
+    """Save all: each (key, typed values) like Save on one row. A refused row doesn't stop the
+    others. Returns ({key_json: changed labels}, {key_json: why it was refused})."""
+    saved, refused = {}, {}
+    for key, typed in entries:
+        name = browse.key_json(key)
+        try:
+            saved[name] = save_row(dataset, key, typed, person_id, edit_all, user)
+        except FollowUpRefused as error:
+            logger.info("Save all on %s: a row refused: %s", dataset.name, error.text)
+            refused[name] = error.text
+    return saved, refused
+
+
+def set_column(dataset: Dataset, rows, column: DatasetColumn, value, person_id: str,
+               edit_all: bool, user: str) -> tuple[int, int]:  # fmt: skip
+    """One value in one follow-up column of many rows of the latest date, at once, each change
+    logged on its row. Rows the person can't edit are skipped. Returns (set, skipped)."""
+    if column not in dataset.follow_up_columns():
+        raise FollowUpRefused("Only a follow-up column can be set here.")
+    attr = browse.attr(column)
+    with transaction.atomic():
+        _lock(dataset)
+        day = latest_date(dataset)
+        if day is None or any(getattr(row, AS_OF) != day for row in rows):
+            raise FollowUpRefused(
+                "Only the latest date can be changed: a newer list was uploaded. Reload the page."
+            )
+        mine = [row for row in rows if can_edit_row(row, person_id, edit_all)]
+        skipped = len(rows) - len(mine)
+        changing = {row._rowid: row for row in mine if not values_equal(getattr(row, attr), value)}
+        done = set()
+        if changing:
+            done = {
+                found[0]
+                for found in _run(
+                    sql.SQL(
+                        # RETURNING the old address: an updated row gets a new ctid
+                        "UPDATE {} t SET {} = %s, {} = NULL, _updated_at = now() "
+                        "FROM unnest(%s::tid[]) AS picked(old) "
+                        "WHERE t.ctid = picked.old AND t.{} = %s RETURNING picked.old::text"
+                    ).format(
+                        _table(dataset),
+                        sql.Identifier(column.name),
+                        sql.Identifier(RECHECK),
+                        sql.Identifier(AS_OF),
+                    ),
+                    (value, list(changing), day),
+                )
+            }
+            FollowUpLog.objects.bulk_create(
+                FollowUpLog(
+                    dataset=dataset, as_of=day, row_key=match_text(dataset, row),
+                    column=column.label, old=_shown(column, getattr(row, attr)),
+                    new=_shown(column, value), by=user,
+                )
+                for rowid, row in changing.items()
+                if rowid in done
+            )  # fmt: skip
+        gone = len(changing) - len(done)  # changed by someone else meanwhile: not touched
+    logger.info(
+        "%s set %s on %s row(s) of %s (%s skipped, %s changed meanwhile)",
+        user, column.label, len(mine) - gone, dataset.name, skipped, gone,
+    )  # fmt: skip
+    return len(mine) - gone, skipped + gone
 
 
 def mark_checked(dataset: Dataset, key: dict, person_id: str, manager: bool) -> None:

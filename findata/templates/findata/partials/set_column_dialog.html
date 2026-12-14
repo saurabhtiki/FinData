@@ -1,0 +1,40 @@
+{% comment %}
+  "Set a column": one value in one column of every ticked row. Shared by Edit rows (into the
+  draft) and follow-ups (saved at once). Lives inside an x-data with `ticked`, `all` and
+  `setCol`, opened with $refs.setDialog.showModal().
+  Needs: set_action (the URL), set_fields (edit_forms.field dicts; "choices" gives a pick-list),
+  table, back. Optional: set_note (shown under the title, may hold markup), set_button_tip,
+  set_confirm (ask "Set X on N rows?" first: it is saved at once).
+{% endcomment %}{% load humanize %}
+<dialog x-ref="setDialog" class="modal" aria-labelledby="{{ table.table_id }}-set-title">
+  <div class="modal-box">
+    <h3 id="{{ table.table_id }}-set-title" class="mb-1 text-lg font-semibold">Set a column</h3>
+    <p class="mb-3 text-sm text-base-content/70">One value for every ticked row (<span x-text="all ? '{{ table.page.paginator.count|intcomma }}' : ticked.length"></span>).{% if set_note %} {{ set_note|safe }}{% endif %}</p>
+    <form method="post" action="{{ set_action }}" class="space-y-3"
+          {% if set_confirm %}@submit="const label = $el.querySelector('select[name=column]').selectedOptions[0].text; if (!confirm('Set ' + label + ' on ' + (all ? '{{ table.page.paginator.count }}' : ticked.length) + ' row(s)? It is saved at once.')) $event.preventDefault()"{% endif %}>
+      {% csrf_token %}
+      <input type="hidden" name="back" value="{{ back }}">
+      <input type="hidden" name="filters" value="{{ table.filter_query }}">
+      <input type="hidden" name="all" :value="all ? '1' : ''">
+      <template x-for="key in ticked"><input type="hidden" name="keys" :value="key"></template>
+      <fieldset class="fieldset">
+        <legend class="fieldset-legend">Column</legend>
+        <select name="column" class="select select-sm w-full" x-model="setCol" required title="The column to give one value in every ticked row">
+          <option value="">Pick a column…</option>
+          {% for f in set_fields %}<option value="{{ f.name }}">{{ f.label }}</option>{% endfor %}
+        </select>
+      </fieldset>
+      {% for f in set_fields %}
+        <fieldset class="fieldset" x-show="setCol === '{{ f.name }}'" x-cloak :disabled="setCol !== '{{ f.name }}'">
+          <legend class="fieldset-legend"><span title="{{ f.tip }}">New {{ f.label }}</span> <span class="text-xs font-normal text-base-content/60">{{ f.type_label }}{% if not f.required %} · leave empty for blank{% endif %}</span></legend>
+          {% include "findata/partials/edit_input.html" %}
+        </fieldset>
+      {% endfor %}
+      <div class="modal-action">
+        <button type="button" class="btn btn-ghost" @click="$refs.setDialog.close()">Cancel</button>
+        <button class="btn btn-primary" :disabled="!setCol" title="{{ set_button_tip|default:'Give this value to every ticked row' }}">Set it</button>
+      </div>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>

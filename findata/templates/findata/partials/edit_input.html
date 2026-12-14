@@ -1,5 +1,10 @@
 {% comment %}One typed input of the row form / "Set a column". Needs `f` (edit_forms.field).{% endcomment %}
-{% if f.input_type == "yesno" %}
+{% if f.choices %}
+  <select name="{{ f.input_name }}" class="select select-sm w-full{% if f.error %} select-error{% endif %}" title="{{ f.tip }}">
+    {% if not f.required %}<option value="">(blank)</option>{% endif %}
+    {% for choice in f.choices %}<option{% if choice == f.value %} selected{% endif %}>{{ choice }}</option>{% endfor %}
+  </select>
+{% elif f.input_type == "yesno" %}
   <select name="{{ f.input_name }}" class="select select-sm w-full{% if f.error %} select-error{% endif %}" title="{{ f.tip }}">
     {% if not f.required %}<option value="">(blank)</option>{% endif %}
     <option{% if f.value == "Yes" %} selected{% endif %}>Yes</option>

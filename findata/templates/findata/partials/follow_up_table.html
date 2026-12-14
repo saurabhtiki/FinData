@@ -1,1 +1,64 @@
-{% include "django_datatable/list_table.html" with row_template="findata/partials/follow_up_row.html" actions_heading=True %}
+{% comment %}
+  The follow-up table: tick boxes on the left, an input per follow-up column, Save per row.
+  Above it: Save all (every row typed in since the page opened), and for ticked rows
+  "Set a column…" (saved at once). Built from django-datatable's own parts like edit_table.html.
+  A row with typing not saved yet is "dirty": Save all sends those rows only, and leaving the
+  page or the table asks first.
+{% endcomment %}
+{% load humanize %}
+<div id="{{ table.table_id }}" class="dt-wrap" hx-target="#{{ table.table_id }}" hx-swap="outerHTML" hx-indicator="this"
+     x-data="followUpTable({{ table.page|length }})" x-init="start()"
+     hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+     data-save-all-url="{% url 'findata:follow_up_save_all' dataset.id %}" data-back="{{ back }}"
+     @input="mark($event)" @change="mark($event)" @submit="saved($event)" @htmx:confirm="leaving($event)" @htmx:after-swap.camel="rescan()">
+  {% if save_note %}
+    <div role="{{ save_problem|yesno:'alert,status' }}" class="alert alert-soft {{ save_problem|yesno:'alert-warning,alert-success' }} mb-2 py-2 text-sm"><span>{{ save_note }}</span></div>
+  {% endif %}
+  <div class="mb-2 flex min-h-9 flex-wrap items-center gap-2">
+    <button type="button" class="btn btn-sm btn-primary" @click="saveAll()" :disabled="!count()"
+            title="Save every row you typed in at once. Rows with a mistake stay red, the others are saved">Save all <span class="badge badge-sm" x-show="count()" x-text="count()"></span></button>
+    <template x-if="ticked.length">
+      <div class="flex flex-wrap items-center gap-2 rounded-box bg-base-100 px-2 py-1 shadow-sm">
+        <span class="text-sm font-medium" x-text="(all ? '{{ table.page.paginator.count|intcomma }}' : ticked.length) + ' ticked'"></span>
+        <button type="button" class="btn btn-xs" title="Give one follow-up column the same value in every ticked row, e.g. Remarks “Called, will pay Friday”. Saved at once" @click="$refs.setDialog.showModal()">Set a column…</button>
+        <button type="button" class="btn btn-ghost btn-xs" title="Untick every row" @click="ticked = []; all = false">Clear</button>
+      </div>
+    </template>
+    {% if table.page.paginator.count > table.page|length %}
+      <span x-show="ticked.length && ticked.length === onPage" x-cloak class="text-sm">
+        <template x-if="!all"><button type="button" class="link link-primary" @click="all = true"{% if table.page.paginator.count > max_ticked %} disabled title="At most {{ max_ticked|intcomma }} rows at once: narrow the filter"{% else %} title="Tick every row that passes the search and filters, on every page"{% endif %}>Tick all {{ table.page.paginator.count|intcomma }} rows that match your filter</button></template>
+        <template x-if="all"><span>All {{ table.page.paginator.count|intcomma }} matching rows are ticked.</span></template>
+      </span>
+    {% endif %}
+  </div>
+
+  {% if table.has_any_rows %}
+    {% include "django_datatable/toolbar.html" %}
+    <div class="dt-scroll overflow-x-auto rounded-box bg-base-100{% if table.sticky_header %} dt-scroll-sticky{% endif %}">
+      <table class="table table-sm data-table{% if table.striped %} table-zebra{% endif %}{% if table.bordered %} dt-bordered{% endif %}">
+        <thead><tr>
+          <th class="dt-lead dt-sticky"><input type="checkbox" class="checkbox checkbox-xs" aria-label="Tick every row on this page" title="Tick every row on this page"
+              :checked="onPage && ticked.length === onPage"
+              @change="ticked = $event.target.checked ? [...$root.querySelectorAll('input[name=row_tick]')].map(box => box.value) : []; all = false"></th>
+          {% include "django_datatable/head_cells.html" with lead_column=True %}<th class="text-right">Actions</th>
+        </tr></thead>
+        <tbody>
+          {% for row in table.page %}
+            {% include "findata/partials/follow_up_row.html" with note=row.note error=row.error %}
+          {% empty %}
+            <tr><td colspan="{{ table.columns|length|add:2 }}" class="py-6 text-center text-base-content/70">Nothing matches your filters. <a href="{{ table.clear_all_url }}" hx-get="{{ table.clear_all_url }}" hx-push-url="true" class="link link-primary" title="Remove every filter and the search">Clear all filters</a></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="mt-2 flex justify-end">
+      <button type="button" class="btn btn-sm btn-primary" @click="saveAll()" :disabled="!count()" title="Save every row you typed in at once">Save all <span class="badge badge-sm" x-show="count()" x-text="count()"></span></button>
+    </div>
+    {% include "django_datatable/pager.html" %}
+  {% else %}
+    <div role="alert" class="alert alert-soft alert-info"><span>{{ empty_text }}</span></div>
+  {% endif %}
+
+  {% url 'findata:follow_up_set' dataset.id as set_action %}
+  {% include "findata/partials/set_column_dialog.html" with set_action=set_action set_note="It is <strong>saved at once</strong>, and each row's change goes into its History. Rows that aren't yours are skipped." set_button_tip="Save this value in every ticked row now" set_confirm=True %}
+</div>

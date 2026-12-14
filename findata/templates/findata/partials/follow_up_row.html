@@ -1,4 +1,5 @@
-{% comment %}One row of the follow-up table: the data (read-only), an input per follow-up column, Save. Also sent alone after a save (htmx swaps the row).{% endcomment %}{% load datatable %}<tr {% if row.recheck %}{% dt_row row "bg-warning/10" %}{% else %}{% dt_row row %}{% endif %}>
+{% comment %}One row of the follow-up table: a tick box, the data (read-only), an input per follow-up column, Save. Also sent alone after a save (htmx swaps the row). row.unsaved: typed values Save all couldn't save (they count as not saved yet).{% endcomment %}{% load datatable %}<tr {% if row.recheck %}{% dt_row row "bg-warning/10" %}{% else %}{% dt_row row %}{% endif %}{% if row.unsaved %} data-unsaved="{{ row.dom_id }}"{% endif %}>
+  <td class="dt-lead">{% if row.can_edit %}<input type="checkbox" name="row_tick" value="{{ row.key_json }}" x-model="ticked" @change="all = false" class="checkbox checkbox-xs" aria-label="Tick this row" title="Tick to give this row a value with Set a column">{% endif %}</td>
   {% for cell in row.cells %}<td {% dt_cell row cell.name cell.right|yesno:"text-right tabular-nums max-w-56 truncate,max-w-56 truncate" %}><span title="{{ cell.text }}">{{ cell.text }}</span></td>{% endfor %}
   {% for f in row.inputs %}<td {% dt_cell row f.attr "min-w-36 align-top" %}>
     {% if row.can_edit %}

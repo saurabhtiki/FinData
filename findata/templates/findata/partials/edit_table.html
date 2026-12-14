@@ -67,35 +67,6 @@
     <div role="alert" class="alert alert-soft alert-info"><span>{{ empty_text }} Use <strong>+ Add row</strong> to type one in.</span></div>
   {% endif %}
 
-  <dialog x-ref="setDialog" class="modal" aria-labelledby="findata-set-title">
-    <div class="modal-box">
-      <h3 id="findata-set-title" class="mb-1 text-lg font-semibold">Set a column</h3>
-      <p class="mb-3 text-sm text-base-content/70">One value for every ticked row (<span x-text="all ? '{{ table.page.paginator.count|intcomma }}' : ticked.length"></span>). Nothing is saved until <strong>Review &amp; save</strong>.</p>
-      <form method="post" action="{% url 'findata:edit_set' dataset.id %}" class="space-y-3">
-        {% csrf_token %}
-        <input type="hidden" name="back" value="{{ back }}">
-        <input type="hidden" name="filters" value="{{ table.filter_query }}">
-        <input type="hidden" name="all" :value="all ? '1' : ''">
-        <template x-for="key in ticked"><input type="hidden" name="keys" :value="key"></template>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">Column</legend>
-          <select name="column" class="select select-sm w-full" x-model="setCol" required title="Key columns can't be set for many rows: each row needs its own key">
-            <option value="">Pick a column…</option>
-            {% for f in set_fields %}<option value="{{ f.name }}">{{ f.label }}</option>{% endfor %}
-          </select>
-        </fieldset>
-        {% for f in set_fields %}
-          <fieldset class="fieldset" x-show="setCol === '{{ f.name }}'" x-cloak :disabled="setCol !== '{{ f.name }}'">
-            <legend class="fieldset-legend"><span title="{{ f.tip }}">New {{ f.label }}</span> <span class="text-xs font-normal text-base-content/60">{{ f.type_label }}{% if not f.required %} · leave empty for blank{% endif %}</span></legend>
-            {% include "findata/partials/edit_input.html" %}
-          </fieldset>
-        {% endfor %}
-        <div class="modal-action">
-          <button type="button" class="btn btn-ghost" @click="$refs.setDialog.close()">Cancel</button>
-          <button class="btn btn-primary" :disabled="!setCol" title="Put this value into your edits for every ticked row">Set it</button>
-        </div>
-      </form>
-    </div>
-    <form method="dialog" class="modal-backdrop"><button>close</button></form>
-  </dialog>
+  {% url 'findata:edit_set' dataset.id as set_action %}
+  {% include "findata/partials/set_column_dialog.html" with set_action=set_action set_note="Nothing is saved until <strong>Review &amp; save</strong>." set_button_tip="Put this value into your edits for every ticked row" %}
 </div>

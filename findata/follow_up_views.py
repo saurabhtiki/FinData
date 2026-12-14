@@ -1,25 +1,24 @@
-"""Follow-up screens (Phase 34): "My follow-ups" (the reports with rows for me), a report's
-follow-up rows (type the values, Save per row, at once) and the Allot page (managers only:
-filter, tick, allot to a person, or save the filter as a rule). See follow_ups.py."""
+"""Follow-up screens (Phase 34, 36): "My follow-ups" (the reports with rows for me), a report's
+follow-up rows (type the values; Save per row or Save all; tick rows and Set a column) and the
+Allot page (managers only: filter the table, tick, allot to a person, or save the table's filter
+as a rule). See follow_ups.py."""
 
 import hashlib
+import json
 import logging
-from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
-from django_datatable.datatable import Column, DataTable, table_response
+from django_datatable.datatable import table_response
 
 from findata.core.loading import UploadRejected
 
 from . import browse, edit_forms, edits, follow_ups
-from .browse_views import FILTER_TYPES, YES_NO, page_context
+from .browse_views import page_context
 from .models import ALLOTTED_TO, AllotRule, Dataset, DatasetColumn
-from .transform import company_data as filters_of
-from .transform_company import KINDS, _filter_columns
 from .views import _own_dataset, _page, company_required
 
 logger = logging.getLogger(__name__)
@@ -37,11 +36,13 @@ SHOWS = {
         ),
     ),
 }
-FILTER_NAME = "allot"  # the filter boxes are filter:allot:<n>:column …
-ALLOT_OPS = (
-    filters_of.IN, filters_of.NOT_IN, filters_of.RANGE, filters_of.CONTAINS, filters_of.EMPTY,
-    filters_of.NOT_EMPTY,
-)  # fmt: skip
+MAX_SAVE_ALL = 500  # rows one Save all may send
+
+
+def _back_query(request) -> str:
+    """The page's own filters sent back by a form: only a query string ("?show=all&…")."""
+    back = request.POST.get("back", "")
+    return back if back.startswith("?") else ""
 
 
 def _report(request, pk: int) -> Dataset:
@@ -77,7 +78,9 @@ def home(request):
     context = {
         "company": company,
         "manager": manager,
-        "reports": follow_ups.datasets_for(company.key, follow_ups.me(request), manager),
+        "reports": follow_ups.datasets_for(
+            company.key, follow_ups.me(request), manager, follow_ups.user_name(request)
+        ),
     }
     return _page(request, "findata/follow_ups_home.html", context)
 
@@ -102,7 +105,7 @@ def _inputs(columns, row=None, posted=None, errors=None) -> list[dict]:
     return found
 
 
-def _decorate(dataset: Dataset, rows, person: str, manager: bool) -> None:
+def _decorate(dataset: Dataset, rows, person: str, edit_all: bool) -> None:
     """What the row template needs (templates can't read names that start with _)."""
     data = dataset.data_columns()
     inputs = dataset.follow_up_columns()
@@ -119,79 +122,96 @@ def _decorate(dataset: Dataset, rows, person: str, manager: bool) -> None:
             for column in data
         ]
         row.inputs = _inputs(inputs, row)
-        row.can_edit = follow_ups.can_edit_row(row, person, manager)
+        row.can_edit = follow_ups.can_edit_row(row, person, edit_all)
         row.allotted = getattr(row, ALLOTTED_TO) or ""
         row.by_hand = bool(row._owner_by_hand)
         row.recheck = bool(row._recheck)
 
 
-def _table_columns(dataset: Dataset) -> list[Column]:
-    columns = [*dataset.data_columns(), *dataset.follow_up_columns(with_allotted=True)]
-    return [
-        Column(
-            browse.attr(column),
-            column.label,
-            type=FILTER_TYPES[column.data_type],
-            choices=YES_NO if column.data_type == DatasetColumn.BOOLEAN else None,
-        )
-        for column in columns
-    ]
+def _shows(manager: bool, edit_all: bool) -> list[str]:
+    if manager:
+        return [MINE, ALL, NOT_ALLOTTED, RECHECK]
+    if edit_all:  # the latest date's uploader: every row, but no allotting
+        return [ALL, MINE, NOT_ALLOTTED, RECHECK]
+    return [MINE, RECHECK]
+
+
+def _rows_queryset(dataset: Dataset, day, show: str, person: str, edit_all: bool):
+    queryset = follow_ups.rows_on(dataset, day)
+    if not edit_all or show == MINE:
+        queryset = queryset.filter(_owner=person)
+    if show == NOT_ALLOTTED:
+        queryset = queryset.filter(_owner__isnull=True)
+    elif show == RECHECK:
+        queryset = queryset.filter(_recheck=True)
+    return queryset
+
+
+def _pick_show(params, manager: bool, edit_all: bool) -> str:
+    shows = _shows(manager, edit_all)
+    show = params.get("show", "")
+    return show if show in shows else (ALL if edit_all else MINE)
+
+
+def _rows_table(request, params, dataset: Dataset):
+    """(table, context) of the follow-up page. `params`: the request (the table remembers its
+    filters) or a QueryDict (after Save all or Set a column: the page's own filters)."""
+    manager = follow_ups.is_manager(request)
+    edit_all = manager or follow_ups.is_uploader(request, dataset)
+    person = follow_ups.me(request)
+    day = follow_ups.latest_date(dataset)
+    query = params.GET if params is request else params
+    show = _pick_show(query, manager, edit_all)
+    table = follow_ups.make_table(
+        params,
+        dataset,
+        _rows_queryset(dataset, day, show, person, edit_all),
+        base_url=reverse("findata:follow_ups", args=[dataset.id]),
+        keep=("show",),
+        default_per_page=25,
+        column_toggle=True,
+        scope=show,
+    )
+    context = page_context(request, dataset, "follow_ups")
+    context.update(
+        table=table,
+        day=day,
+        show=show,
+        shows=[(key, *SHOWS[key]) for key in _shows(manager, edit_all)],
+        manager=manager,
+        edit_all=edit_all,
+        uploader=edit_all and not manager,
+        person=person,
+        numbers=follow_ups.counts(dataset, person),
+        set_fields=[
+            {**field, "choices": field_column.choices or []}
+            for field_column, field in (
+                (column, edit_forms.field(column, prefix="set_"))
+                for column in dataset.follow_up_columns()
+            )
+        ],
+        max_ticked=edits.MAX_TICKED,
+        back=table.url(add=[("page", table.page.number)]),  # Save all redraws this page
+        empty_text=(
+            "Nothing is loaded yet."
+            if day is None
+            else "No rows here."
+            if edit_all
+            else "No rows are allotted to you on this date."
+        ),
+    )
+    return table, context
 
 
 @require_GET
 @company_required()
 def rows(request, pk: int):
     dataset = _report(request, pk)
-    manager = follow_ups.is_manager(request)
-    person = follow_ups.me(request)
-    day = follow_ups.latest_date(dataset)
-    shows = [MINE, ALL, NOT_ALLOTTED, RECHECK] if manager else [MINE, RECHECK]
-    show = request.GET.get("show", "")
-    if show not in shows:
-        show = ALL if manager else MINE
-    queryset = follow_ups.rows_on(dataset, day)
-    if not manager or show == MINE:
-        queryset = queryset.filter(_owner=person)
-    if show == NOT_ALLOTTED:
-        queryset = queryset.filter(_owner__isnull=True)
-    elif show == RECHECK:
-        queryset = queryset.filter(_recheck=True)
-    data = dataset.data_columns()
-    table = DataTable(
-        request,
-        queryset,
-        _table_columns(dataset),
-        table_id="findata-follow-ups",
-        default_sort=[browse.attr(column) for column in dataset.key_columns()],
-        search_fields=[browse.attr(c) for c in data if c.data_type == DatasetColumn.TEXT],
-        search_placeholder="Find a row",
-        base_url=request.path,
-        keep=("show",),
-        noun="rows",
-        default_per_page=25,
-        column_toggle=True,
-        scope=show,
-    )
+    table, context = _rows_table(request, request, dataset)
     if table.wants_csv:
         logger.info("%s downloaded the follow-ups of %s", request.user, dataset.name)
         return table.csv_response(filename=f"{dataset.table_name}_follow_ups.csv")
-    _decorate(dataset, table.page, person, manager)
-    context = page_context(request, dataset, "follow_ups")
-    context.update(
-        table=table,
-        day=day,
-        show=show,
-        shows=[(key, *SHOWS[key]) for key in shows],
-        manager=manager,
-        numbers=follow_ups.counts(dataset, person),
-        empty_text=(
-            "Nothing is loaded yet."
-            if day is None
-            else "No rows here."
-            if manager
-            else "No rows are allotted to you on this date."
-        ),
-    )
+    _decorate(dataset, table.page, context["person"], context["edit_all"])
     return table_response(
         request,
         table,
@@ -220,9 +240,10 @@ def _row_answer(request, dataset: Dataset, key: dict, note: str = "", error: str
             '<tr><td colspan="99" class="text-warning">This row is no longer in the list. '
             "Reload the page.</td></tr>"
         )
-    _decorate(dataset, [row], follow_ups.me(request), follow_ups.is_manager(request))
+    _decorate(dataset, [row], follow_ups.me(request), follow_ups.edits_all(request, dataset))
     if typed is not None and typed.errors:
         row.inputs = _inputs(dataset.follow_up_columns(), posted=request.POST, errors=typed.errors)
+        row.unsaved = True  # still counts for Save all and the leave warning
     return render(
         request,
         "findata/partials/follow_up_row.html",
@@ -245,7 +266,7 @@ def save(request, pk: int):
             key,
             typed.values,
             follow_ups.me(request),
-            follow_ups.is_manager(request),
+            follow_ups.edits_all(request, dataset),
             follow_ups.user_name(request),
         )
     except follow_ups.FollowUpRefused as error:
@@ -255,6 +276,139 @@ def save(request, pk: int):
     return _row_answer(request, dataset, key, note=note)
 
 
+def _sent_rows(request, dataset: Dataset) -> list[tuple[dict, dict]]:
+    """Save all's rows: [(key, the typed inputs by input name)] (bad ones are left out)."""
+    try:
+        sent = json.loads(request.POST.get("rows", "[]"))
+    except ValueError:
+        sent = None
+    if not isinstance(sent, list):
+        logger.warning("Save all on %s: rows that can't be read", dataset.name)
+        raise UploadRejected("The rows sent can't be read. Reload the page and try again.")
+    if len(sent) > MAX_SAVE_ALL:
+        logger.warning("Save all on %s: %s rows sent, too many", dataset.name, len(sent))
+        raise UploadRejected(
+            f"At most {MAX_SAVE_ALL} rows can be saved at once. Save these in parts."
+        )
+    found = []
+    for item in sent:
+        if not isinstance(item, dict) or not isinstance(item.get("values"), dict):
+            continue
+        key = browse.read_key(dataset, str(item.get("key", "")))
+        if key is not None:
+            found.append((key, {str(k): str(v) for k, v in item["values"].items()}))
+    return found
+
+
+@require_POST
+@company_required()
+def save_all(request, pk: int):
+    """Save every changed row at once: good rows are saved, rows with a mistake keep what was
+    typed, marked red. Answers with the table again (htmx)."""
+    dataset = _report(request, pk)
+    person, user = follow_ups.me(request), follow_ups.user_name(request)
+    edit_all = follow_ups.edits_all(request, dataset)
+    try:
+        sent = _sent_rows(request, dataset)
+    except UploadRejected as error:  # logged where it is raised
+        sent, problem = [], str(error)
+    else:
+        problem = "" if sent else "Nothing to save: type in a row first."
+    typed_rows, refused, saved = {}, {}, {}
+    good = []
+    for key, values in sent:
+        typed = follow_ups.read_row(dataset, values)
+        name = browse.key_json(key)
+        if typed.errors:
+            typed_rows[name] = (values, typed.errors)
+            refused[name] = "Fix the marked values."
+        else:
+            good.append((key, typed.values))
+    if good:
+        saved, not_saved = follow_ups.save_rows(dataset, good, person, edit_all, user)
+        refused.update(not_saved)
+        for key, values in sent:  # keep what was typed on a row that was refused
+            name = browse.key_json(key)
+            if name in not_saved:
+                typed_rows[name] = (values, {})
+    table, context = _rows_table(request, QueryDict(_back_query(request)[1:]), dataset)
+    _decorate(dataset, table.page, person, edit_all)
+    inputs = dataset.follow_up_columns()
+    for row in table.page:
+        if row.key_json in typed_rows:
+            values, errors = typed_rows[row.key_json]
+            row.inputs = _inputs(inputs, posted=values, errors=errors)
+            row.error, row.unsaved = refused[row.key_json], True
+        elif row.key_json in saved:
+            row.note = "Saved" if saved[row.key_json] else "Nothing changed."
+    done = sum(1 for labels in saved.values() if labels)
+    parts = [f"Saved {done} row{'s' if done != 1 else ''}"] if sent else []
+    if refused:
+        parts.append(f"{len(refused)} need{'s' if len(refused) == 1 else ''} fixing")
+    context.update(save_note=" · ".join(parts), save_problem=problem or bool(refused))
+    if problem:
+        context["save_note"] = problem
+    logger.info("%s pressed Save all on %s: %s", user, dataset.name, context["save_note"])
+    return render(request, "findata/partials/follow_up_table.html", context)
+
+
+def _picked_rows(request, dataset: Dataset) -> list:
+    """Set a column's rows: the ticked ones, or every row matching the page's filters."""
+    if request.POST.get("all") == "1":
+        params = QueryDict(_back_query(request)[1:])
+        table = _rows_table(request, params, dataset)[0]
+        found = list(table.ordered[: edits.MAX_TICKED + 1])
+        if len(found) > edits.MAX_TICKED:
+            raise UploadRejected(
+                f"More than {edits.MAX_TICKED:,} rows match. Narrow the filter and try again."
+            )
+        return found
+    keys = [browse.read_key(dataset, text) for text in request.POST.getlist("keys")]
+    found = [edits.saved_row(dataset, key) for key in keys if key is not None]
+    return [row for row in found if row is not None]
+
+
+@require_POST
+@company_required()
+def set_column(request, pk: int):
+    """One value in a follow-up column of every ticked row, saved at once (like Edit rows'
+    Set a column, but without a draft)."""
+    dataset = _report(request, pk)
+    columns = {column.name: column for column in dataset.follow_up_columns()}
+    column = columns.get(request.POST.get("column", ""))
+    back = reverse("findata:follow_ups", args=[dataset.id]) + _back_query(request)
+    try:
+        if column is None:
+            raise UploadRejected("Pick the column to set.")
+        typed = follow_ups.read_row(dataset, {"fu_" + column.name: request.POST.get(
+            "set_" + column.name, "")})  # fmt: skip
+        if typed.errors:
+            raise UploadRejected(f"{column.label}: {typed.errors[column.name]}")
+        picked = _picked_rows(request, dataset)
+        if not picked:
+            raise UploadRejected("Tick the rows to change first.")
+        done, skipped = follow_ups.set_column(
+            dataset,
+            picked,
+            column,
+            typed.values[column.name],
+            follow_ups.me(request),
+            follow_ups.edits_all(request, dataset),
+            follow_ups.user_name(request),
+        )
+    except (UploadRejected, follow_ups.FollowUpRefused) as error:
+        text = getattr(error, "text", None) or str(error)
+        logger.warning("Set a column on %s refused: %s", dataset.name, text)
+        messages.error(request, text)
+        return redirect(back)
+    shown = browse.shown(column, typed.values[column.name]) or "(blank)"
+    text = f"{column.label} set to {shown} on {done:,} row{'s' if done != 1 else ''}."
+    if skipped:
+        text += f" {skipped:,} skipped: not yours, or changed meanwhile."
+    messages.success(request, text)
+    return redirect(back)
+
+
 @require_POST
 @company_required()
 def looks_right(request, pk: int):
@@ -262,7 +416,7 @@ def looks_right(request, pk: int):
     key = _key(request, dataset)
     try:
         follow_ups.mark_checked(
-            dataset, key, follow_ups.me(request), follow_ups.is_manager(request)
+            dataset, key, follow_ups.me(request), follow_ups.edits_all(request, dataset)
         )
     except follow_ups.FollowUpRefused as error:
         logger.warning("Looks right on %s refused: %s", dataset.name, error.text)
@@ -279,8 +433,9 @@ def history(request, pk: int):
     if row is None:
         logger.warning("Follow-up history of %s: the row is gone", dataset.name)
         raise Http404("That row is no longer in the list.")
-    manager = follow_ups.is_manager(request)
-    if not follow_ups.can_edit_row(row, follow_ups.me(request), manager):
+    if not follow_ups.can_edit_row(
+        row, follow_ups.me(request), follow_ups.edits_all(request, dataset)
+    ):
         logger.warning("%s asked for another person's follow-up history", request.user)
         raise Http404("That row isn't yours.")
     context = {
@@ -295,43 +450,28 @@ def history(request, pk: int):
 # ---------- Allot (managers) ----------
 
 
-def _allot_columns(dataset: Dataset) -> list[dict]:
-    """The columns a rule can filter on: the data columns, by the names people know."""
-    data = {column.name for column in dataset.data_columns()}
-    return [
-        {"name": label, "kind": KINDS[data_type]}
-        for label, (stored, data_type) in _filter_columns(dataset).items()
-        if stored in data
-    ]
-
-
-def _filter_query(params) -> list[tuple[str, str]]:
-    """The filter boxes of a request, to put in links and forms again."""
-    prefix = f"filter:{FILTER_NAME}:"
-    return [
-        (name, value)
-        for name in params
-        for value in params.getlist(name)
-        if name.startswith(prefix)
-    ]
-
-
-def _matching(dataset: Dataset, filters: list, only_free: bool):
-    """The latest date's rows matching the filters (raises UploadRejected for a bad one)."""
-    found = follow_ups.rows_on(dataset, follow_ups.latest_date(dataset))
-    if filters:
-        condition, params = follow_ups.rule_where(dataset, filters)
-        from django.db import connection
-
-        connection.ensure_connection()
-        found = found.extra(where=[condition.as_string(connection.connection)], params=params)
-    if only_free:
-        found = found.filter(_owner__isnull=True)
-    return found
+def _allot_table(params, dataset: Dataset):
+    return follow_ups.make_table(
+        params,
+        dataset,
+        follow_ups.rows_on(dataset, follow_ups.latest_date(dataset)),
+        table_id="findata-allot",
+        base_url=reverse("findata:follow_up_allot", args=[dataset.id]),
+        default_per_page=50,
+        push_url=True,
+    )
 
 
 def _person(request, picked: str) -> tuple[str, str] | None:
     return next(((pid, name) for pid, name in follow_ups.people(request) if pid == picked), None)
+
+
+def _allotted_column(dataset: Dataset) -> str:
+    return next(
+        browse.attr(c)
+        for c in dataset.follow_up_columns(with_allotted=True)
+        if c.name == ALLOTTED_TO
+    )
 
 
 @require_http_methods(["GET", "POST"])
@@ -340,62 +480,30 @@ def allot_page(request, pk: int):
     dataset = _report(request, pk)
     if not follow_ups.is_manager(request):
         return _not_allowed(request)
-    params = request.POST if request.method == "POST" else request.GET
-    only_free = params.get("only") == "free"
-    filter_error = ""
-    try:
-        filters = filters_of.read_filters(params, FILTER_NAME)
-    except UploadRejected as error:  # logged where it is raised
-        filters, filter_error = [], str(error)
     if request.method == "POST":
-        return _allot_post(request, dataset, filters, filter_error, only_free)
-    try:
-        queryset = _matching(dataset, filters, only_free)
-    except UploadRejected as error:
-        filter_error = str(error)
-        queryset = _matching(dataset, [], only_free)
-    keep = [name for name, _ in _filter_query(request.GET)] + ["only"]
-    table = DataTable(
-        request.GET,
-        queryset,
-        _table_columns(dataset),
-        table_id="findata-allot",
-        default_sort=[browse.attr(column) for column in dataset.key_columns()],
-        base_url=request.path,
-        keep=tuple(dict.fromkeys(keep)),
-        noun="rows",
-        default_per_page=50,
-        filter_builder=False,
-        push_url=True,
-    )
+        return _allot_post(request, dataset)
+    follow_ups.convert_old_rules(dataset)
+    table = _allot_table(request.GET, dataset)
     _decorate(dataset, table.page, follow_ups.me(request), True)
     context = page_context(request, dataset, "follow_ups")
     context.update(
         table=table,
         day=follow_ups.latest_date(dataset),
         people=follow_ups.people(request),
-        filters=filters,
-        filter_error=filter_error,
-        filter_words=[filters_of.filter_words(item) for item in filters],
-        only_free=only_free,
-        filter_pairs=_filter_query(request.GET),
-        allot_columns=_allot_columns(dataset),
-        filter_ops={
-            "words": filters_of.OPS,
-            "kinds": {
-                k: [o for o in v if o in ALLOT_OPS] for k, v in filters_of.OPS_BY_KIND.items()
-            },
-        },
-        max_filters=filters_of.MAX_FILTERS,
+        rule_problem=follow_ups.filter_problem(dataset, table),
+        filter_words=follow_ups.filter_words(table),
+        not_allotted_url="?" + f"af={_allotted_column(dataset)}:blank",
         rules=[
             {
                 "rule": rule,
-                "words": " and ".join(filters_of.filter_words(item) for item in rule.filters),
+                "words": follow_ups.rule_words(rule),
                 "problem": follow_ups.rule_problem(rule),
+                "old": not rule.table_filter,
             }
             for rule in dataset.allot_rules.all()
         ],
         numbers=follow_ups.counts(dataset),
+        max_ticked=edits.MAX_TICKED,
         empty_text="Nothing is loaded yet.",
     )
     return table_response(
@@ -403,27 +511,28 @@ def allot_page(request, pk: int):
     )
 
 
-def _allot_post(request, dataset: Dataset, filters: list, filter_error: str, only_free: bool):
+def _allot_post(request, dataset: Dataset):
+    filters = request.POST.get("filters", "")
     back = reverse("findata:follow_up_allot", args=[dataset.id])
-    query = urlencode(_filter_query(request.POST) + ([("only", "free")] if only_free else []))
-    back_to = f"{back}?{query}" if query else back
+    back_to = f"{back}?{filters}" if filters else back
     action = request.POST.get("action", "")
     user = follow_ups.user_name(request)
     picked = request.POST.get("person", "")
     person = _person(request, picked) if picked else None
+    table = _allot_table(QueryDict(filters), dataset)
     try:
-        if filter_error:
-            raise UploadRejected(filter_error)
         if action != "rules" and person is None:
             raise UploadRejected("Pick the person to allot to.")
         if action == "rule":
-            follow_ups.save_rule(dataset, filters, person, user)
+            follow_ups.save_rule(dataset, table, person, user)
             messages.success(
                 request, f"Rule saved: these rows now go to {person[1]}, also on the next dates."
             )
             return redirect(back_to)
         if action == "all":
-            found = list(_matching(dataset, filters, only_free)[: edits.MAX_TICKED + 1])
+            if table.errors:
+                raise UploadRejected(table.errors[0])
+            found = list(table.ordered[: edits.MAX_TICKED + 1])
             if len(found) > edits.MAX_TICKED:
                 raise UploadRejected(
                     f"More than {edits.MAX_TICKED:,} rows match. Narrow the filter and try again."

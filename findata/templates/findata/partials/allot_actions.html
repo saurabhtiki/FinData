@@ -1,14 +1,16 @@
 {% load humanize %}
 <form id="fd-allot-form" method="post" action="{% url 'findata:follow_up_allot' dataset.id %}" class="mb-2 flex flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 p-2">
   {% csrf_token %}
-  {% for name, value in filter_pairs %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
-  {% if only_free %}<input type="hidden" name="only" value="free">{% endif %}
+  <input type="hidden" name="filters" value="{{ table.filter_query }}">
   <select name="person" class="select select-sm w-48" title="Who gets the rows" aria-label="Allot to">
     <option value="">Allot to…</option>
     {% for person_id, name in people %}<option value="{{ person_id }}">{{ name }}</option>{% endfor %}
   </select>
   <button name="action" value="ticked" class="btn btn-sm btn-primary" :disabled="!ticked.length" title="Give the ticked rows to this person (by hand: the rules leave them alone, and they stay with them on the next dates)">Allot <span x-text="ticked.length"></span> ticked</button>
-  <button name="action" value="all" class="btn btn-sm" title="Give every row that matches the filter ({{ table.page.paginator.count|intcomma }}) to this person, by hand" onclick="return confirm('Allot all {{ table.page.paginator.count }} matching rows by hand?')">Allot all {{ table.page.paginator.count|intcomma }} matching</button>
-  <button name="action" value="rule" class="btn btn-sm btn-secondary btn-soft" {% if not filters %}disabled{% endif %} title="{% if filters %}Save this filter → person as a rule: it allots the matching rows now and on every new date{% else %}Add a filter line first: a rule needs one{% endif %}">Save as rule</button>
+  <button name="action" value="all" class="btn btn-sm" title="Give every row that matches the filter ({{ table.page.paginator.count|intcomma }}) to this person, by hand"{% if table.page.paginator.count > max_ticked %} disabled{% endif %} onclick="return confirm('Allot all {{ table.page.paginator.count }} matching rows by hand?')">Allot all {{ table.page.paginator.count|intcomma }} matching</button>
+  <span class="tooltip tooltip-bottom" data-tip="{% if rule_problem %}{{ rule_problem }}{% else %}Save this filter → person as a rule: it allots the matching rows now and on every new date{% endif %}">
+    <button name="action" value="rule" class="btn btn-sm btn-secondary btn-soft"{% if rule_problem %} disabled{% endif %}>Save as rule</button>
+  </span>
   <button name="action" value="rules" class="btn btn-sm btn-ghost" :disabled="!ticked.length" title="Take the ticked rows back from hand allotting: the rules decide again">Back to rules</button>
+  {% if filter_words %}<p class="w-full text-xs text-base-content/70">Filter: {{ filter_words }}</p>{% endif %}
 </form>

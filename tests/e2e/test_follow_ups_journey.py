@@ -1,5 +1,6 @@
-"""Phase 34: a manager allots rows by a rule on the Allot page; the person types a remark and
-saves the row at once; the next date's list carries it over."""
+"""Phase 34 / 36: a manager filters the Allot page's table (Advanced filter) and saves it as a
+rule; the person types remarks, saves one row, then Save all, then ticks rows and sets a column;
+the next date's list carries the values over."""
 
 import copy
 
@@ -52,14 +53,17 @@ def test_allot_by_rule_then_type_and_save_a_row(page, site):
     assert report.columns.filter(is_follow_up=True).count() == 5  # 4 + Allotted to
 
     page.goto(f"{site}/findata/{report.id}/follow-ups/allot/")
-    page.get_by_label("Column").select_option("Area")
-    page.get_by_label("Values").fill("Pune")
-    page.get_by_role("button", name="Show rows").click()
+    page.get_by_role("button", name="Advanced filter", exact=True).click()
+    panel = page.get_by_role("dialog", name="Advanced filter")
+    panel.get_by_label("Column").first.select_option(label="Area")
+    panel.get_by_label("Test").first.select_option("eq")
+    panel.get_by_label("Value").first.fill("Pune")
+    panel.get_by_role("button", name="Apply").click()
     expect(page.locator("#findata-allot tbody tr")).to_have_count(3)
     page.get_by_label("Allot to").select_option(label="ravi")
     page.get_by_role("button", name="Save as rule").click()
     expect(page.get_by_text("Rule saved")).to_be_visible()
-    expect(page.get_by_text("Area is one of Pune → ravi")).to_be_visible()
+    expect(page.get_by_text("Advanced: Area is “Pune” → ravi")).to_be_visible()
 
     signed_in(page, site, ravi)
     page.goto(f"{site}/findata/follow-ups/")
@@ -71,6 +75,29 @@ def test_allot_by_rule_then_type_and_save_a_row(page, site):
     first.get_by_label("Status").select_option("Promised")
     first.get_by_role("button", name="Save").click()
     expect(table.get_by_text("Saved: Remarks, Status")).to_be_visible()
+
+    # Save all: two rows typed in, one press
+    rows = table.locator("tbody tr")
+    rows.nth(1).get_by_label("Remarks").fill("Call Monday")
+    rows.nth(2).get_by_label("Remarks").fill("Disputed bill")
+    table.get_by_role("button", name="Save all").first.click()
+    expect(page.locator("#findata-follow-ups").get_by_text("Saved 2 rows")).to_be_visible()
+
+    # Set a column on the ticked rows (saved at once, after a confirm)
+    table = page.locator("#findata-follow-ups")
+    table.get_by_label("Tick this row").nth(1).check()
+    table.get_by_label("Tick this row").nth(2).check()
+    table.get_by_role("button", name="Set a column…").click()
+    dialog = table.get_by_role("dialog")
+    dialog.locator("select[name=column]").select_option(label="Expected amount")
+    dialog.locator("input[name=set_expected_amount]").fill("500")
+    page.once("dialog", lambda box: box.accept())
+    dialog.get_by_role("button", name="Set it").click()
+    expect(page.get_by_text("Expected amount set to 500")).to_be_visible()
+    assert sql(
+        "SELECT remarks, expected_amount::int FROM co_acme.outstanding "
+        "WHERE _as_of_date = '2026-12-12' AND area = 'Pune' ORDER BY row_id"
+    ) == [("Paying Friday", None), ("Call Monday", 500), ("Disputed bill", 500)]
 
     load(client, report, DAY2, "2026-12-13")
     assert sql(

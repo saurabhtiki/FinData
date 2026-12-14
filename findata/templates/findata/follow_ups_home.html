@@ -9,7 +9,7 @@
 {% if reports %}
 <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
   {% for item in reports %}
-  <a href="{% url 'findata:follow_ups' item.dataset.id %}{% if not manager %}?show=mine{% endif %}" class="card border border-base-300 bg-base-100 transition hover:border-primary" title="Open {{ item.dataset.name }}'s follow-ups">
+  <a href="{% url 'findata:follow_ups' item.dataset.id %}{% if not manager and not item.uploader %}?show=mine{% endif %}" class="card border border-base-300 bg-base-100 transition hover:border-primary" title="Open {{ item.dataset.name }}'s follow-ups">
     <div class="card-body gap-2 p-4">
       <div class="flex items-center justify-between gap-2">
         <h2 class="card-title text-base">{{ item.dataset.name }}</h2>
@@ -17,7 +17,8 @@
       </div>
       <div class="flex flex-wrap gap-2 text-sm">
         <span class="badge badge-primary badge-soft" title="Rows allotted to you on the latest date">{{ item.mine|intcomma }} mine</span>
-        {% if manager %}
+        {% if item.uploader %}<span class="badge badge-info badge-soft" title="You uploaded the latest date's list, so you can fill in every row of it">you uploaded</span>{% endif %}
+        {% if manager or item.uploader %}
           <span class="badge badge-soft" title="All rows on the latest date">{{ item.rows|intcomma }} rows</span>
           {% if item.not_allotted %}<span class="badge badge-warning badge-soft" title="Rows no rule took and nobody allotted">{{ item.not_allotted|intcomma }} not allotted</span>{% endif %}
         {% endif %}

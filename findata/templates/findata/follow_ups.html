@@ -14,10 +14,11 @@
       {% endfor %}
     </div>
   </div>
+  {% if uploader %}<span class="badge badge-info badge-soft" title="You uploaded this date's list, so you can fill in every row of it (allotting stays with the managers)">You uploaded this list</span>{% endif %}
   {% if manager %}<a class="btn btn-sm btn-secondary btn-soft" href="{% url 'findata:follow_up_allot' dataset.id %}" title="Give rows to people: tick and allot, or save a filter as a rule that runs on every new date">Allot rows…</a>{% endif %}
 </div>
-<p class="mb-2 text-xs text-base-content/60">Type in the boxes and press <strong>Save</strong> on that row: it is saved at once. Uploads never change these values; they carry over to the next date's rows.</p>
-<div x-data>{% include "findata/partials/follow_up_table.html" %}</div>
+<p class="mb-2 text-xs text-base-content/60">Type in the boxes, then press <strong>Save</strong> on that row or <strong>Save all</strong> for every row you typed in. To give many rows one value, tick them and use <strong>Set a column…</strong>. Uploads never change these values; they carry over to the next date's rows.</p>
+{% include "findata/partials/follow_up_table.html" %}
 <dialog id="findata-fu-history" class="modal" aria-labelledby="findata-fu-history-title">
   <div class="modal-box max-w-2xl">
     <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" title="Close" aria-label="Close">✕</button></form>
@@ -25,4 +26,47 @@
   </div>
   <form method="dialog" class="modal-backdrop"><button>close</button></form>
 </dialog>
+<script>
+// The follow-up table's state: ticked rows, and the rows typed in but not saved yet ("dirty",
+// by their Save form's id). Save all sends only those; leaving with any asks first.
+function followUpTable(onPage) {
+  return {
+    ticked: [], all: false, onPage, setCol: "", dirty: {}, saving: false,
+    start() {
+      this.rescan();
+      window.onbeforeunload = () => (this.count() && !this.saving ? true : undefined);
+    },
+    rescan() {  // rows sent back with a mistake still hold typing that isn't saved
+      this.$root.querySelectorAll("[data-unsaved]").forEach((row) => { this.dirty[row.dataset.unsaved] = true; });
+    },
+    count() { return Object.keys(this.dirty).filter((id) => document.getElementById(id)).length; },
+    mark(event) {
+      const box = event.target;
+      if (box.name && box.name.startsWith("fu_") && box.form) this.dirty[box.form.id] = true;
+    },
+    saved(event) {  // a row's own Save, or Set a column (a whole page load)
+      delete this.dirty[event.target.id];
+      if (event.target.closest("dialog")) this.saving = true;
+    },
+    leaving(event) {  // sorting, filters or pages redraw the table: typing would be lost
+      if (this.saving || event.detail.target !== this.$root || !this.count()) return;
+      if (!confirm("You typed in rows that are not saved yet. Leave them unsaved?")) event.preventDefault();
+    },
+    saveAll() {
+      const rows = Object.keys(this.dirty).map((id) => document.getElementById(id)).filter(Boolean).map((form) => {
+        const values = {};
+        for (const box of form.elements) if (box.name && box.name.startsWith("fu_")) values[box.name] = box.value;
+        return { key: form.querySelector("[name=key]").value, values };
+      });
+      if (!rows.length) return;
+      this.saving = true;
+      htmx.ajax("POST", this.$root.dataset.saveAllUrl, {
+        target: "#" + this.$root.id, swap: "outerHTML",
+        values: { rows: JSON.stringify(rows), back: this.$root.dataset.back },
+        headers: { "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]")?.value || "" },
+      }).finally(() => { this.saving = false; });
+    },
+  };
+}
+</script>
 {% endblock %}
