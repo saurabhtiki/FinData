@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 36 done (follow-ups: Allot page uses the table's own filters for rules, Save all, Set a column on ticked rows, the latest date's uploader fills in every row; `docs/plan.md`).
+Phase 37 done (`findata/reading.py`: read-only access for other apps to dataset rows and saved workspace tables; `docs/plan.md`).

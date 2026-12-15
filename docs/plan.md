@@ -1,52 +1,81 @@
-# Phase 36 plan: Easier follow-ups (one-table allotting, Save all, Set a column, uploader rights)
+# Phase 37 plan: Reading FinData from another app (read-only)
 
-**Status: done** (`tests/test_follow_ups.py`, `tests/e2e/test_follow_ups_journey.py`). Phase 35 plan: `docs/plan-phase-35.md`. Phase 34 (follow-ups): `docs/plan-phase-34.md`.
+**Status: done** (`tests/test_reading.py`). Phase 36 plan: `docs/plan-phase-36.md`.
 
 ## Context
-Feedback on Phase 34 follow-ups:
-1. The Allot page's "1. Filter the rows" box is confusing. People want one table with its own filters (Advanced filter too), then tick and allot, or save that filter as a rule.
-2. Typing values row by row is slow. People want **Save all**, and **Set a column** for many ticked rows, like Edit rows.
-3. The person who uploads the list should also be able to fill in the follow-up values.
+CoinERP (the host) wants a new app that reads FinData data:
+1. **Dataset tables** in Postgres, e.g. `sales`.
+2. **Workspace tables** after the steps have run, e.g. "Recon result" in the "Bank recon" workspace.
+
+Read-only. Today there is no official way to do this: `browse.rows()` is internal, and a workspace needs three internal pieces glued together. So FinData gets one small public file, `findata/reading.py`. CoinERP imports only from it, and FinData keeps it working when its own insides change.
+
+Writing (add or update rows from another app) is a later phase. It will go through FinData's checks, history, undo and approvals, never straight SQL.
 
 ## Agreed decisions
 | Topic | Decision |
 |---|---|
-| Allot page | No separate filter box. The table's own filters (column filters, Advanced filter AND / OR, Find box) pick the rows. Then tick → **Allot to**, or **Save as rule** |
-| What a rule saves | The table's current filter, Find box included ("what you see is what the rule takes"). Example: Area is Pune OR Nashik, and Amount > 50,000 → Ravi |
-| Rule columns | The report's own columns only. A filter on Allotted to or a follow-up column greys out **Save as rule**, with a tooltip. It can still be used to tick and allot by hand |
-| Old rules | Converted once to the new shape. A rule that can't be converted exactly keeps working as before and is marked "Please re-save this rule" |
-| Save all | Button at the top and bottom of the follow-up table. Only changed rows are sent. Good rows are saved; rows with a mistake stay red, with the message ("Saved 12 rows · 1 needs fixing"). The per-row Save stays. Leaving the page with unsaved typing asks first |
-| Set a column | Ticks, "Tick all N rows that match your filter" and the **Set a column…** dialog, reused from Edit rows. Saves **at once** after a confirm ("Set Remarks on 40 rows?"). Each row's change goes into its History. Rows you can't edit are skipped and counted ("38 set, 2 skipped: not yours") |
-| Uploader | Whoever uploaded the **latest date's** file (all of them, if that date came from two files). An automatic API or server pull gives nobody extra rights |
-| Uploader rights | Sees **All** rows of the latest date and can type values, Save all, Set a column and press Looks right. No allotting and no rules (managers only). "My follow-ups" lists the report for them |
+| How | Python functions in `findata/reading.py`. CoinERP calls them directly (same database and disk). No web API |
+| Which company | From the request, through the host's `GET_COMPANY` hook. A background job with no user passes `company_key="acme"` and `request=None`. CoinERP is responsible for that call being allowed |
+| Who may read | Anyone the company hook allows. Which users can open CoinERP's pages is CoinERP's job |
+| Follow-up rows | **No** per-person filtering. Every reader sees all rows |
+| Dataset read | `dataset_rows(...)` returns a Django queryset (filter in Postgres). `dataset_frame(...)` returns a pandas table |
+| Dated datasets (snapshots) | The latest date by default. `as_of=date(2026, 3, 31)` gets one date, `as_of="all"` gets every date |
+| Internal columns | **Not hidden**: `_batch_id`, `_updated_at` and the follow-up columns come back as well |
+| pandas headings | Column names (`invoice_no`) by default. `labels=True` gives display labels ("Invoice No.") |
+| Workspace version | The current version by default. `version="March"` picks one by name. Only saved work is read, never unsaved edits in Transform |
+| Workspace tables | Any table by name, input or made by the steps, the same list as Transform |
+| Speed | Workspace tables are built once and kept in memory until the workspace is saved again (same as Ask AI) |
+| Memory full | A clear error: "The server is busy (its memory is full). Please try again in a few minutes." |
+| Lists | `list_datasets` and `list_workspaces` for pick-lists |
+| Errors | One error type, `FinDataReadError`, with a message ready to show users. Logged before raising |
+
+## The functions (`findata/reading.py`)
+```python
+from findata.reading import (
+    dataset_rows, dataset_frame, list_datasets,
+    workspace_table, workspace_tables, list_workspaces, FinDataReadError,
+)
+
+dataset_rows(request, "sales").filter(customer="Ravi")        # queryset
+dataset_frame(request, "stock", as_of=date(2026, 3, 31))      # pandas, one date
+dataset_frame(None, "sales", company_key="acme", labels=True) # background job
+list_datasets(request)                       # ["customers", "sales", "stock"]
+
+workspace_table(request, "Bank recon", "Recon result")        # one pandas table
+workspace_tables(request, "Bank recon", version="March")      # {"Bank": ..., "Recon result": ...}
+list_workspaces(request)                     # ["Bank recon", ...]
+```
+Example errors:
+- "Dataset 'sales' not found for company ACME"
+- "Workspace 'Bank recon' has no saved version yet"
+- "Workspace 'Bank recon' has no table 'Recon'. Tables: Bank, Ledger, Recon result"
+- "Step 3 'Match' failed: column 'amount' is missing"
 
 ## How it is built
-**Model** (`findata/models.py` + migration):
-- `AllotRule.table_filter` (text): the table's filter as a query string (column filters, advanced rules, Find). The old `filters` stays only for rules that couldn't be converted.
-- Old rules are converted the first time their report's rules are read (`convert_old_rules`, safer than a data migration that would need today's code): `in` → Advanced "is" (one value: AND with the rest; several values: OR, and then it must be the only Advanced rule), `range` → the column's range, `contains` → the column's text box, `empty` / `not_empty` → Advanced "is blank" / "is not blank". `not_in` (and anything else with no exact match) is left as is, still runs, and is flagged. Note: Advanced "is" ignores capitals, the old "is one of" did not.
+- **Company:** `_company(request, company_key)`. With a request it uses `company.current_company(request)` and refuses if no company is set. With `company_key` and no request it trusts the caller.
+- **Datasets:** reuse `browse.row_model(dataset)` and `browse.rows(dataset)`. A missing table becomes a `FinDataReadError` instead of an empty result. Snapshots are filtered on `as_of` (latest by default). `dataset_frame` builds the pandas table from `.values()`, with columns in the definition's order and Decimal/date types kept.
+- **Workspaces:** the same steps as `ask.chat_store`:
+  1. `version_file(version)`
+  2. `load_tables`
+  3. `restore` into a store from `registry` (after `check_capacity()`)
+  4. read `store.result`
 
-**`findata/follow_ups.py`:**
-- `rule_rows(dataset, rule, day)`: builds the follow-up table (`DataTable`) from `table_filter`, so a rule matches exactly the rows the screen showed. `apply_rules` turns each rule's filtered rows into its WHERE, keeping the existing "first rule wins, hand-allotted rows left alone" UPDATE. Old-shape rules still use `rule_where`.
-- `rule_columns_ok(table)`: refuses a filter that uses Allotted to or a follow-up column.
-- `uploaders(dataset, day)`: the `Upload.user` names of the confirmed uploads that loaded that date (blank names dropped).
-- `can_edit_row(row, person, manager, uploader)`: managers, the row's person, or an uploader of the latest date.
-- `save_rows(dataset, rows, …)`: Save all; each row goes through the existing `save_row` checks. Returns saved / errors per row.
-- `set_column(dataset, keys, column, value, …)`: one value on many rows in one transaction, logged per row, skipping rows the person can't edit.
+  A small module-level cache maps `(version.pk, version.saved_at)` to the store id. A new save changes the stamp, so the tables are built again. A store swept for being idle is rebuilt too. A lock stops two requests building the same version at once. Copies of the frames are handed out so callers can't change the cached ones.
+- Failed steps (`RecipeFailed` and similar), `WorkspaceGone`, a locked DuckDB file and `ServerBusy` all become `FinDataReadError` with a clear message.
+- **Nothing writes:** no saves, no locks taken on the workspace and no change to `changed_at`.
 
-**`findata/follow_up_views.py`:**
-- Allot page: the filter box and `allotFilters()` script are removed. `filter_builder=True`; the "Only not allotted" link becomes an Allotted to = blank filter. Save as rule posts `table.filter_query`. "Allot all N matching" uses the same table filter (like `_picked_keys` in [edit_views.py:44](../findata/edit_views.py#L44)).
-- Follow-up page: tick column, the Set-a-column dialog (shared partial taken out of [edit_table.html](../findata/templates/findata/partials/edit_table.html), so Edit rows and follow-ups use one copy), Save all. The uploader gets the **All** view.
-- New URLs: `follow_up_save_all`, `follow_up_set`.
+## Tests (`tests/test_reading.py`)
+- Dataset read: queryset and frame; filters work; internal columns present; `labels=True` headings.
+- Snapshot: latest date by default, one chosen date, `"all"`.
+- Company: from the request; `company_key` for a background job; a dataset of another company is not found; no company → error.
+- Workspace: current version; named version; input and step-made tables; unknown table or version → error listing what exists; no saved version → error.
+- Cache: a second read doesn't rebuild; after a save, the next read rebuilds.
+- Memory full → `FinDataReadError` "busy" message.
+- Lists return names sorted.
 
-**Templates:** `follow_up_allot.html`, `allot_actions.html`, `follow_up_table.html` (custom table with tick column, like `edit_table.html`), `follow_up_row.html` (tick box; inputs marked "changed" on typing). Tooltips on every new button.
+## Docs
+README section "Reading FinData from another app", with the examples above and a note that writing is not supported yet.
 
-## Verification
-- `tests/test_follow_ups.py`, new tests:
-  - A rule saved from the table filter (column filter, Advanced OR, Find) allots the same rows on the next date.
-  - A filter on Allotted to or a follow-up column can't be saved as a rule, but can be ticked and allotted.
-  - Old rules are converted; a `not_in` rule keeps running and is flagged.
-  - Save all: good rows saved, bad rows reported, nothing else touched.
-  - Set a column: ticked rows and all matching, logged per row, other people's rows skipped for an executive, the 10,000-row cap.
-  - Uploader: can edit every row of the latest date they uploaded, not after someone else uploads a newer date, can't allot. An API pull gives no rights.
-- Browser test: allot with the Advanced filter → Save as rule → next date's upload allots the same rows. Then tick 3 rows → Set a column → Save all.
-- Full suite, ruff, `manage.py check`, then `/code-review`. Update `CLAUDE.md` "Current phase", `docs/project.md` roadmap and `docs/plan.md` status.
+## Not in this phase
+- Writing rows from another app (a later phase).
+- The CoinERP app itself (built in CoinERP after this phase).

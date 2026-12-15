@@ -51,6 +51,35 @@ must run as **one process** (threads are fine). Monthly runs of a built recipe d
 
 The database must be PostgreSQL (16+). Each company's tables live in schema `co_<company key>`.
 
+## Reading FinData from another app
+Another app in the host project reads datasets and saved workspaces through `findata.reading`,
+the only part of FinData it should import. It is **read-only**: adding or changing rows from
+another app is not supported yet.
+```python
+from datetime import date
+from findata.reading import (
+    FinDataReadError, dataset_frame, dataset_rows, list_datasets,
+    list_workspaces, workspace_table, workspace_tables,
+)
+
+dataset_rows(request, "sales").filter(customer="Ravi")        # Django queryset (runs in PostgreSQL)
+dataset_frame(request, "stock", as_of=date(2026, 3, 31))      # pandas table, one date
+dataset_frame(request, "sales", labels=True)                  # headings "Invoice No." not "invoice_no"
+dataset_frame(None, "sales", company_key="acme")              # a background job (no user)
+list_datasets(request)                                        # ["customers", "sales", "stock"]
+
+workspace_table(request, "Bank recon", "Recon result")        # one table after the steps ran
+workspace_tables(request, "Bank recon", version="March")      # {"Bank": ..., "Recon result": ...}
+list_workspaces(request)                                      # ["Bank recon", ...]
+```
+- **Company:** taken from the request (`GET_COMPANY`). With no request, pass `company_key`; your own code must make sure that call is allowed.
+- **Rows and columns:** every row and every column, system ones too (`_batch_id`, `_updated_at`, follow-up owner). Follow-up rows are not filtered per person.
+- **Dated datasets:** the latest date unless `as_of` gives a date, or `"all"`.
+- **Workspaces:** the current version unless `version` names one; only saved work. The tables are built from the saved inputs and steps once, kept in memory until the version is saved again, and handed out as copies.
+- **Field names in `dataset_rows`:** the column names, except a name Django can't use as a field (e.g. `id`, or one with `__` or ending in `_`): that column is `col<column id>` there. `dataset_frame` always uses the real names; with `labels=True`, two columns with the same label get their name added, e.g. "Amount (amount_inr)".
+- **Memory:** `dataset_frame` and workspace tables load rows into the server's memory; when FinData's memory budget is full they raise "The server is busy…". Use `dataset_rows` with filters for big tables.
+- **Errors:** every problem with the request or the data raises `FinDataReadError` with a message you can show as it is, e.g. "Dataset 'sales' not found for company ACME Ltd" or "Workspace 'Bank recon' has no saved version yet".
+
 ## Run the demo
 1. Create a PostgreSQL user that can create databases, and a database (see `.env.example`).
 2. Copy `.env.example` to `.env.development` and fill in the password.
