@@ -69,7 +69,8 @@ class FollowUpRefused(Exception):
 
 
 def _default_people() -> list[tuple[str, str]]:
-    users = get_user_model().objects.filter(is_active=True).order_by("username")
+    user_model = get_user_model()
+    users = user_model.objects.filter(is_active=True).order_by(user_model.USERNAME_FIELD)
     return [(str(user.pk), user.get_full_name() or user.get_username()) for user in users]
 
 
