@@ -32,6 +32,7 @@
     <button type="button" class="btn btn-ghost btn-xs" title="Every change to this row's follow-ups, on all dates: who, when, old → new"
       hx-get="{% url 'findata:follow_up_history' dataset.id %}?key={{ row.key_json|urlencode }}" hx-target="#findata-fu-history-body" hx-swap="innerHTML" hx-push-url="false"
       onclick="document.getElementById('findata-fu-history').showModal()">History</button>
+    {% if row.marks %}<div class="mt-1">{% include "findata/partials/row_marks.html" with marks=row.marks %}</div>{% endif %}
     {% if note %}<div class="text-xs text-success" role="status">{{ note }}</div>{% endif %}
     {% if error %}<div class="max-w-56 whitespace-normal text-xs text-error" role="alert">{{ error }}</div>{% endif %}
     {% if row.recheck %}<div class="text-xs text-warning" title="Yesterday had a different number of look-alike rows, so the values were not copied: please type them again">Please re-check</div>{% endif %}

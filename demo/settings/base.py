@@ -116,6 +116,7 @@ FINDATA = {
     "CAN_EDIT_DEFINITIONS": "demo.hooks.can_edit_definitions",
     "SET_COMPANY": "demo.hooks.set_company",
     "NOTIFY": "demo.hooks.notify",  # emails events to ADMINS (console in development)
+    "ROW_ACTIONS": "demo.hooks.row_actions",  # Actions ▾ → "Make a note" (demo/views.py)
     "WORKSPACE_DIR": BASE_DIR / "data" / "workspaces",  # saved Transform work (data/ is ignored)
 }
 

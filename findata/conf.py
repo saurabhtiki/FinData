@@ -15,6 +15,7 @@ FINDATA = {
     "UPDATE_TASK": "myapp.hooks.update_task",        # task id, action, **data -> None / "by_hand"
     "FOLLOW_UP_PEOPLE": "myapp.hooks.sales_people",  # request -> [("12", "Ravi"), ...]
     "FOLLOW_UP_MANAGER": "myapp.hooks.is_sales_head",  # request -> bool
+    "ROW_ACTIONS": "myapp.hooks.row_actions",        # request, "sales" -> [{key, label, url}] (findata/actions.py)
     "ALLOW_DB_CONNECT": True,
     "DB_ALLOWED_HOSTS": ["192.168.1.20"],
 }
@@ -55,6 +56,10 @@ DEFAULTS = {
     # (sees every row, allots, keeps the rules; None = staff users).
     "FOLLOW_UP_PEOPLE": None,
     "FOLLOW_UP_MANAGER": None,
+    # Optional: send ticked rows to the host's apps (findata/actions.py). request, table name ->
+    # [{"key": "task", "label": "Create task", "url": "/tasks/new-from-findata/", "tip": "…"}].
+    # None = no Actions menu.
+    "ROW_ACTIONS": None,
     # Folder for uploaded files between "upload" and "confirm". None = the system temp folder.
     "UPLOAD_DIR": None,
     # Folder for saved Transform workspaces (one DuckDB file per version). None = workspaces off.

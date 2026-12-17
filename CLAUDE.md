@@ -4,4 +4,4 @@ Scope: `docs/project.md`. Current plan: `docs/plan.md`. File loading is `findata
 Every phase: plan → grill-me questions → user confirms → build → test.
 
 # Current phase
-Phase 37 done (`findata/reading.py`: read-only access for other apps to dataset rows and saved workspace tables; `docs/plan.md`).
+Phase 38 done (`findata/actions.py`: Actions ▾ sends ticked rows on Browse, Follow-ups and Findings to host apps, with 📌 badges; `docs/plan.md`).

@@ -27,3 +27,6 @@ FINDATA = {**FINDATA, "WORKSPACE_DIR": None}
 
 # Messages: tests that need them set their own hook.
 FINDATA = {**FINDATA, "NOTIFY": None}
+
+# Row actions: tests that need them set their own hook.
+FINDATA = {**FINDATA, "ROW_ACTIONS": None}

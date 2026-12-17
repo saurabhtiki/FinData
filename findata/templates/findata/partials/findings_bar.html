@@ -1,0 +1,5 @@
+{% comment %}Above the findings table: Send for approval (if the host takes approvals) and Actions ▾ (if it has row actions).{% endcomment %}
+<div class="mb-2 flex flex-wrap items-center gap-3">
+  {% if can_send %}{% include "findata/partials/findings_send.html" %}{% endif %}
+  {% include "findata/partials/row_actions_menu.html" with screen="findings" %}
+</div>

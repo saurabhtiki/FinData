@@ -1,0 +1,10 @@
+{% extends base_template %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-xl py-10">
+  <div role="alert" class="alert alert-warning alert-soft">
+    <div><h1 class="font-semibold">{{ title }}</h1><p class="text-sm">{{ text }}</p></div>
+  </div>
+  <button type="button" class="btn btn-ghost btn-sm mt-4" onclick="window.close()" title="This page opened in its own tab: close it and go back to FinData">Close this tab</button>
+</div>
+{% endblock %}

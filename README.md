@@ -80,6 +80,34 @@ list_workspaces(request)                                      # ["Bank recon", .
 - **Memory:** `dataset_frame` and workspace tables load rows into the server's memory; when FinData's memory budget is full they raise "The server is busy…". Use `dataset_rows` with filters for big tables.
 - **Errors:** every problem with the request or the data raises `FinDataReadError` with a message you can show as it is, e.g. "Dataset 'sales' not found for company ACME Ltd" or "Workspace 'Bank recon' has no saved version yet".
 
+## Row actions: send ticked rows to another app
+
+On **Browse**, **Follow-ups** and a rule's **Findings**, people tick rows and pick **Actions ▾**, e.g. "Create task". FinData saves the rows (a *pick*) and opens your app's page **in a new tab** with `?pick=<code>`. Your page shows its own form, then tells FinData what it made; the rows then show a badge such as **📌 Task #45**.
+
+1. List your actions with a hook (`FINDATA["ROW_ACTIONS"] = "myapp.hooks.row_actions"`):
+```python
+def row_actions(request, dataset):          # dataset = table name, e.g. "sales"
+    return [{"key": "task", "label": "Create task", "url": "/tasks/new-from-findata/",
+             "tip": "A follow-up task for these rows"}]   # only what this user may use
+```
+2. On your page:
+```python
+from findata.actions import RowActionError, read_pick, record_result, remove_result
+
+pick = read_pick(request, request.GET["pick"])
+# pick.dataset "sales", pick.action "task", pick.screen "browse" / "follow_ups" / "findings"
+# pick.columns [["invoice_no", "Invoice no"], ...]
+# pick.rows [{"key": {"invoice_no": "INV-101"}, "label": "INV-101",
+#             "values": {"customer": "Ravi", "amount": "5000.00", ...},
+#             "finding": None or {"id", "rule", "message", "details", "amount"}}, ...]
+record_result(request, pick.token, ref="Task #45", link="/tasks/45/")   # rows get 📌 Task #45
+remove_result("Task #45", action="task", company_key="acme")            # e.g. task cancelled
+```
+- **Who:** a pick can be read only by the person who made it, in the same company, for **one day**. Otherwise `RowActionError`: "This selection isn't yours or has expired…".
+- **Rows:** the ticked rows, or every row matching the filter, at most **1,000**. `values` are a copy taken at the click (dates and exact numbers as text). On Findings the values are the rule's copy of the row, plus what is wrong.
+- **Badges:** shown on all three screens. Ticking rows that already have the same action's badge asks "Send anyway?" first. `link` must be a path (`/tasks/45/`) or a web address.
+- The demo has one action, **Make a note** (`demo/hooks.py`, `demo/views.py`).
+
 ## Run the demo
 1. Create a PostgreSQL user that can create databases, and a database (see `.env.example`).
 2. Copy `.env.example` to `.env.development` and fill in the password.

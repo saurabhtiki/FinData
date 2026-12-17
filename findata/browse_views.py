@@ -23,7 +23,7 @@ from django_datatable.datatable import (
     table_response,
 )
 
-from . import api_source, browse, conf, edits
+from . import actions, api_source, browse, conf, edits
 from . import company as companies
 from . import upload as uploads
 from .edit_forms import field as edit_field
@@ -158,6 +158,7 @@ def _decorate_rows(
             if batch
             else "Last changed time"
         )
+    actions.mark_rows(dataset, rows)
     pending = edits.entries(draft, [row.key for row in rows]) if draft else {}
     for row in rows:
         action, cells = pending.get(edits.key_match(row.key), ("", {}))
@@ -202,6 +203,11 @@ def data_table(params, dataset: Dataset, columns: list[DatasetColumn], path: str
     return table, as_of, loaded, one_key
 
 
+def row_action_menu(request, dataset: Dataset) -> dict:
+    """Actions ▾ (send ticked rows to the host's apps): what Browse, Follow-ups and Findings need."""
+    return {"row_actions": actions.available(request, dataset), "max_pick": actions.MAX_ROWS}
+
+
 def _user(request) -> str:
     user = getattr(request, "user", None)
     return user.get_username() if user is not None and user.is_authenticated else ""
@@ -237,6 +243,8 @@ def data(request, pk: int):
         # where the edit forms send you back to: this page, with its filters and page
         back="?" + request.GET.urlencode() if request.GET else "?edit=1",
     )
+    if not editing:
+        context.update(row_action_menu(request, dataset))
     if editing:
         context.update(
             edit_warning=edits.overwrite_warning(dataset),

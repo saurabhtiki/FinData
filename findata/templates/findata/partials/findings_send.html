@@ -1,4 +1,4 @@
-{% load humanize %}<div class="mb-2 flex flex-wrap items-center gap-3">
+{% load humanize %}<div class="flex flex-wrap items-center gap-3">
   <button type="button" class="btn btn-primary btn-sm" :disabled="!ticked.length" @click="$refs.sendDialog.showModal()"
     title="Ask for these rows to be approved as fine, with a reason. Approved rows stop counting until they change">Send for approval (<span x-text="ticked.length">0</span>)</button>
   <span class="text-xs text-base-content/60" x-show="!ticked.length">Tick the rows that are fine for a reason, e.g. discounts of a festival offer. At most {{ max_send|intcomma }} at once.</span>

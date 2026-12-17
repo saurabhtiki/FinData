@@ -1,7 +1,7 @@
 {% load datatable %}<tr {% dt_row row %}>
-  {% if can_send %}<td class="dt-lead"><input type="checkbox" name="finding_tick" value="{{ row.id }}" x-model="ticked" class="checkbox checkbox-xs" aria-label="Tick row {{ row.row_key }}" title="Tick to send this row for approval"></td>{% endif %}
+  {% if can_send or row_actions %}<td class="dt-lead"><input type="checkbox" name="finding_tick" value="{{ row.id }}" x-model="ticked" class="checkbox checkbox-xs" aria-label="Tick row {{ row.row_key }}" title="Tick to send this row {% if can_send %}for approval{% if row_actions %} or {% endif %}{% endif %}{% if row_actions %}to another app with Actions{% endif %}"></td>{% endif %}
   <td {% dt_cell row "rule" "whitespace-nowrap font-medium" %}>{{ row.rule }}</td>
-  <td {% dt_cell row "row_key" "whitespace-nowrap font-mono text-xs" %}>{{ row.row_key }}</td>
+  <td {% dt_cell row "row_key" "whitespace-nowrap font-mono text-xs" %}>{{ row.row_key }}{% if row.marks %}<div class="mt-1 font-sans">{% include "findata/partials/row_marks.html" with marks=row.marks %}</div>{% endif %}</td>
   <td {% dt_cell row "message" "max-w-md" %}>
     {{ row.message|default:"—" }}
     {% if row.details %}<p class="text-xs text-base-content/70">{{ row.details }}</p>{% endif %}

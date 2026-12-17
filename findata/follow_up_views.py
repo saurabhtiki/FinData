@@ -16,8 +16,8 @@ from django_datatable.datatable import table_response
 
 from findata.core.loading import UploadRejected
 
-from . import browse, edit_forms, edits, follow_ups
-from .browse_views import page_context
+from . import actions, browse, edit_forms, edits, follow_ups
+from .browse_views import page_context, row_action_menu
 from .models import ALLOTTED_TO, AllotRule, Dataset, DatasetColumn
 from .views import _own_dataset, _page, company_required
 
@@ -126,6 +126,7 @@ def _decorate(dataset: Dataset, rows, person: str, edit_all: bool) -> None:
         row.allotted = getattr(row, ALLOTTED_TO) or ""
         row.by_hand = bool(row._owner_by_hand)
         row.recheck = bool(row._recheck)
+    actions.mark_rows(dataset, rows)
 
 
 def _shows(manager: bool, edit_all: bool) -> list[str]:
@@ -191,6 +192,7 @@ def _rows_table(request, params, dataset: Dataset):
             )
         ],
         max_ticked=edits.MAX_TICKED,
+        **row_action_menu(request, dataset),
         back=table.url(add=[("page", table.page.number)]),  # Save all redraws this page
         empty_text=(
             "Nothing is loaded yet."

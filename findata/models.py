@@ -1,6 +1,7 @@
 """Dataset definitions. The definitions live in Django's own tables; each dataset's rows live in
 a real PostgreSQL table in the company's schema (built by schema_builder), e.g. co_acme.sales."""
 
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 
 from .company import schema_for
@@ -746,3 +747,64 @@ class FollowUpLog(models.Model):
 
     def __str__(self):
         return f"{self.dataset.name} · {self.row_key} · {self.column}"
+
+
+# ---------- row actions (Phase 38, findata/actions.py) ----------
+
+
+class RowPick(models.Model):
+    """Rows a person ticked and sent to a host app's action, e.g. 2 sales rows → "Create task".
+    The host page reads them with findata.actions.read_pick(request, token). Only the person
+    who made it may read it, for a day."""
+
+    BROWSE, FOLLOW_UPS, FINDINGS = "browse", "follow_ups", "findings"
+    SCREEN_CHOICES = [(BROWSE, "Browse"), (FOLLOW_UPS, "Follow-ups"), (FINDINGS, "Findings")]
+
+    token = models.CharField(max_length=40, unique=True)  # the ?pick= code in the host's address
+    company_key = models.CharField(max_length=40, db_index=True)
+    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="row_picks")
+    action = models.CharField(max_length=40)  # the host's key, e.g. "task"
+    action_label = models.CharField(max_length=100)  # "Create task"
+    screen = models.CharField(max_length=12, choices=SCREEN_CHOICES)
+    user_id = models.CharField(max_length=40)  # who ticked (the host's user id, as text)
+    user_name = models.CharField(max_length=150, blank=True)
+    columns = models.JSONField(default=list)  # [[name, label], ...] in the table's order
+    # [{"key": {...}, "label": "S1 | 2", "values": {...}, "finding": None or {...}}, ...]
+    rows = models.JSONField(default=list, encoder=DjangoJSONEncoder)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.action_label}: {len(self.rows)} rows of {self.dataset.name}"
+
+
+class RowActionMark(models.Model):
+    """A row's badge after a host app acted on it, e.g. 📌 Task #45 on INV-101.
+    `row_label` is the row's key as text, the way rule findings write it ("2026-04-01 | S1")."""
+
+    company_key = models.CharField(max_length=40, db_index=True)
+    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="row_marks")
+    row_label = models.CharField(max_length=200)  # actions.LABEL_KEEP: long keys are cut
+    action = models.CharField(max_length=40)
+    action_label = models.CharField(max_length=100)
+    ref = models.CharField(max_length=100)  # what the host made, e.g. "Task #45"
+    link = models.CharField(max_length=500, blank=True)
+    pick = models.ForeignKey(
+        RowPick, on_delete=models.SET_NULL, null=True, blank=True, related_name="marks"
+    )
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["dataset", "row_label"], name="findata_mark_row")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["dataset", "row_label", "action", "ref"], name="findata_unique_mark"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.ref} on {self.dataset.name} · {self.row_label}"

@@ -1,0 +1,19 @@
+{% extends base_template %}
+{% block title %}{{ action.label }}: send again?{% endblock %}
+{% block content %}{% load humanize %}
+<div class="mx-auto max-w-xl py-10">
+  <div role="alert" class="alert alert-info alert-soft">
+    <div>
+      <h1 class="font-semibold">Some rows were sent to “{{ action.label }}” before</h1>
+      <p class="text-sm">{{ count|intcomma }} of the {{ total|intcomma }} rows from {{ dataset.name }} already have {{ refs|join:", " }}{% if more_refs %} and {{ more_refs }} more{% endif %}.</p>
+    </div>
+  </div>
+  <form method="post" action="{% url 'findata:row_action_send' dataset.id %}" class="mt-4 flex gap-2">
+    {% csrf_token %}
+    {% for name, value in fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <input type="hidden" name="confirmed" value="1">
+    <button class="btn btn-primary btn-sm" title="Send all {{ total }} rows anyway, e.g. for a second task">Send anyway</button>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="window.close()" title="Send nothing and close this tab">Cancel</button>
+  </form>
+</div>
+{% endblock %}

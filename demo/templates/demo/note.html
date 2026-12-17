@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Make a note{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-3xl space-y-4">
+  <h1 class="text-xl font-semibold">Make a note <span class="text-sm font-normal text-base-content/60">· a pretend host app</span></h1>
+  {% if problem %}
+    <div role="alert" class="alert alert-warning alert-soft"><span>{{ problem }}</span></div>
+  {% elif saved %}
+    <div role="status" class="alert alert-success alert-soft"><span>Note #{{ number }} is saved. In FinData, its {{ saved.rows }} row{{ saved.rows|pluralize }} of {{ saved.dataset }} now show 📌 Note #{{ number }}.</span></div>
+    <p class="rounded-box bg-base-100 p-4 whitespace-pre-line">{{ saved.text }}</p>
+  {% else %}
+    <p class="text-sm text-base-content/70">{{ pick.rows|length }} row{{ pick.rows|length|pluralize }} of <strong>{{ pick.dataset_name }}</strong>, ticked by {{ pick.user_name }} on the {{ pick.screen_label }} screen.</p>
+    <div class="overflow-x-auto rounded-box bg-base-100">
+      <table class="table table-sm">
+        <thead><tr><th>Row</th>{% if pick.screen == "findings" %}<th>What is wrong</th>{% endif %}</tr></thead>
+        <tbody>
+          {% for row in shown %}<tr><td class="font-mono text-xs">{{ row.label }}</td>{% if pick.screen == "findings" %}<td>{{ row.finding.message }}</td>{% endif %}</tr>{% endfor %}
+        </tbody>
+      </table>
+      {% if pick.rows|length > shown|length %}<p class="p-2 text-xs text-base-content/60">… and {{ pick.rows|length|add:"-20" }} more.</p>{% endif %}
+    </div>
+    <form method="post" class="space-y-2">
+      {% csrf_token %}
+      <input type="hidden" name="pick" value="{{ pick.token }}">
+      <textarea name="text" class="textarea w-full{% if error %} textarea-error{% endif %}" rows="4" required placeholder="e.g. Call Ravi about these invoices on Friday" title="Your note about these rows"></textarea>
+      {% if error %}<p class="text-sm text-error" role="alert">{{ error }}</p>{% endif %}
+      <button class="btn btn-primary btn-sm" title="Save the note: the rows get a 📌 badge in FinData">Save note</button>
+    </form>
+  {% endif %}
+</div>
+{% endblock %}

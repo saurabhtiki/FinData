@@ -35,8 +35,26 @@ def notify(event):
     from django.core.mail import mail_admins
 
     if not settings.ADMINS:
-        logging.getLogger(__name__).info("FinData event not emailed (no ADMINS): %s", event["title"])
+        logging.getLogger(__name__).info(
+            "FinData event not emailed (no ADMINS): %s", event["title"]
+        )
         return
     company = COMPANIES.get(event["company"], event["company"])
     site = getattr(settings, "SITE_URL", "http://localhost:8000").rstrip("/")  # the link is a path
-    mail_admins(f"{company} · {event['title']}", f"{event['message']}\n\nOpen: {site}{event['link']}")
+    mail_admins(
+        f"{company} · {event['title']}", f"{event['message']}\n\nOpen: {site}{event['link']}"
+    )
+
+
+def row_actions(request, dataset):
+    """Actions ▾ on ticked rows (FINDATA["ROW_ACTIONS"]). A real host lists its own apps, e.g.
+    CoinErp: "Create task" → its Tasks app, "Send for approval" → its approvals. `dataset` is the
+    table name, e.g. "sales"; return only what this user may use on it."""
+    return [
+        {
+            "key": "note",
+            "label": "Make a note",
+            "url": "/demo/note/",
+            "tip": "Write a note about the ticked rows (a demo of sending rows to another app)",
+        }
+    ]

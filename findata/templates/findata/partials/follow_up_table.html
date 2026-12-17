@@ -17,6 +17,7 @@
   <div class="mb-2 flex min-h-9 flex-wrap items-center gap-2">
     <button type="button" class="btn btn-sm btn-primary" @click="saveAll()" :disabled="!count()"
             title="Save every row you typed in at once. Rows with a mistake stay red, the others are saved">Save all <span class="badge badge-sm" x-show="count()" x-text="count()"></span></button>
+    {% include "findata/partials/row_actions_menu.html" with screen="follow_ups" %}
     <template x-if="ticked.length">
       <div class="flex flex-wrap items-center gap-2 rounded-box bg-base-100 px-2 py-1 shadow-sm">
         <span class="text-sm font-medium" x-text="(all ? '{{ table.page.paginator.count|intcomma }}' : ticked.length) + ' ticked'"></span>

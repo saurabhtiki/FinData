@@ -1,0 +1,3 @@
+<input type="checkbox" class="checkbox checkbox-xs" aria-label="Tick every row on this page" title="Tick every row on this page"
+  :checked="ticked.length && ticked.length === $root.querySelectorAll('input[name=row_tick]').length"
+  @change="ticked = $event.target.checked ? [...$root.querySelectorAll('input[name=row_tick]')].map((box) => box.value) : []; all = false">

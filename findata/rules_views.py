@@ -21,9 +21,9 @@ from django.utils.html import format_html
 from django.views.decorators.http import require_GET, require_POST
 from django_datatable.datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_response
 
-from . import approvals
+from . import actions, approvals
 from . import company as companies
-from .browse_views import page_context
+from .browse_views import page_context, row_action_menu
 from .models import ROW_ID, Finding, Rule
 from .rules import ai, checks, engine
 from .rules.check_rows import check_formula
@@ -809,8 +809,12 @@ def rule_detail(request, pk: int, rule_id: int):
         **{key: Count("id", filter=where) for key, (_, where, _) in FINDING_TABS.items()}
     )
     can_send = status == Finding.OPEN and approvals.can_send(request)
+    marks = actions.marks_by_label(dataset, [row["row_key"] for row in table.page])
+    for row in table.page:
+        row["marks"] = marks.get(row["row_key"], [])
     context = {
         **page_context(request, dataset, "rules"),
+        **row_action_menu(request, dataset),
         "rule": rule,
         "table": table,
         "status": status,

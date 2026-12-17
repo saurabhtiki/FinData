@@ -1,0 +1,13 @@
+{% comment %}Above the Browse table when the host has row actions: the menu, how many are ticked, and "Tick all N that match".{% endcomment %}{% load humanize %}
+<div class="mb-2 flex min-h-9 flex-wrap items-center gap-2">
+  {% include "findata/partials/row_actions_menu.html" with screen="browse" %}
+  <span class="text-sm font-medium" x-show="ticked.length" x-cloak x-text="(all ? '{{ table.page.paginator.count|intcomma }}' : ticked.length) + ' ticked'"></span>
+  {% if table.page.paginator.count > table.page|length %}
+    <span x-show="ticked.length && ticked.length === $root.querySelectorAll('input[name=row_tick]').length" x-cloak class="text-sm">
+      <template x-if="!all"><button type="button" class="link link-primary" @click="all = true"{% if table.page.paginator.count > max_pick %} disabled title="At most {{ max_pick|intcomma }} rows at once: narrow the filter"{% else %} title="Tick every row that passes the search and filters, on every page"{% endif %}>Tick all {{ table.page.paginator.count|intcomma }} rows that match your filter</button></template>
+      <template x-if="all"><span>All {{ table.page.paginator.count|intcomma }} matching rows are ticked.</span></template>
+    </span>
+  {% endif %}
+  <button type="button" class="btn btn-ghost btn-xs" x-show="ticked.length" x-cloak title="Untick every row" @click="ticked = []; all = false">Clear</button>
+  <span class="text-xs text-base-content/60" x-show="!ticked.length">Tick rows to send them to another app.</span>
+</div>
