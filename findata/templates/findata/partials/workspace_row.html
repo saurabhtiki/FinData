@@ -14,11 +14,12 @@
     <span class="inline-block" title="Load a table first, then ask questions about it."><button type="button" class="btn btn-ghost btn-xs" disabled>✨ Ask AI</button></span>
     {% endif %}
     <a class="btn btn-ghost btn-xs" href="{{ row.dashboards_url }}" title="Dashboards of this workspace: cards, charts and tables that always show its current data.{% if not row.has_tables %} Load a table first to add one.{% endif %}">📊 Dashboards</a>
+    {% if row.access_url %}<a class="btn btn-ghost btn-xs" href="{{ row.access_url }}" title="Who can see or change “{{ row.name }}”: pick No access, View or Edit for each person">👥 People</a>{% endif %}
     <a class="btn btn-ghost btn-xs" href="{{ row.view_url }}" title="Look at its tables, steps and errors &amp; flags, and download them. Nothing can be changed and nobody is locked out.">👁 View</a>
-    {% if can_upload %}
+    {% if row.can_change %}
     <a class="btn btn-primary btn-soft btn-xs" href="{{ row.url }}" title="{% if row.editor %}Opens read-only: {{ row.editing }}{% else %}Work on it: you become its editor until you click Done editing (or {{ lock_minutes }} minutes without a click){% endif %}">✏️ Edit</a>
     {% endif %}
-    {% if can_upload %}
+    {% if row.can_change %}
     <button type="button" class="btn btn-ghost btn-xs" title="Give it another name"
             @click="$dispatch('workspace-rename', { name: '{{ row.name|escapejs }}', url: '{% url 'findata:workspace_rename' row.id %}' })">Rename</button>
     <button type="button" class="btn btn-ghost btn-xs text-error" title="Delete it with all its versions and saved tables"

@@ -20,7 +20,7 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
-from . import notify
+from . import access, notify
 from .company import _hook, can_upload
 from .models import Finding, Rule
 
@@ -42,8 +42,13 @@ def is_on() -> bool:
     return _hook("REQUEST_APPROVAL") is not None
 
 
-def can_send(request) -> bool:
-    return is_on() and can_upload(request)
+def can_send(request, dataset_id: int | None = None) -> bool:
+    """Approvals are on and the person may change this dataset (Phase 39: Edit on it)."""
+    if not is_on():
+        return False
+    if dataset_id is None:
+        return can_upload(request)
+    return access.can_change(request, access.DATASET, dataset_id)
 
 
 def route(request) -> dict:
@@ -66,7 +71,7 @@ def send(request, rule: Rule, finding_ids: list[int], reason: str, approvers: li
     """Send open findings of one rule for approval. Returns how many were sent.
     Raises ValidationError with a message for the user."""
     reason = reason.strip()
-    if not can_send(request):
+    if not can_send(request, rule.dataset_id):
         logger.warning("Approval send refused for %s: no hook or no upload right", _user(request))
         raise ValidationError("You can't send rows for approval here.")
     if not finding_ids:

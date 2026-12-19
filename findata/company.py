@@ -86,6 +86,17 @@ def can_edit_definitions(request) -> bool:
     return bool(hook(request))
 
 
+def call_people_hook(hook, request, dataset_id):
+    """A people hook (TASK_PEOPLE / FOLLOW_UP_PEOPLE) with the dataset, so the host can list only
+    people who may see it (Phase 39). A host hook that takes only the request still works."""
+    if dataset_id is None:
+        return hook(request)
+    try:
+        return hook(request, dataset_id=dataset_id)
+    except TypeError:  # an older hook: request only
+        return hook(request)
+
+
 def can_upload(request) -> bool:
     hook = _hook("CAN_UPLOAD")
     return True if hook is None else bool(hook(request))

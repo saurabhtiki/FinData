@@ -21,8 +21,7 @@ from django.utils.html import format_html
 from django.views.decorators.http import require_GET, require_POST
 from django_datatable.datatable import CHOICE, DATE, NUMBER, Column, RowsTable, table_response
 
-from . import actions, approvals
-from . import company as companies
+from . import access, actions, approvals
 from .browse_views import page_context, row_action_menu
 from .models import ROW_ID, Finding, Rule
 from .rules import ai, checks, engine
@@ -172,7 +171,7 @@ def rules(request, pk: int):
     context = {
         **page_context(request, dataset, "rules"),
         "lists": lists,
-        "can_run": companies.can_upload(request),
+        "can_run": access.can_change(request, access.DATASET, dataset.pk),
     }
     return render(request, "findata/rules.html", context)
 
@@ -808,7 +807,7 @@ def rule_detail(request, pk: int, rule_id: int):
     counts = rule.findings.aggregate(
         **{key: Count("id", filter=where) for key, (_, where, _) in FINDING_TABS.items()}
     )
-    can_send = status == Finding.OPEN and approvals.can_send(request)
+    can_send = status == Finding.OPEN and approvals.can_send(request, dataset.pk)
     marks = actions.marks_by_label(dataset, [row["row_key"] for row in table.page])
     for row in table.page:
         row["marks"] = marks.get(row["row_key"], [])
@@ -826,7 +825,7 @@ def rule_detail(request, pk: int, rule_id: int):
         "route": approvals.route(request) if can_send else {},
         "max_send": approvals.MAX_SEND,
         "last_run": rule.runs.first(),
-        "can_run": companies.can_upload(request),
+        "can_run": access.can_change(request, access.DATASET, dataset.pk),
         "data_columns": data_columns,
     }
     return table_response(

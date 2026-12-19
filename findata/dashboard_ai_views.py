@@ -17,7 +17,7 @@ from django.urls import reverse
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET, require_POST
 
-from . import ask, conf, dashboard_ai, dashboards
+from . import access, ask, conf, dashboard_ai, dashboards
 from .ask_views import _ai_settings
 from .dashboard_views import _clean_name, _own, framed, linked_answer, linked_csv, page_info
 from .models import Dashboard
@@ -40,7 +40,7 @@ def _store(request, workspace):
 
 def _draft(request, pk: int, draft_id: str):
     """(workspace, store, draft). Raises AskProblem or DraftProblem (plain messages)."""
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     store = _store(request, workspace)
     return workspace, store, dashboard_ai.get_draft(store, draft_id)
 
@@ -109,7 +109,7 @@ def _gone(request, workspace, problem: str) -> HttpResponse:
 @company_required()
 def dashboard_ai_new(request, pk: int):
     """✨ Make with AI: a new draft (from a saved dashboard when "dashboard" is given)."""
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     dashboard, wanted = None, request.POST.get("dashboard", "")
     if wanted:
         dashboard = (
@@ -131,7 +131,7 @@ def dashboard_ai_new(request, pk: int):
 @require_GET
 @company_required()
 def dashboard_ai_page(request, pk: int, draft_id: str):
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     context = {
         "base_template": conf.get("BASE_TEMPLATE"),
         "company": request.findata_company,
@@ -159,7 +159,7 @@ def dashboard_ai_page(request, pk: int, draft_id: str):
 @company_required()
 def dashboard_ai_ask(request, pk: int, draft_id: str):
     """Send a request: the AI starts in the background; the chat shows "Working…"."""
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     try:
         workspace, store, draft = _draft(request, pk, draft_id)
     except (ask.AskProblem, dashboard_ai.DraftProblem) as error:
@@ -194,7 +194,7 @@ def dashboard_ai_ask(request, pk: int, draft_id: str):
 @company_required()
 def dashboard_ai_status(request, pk: int, draft_id: str):
     """The chat again (asked every 2 seconds while the AI works)."""
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     try:
         workspace, store, draft = _draft(request, pk, draft_id)
     except (ask.AskProblem, dashboard_ai.DraftProblem) as error:
@@ -205,7 +205,7 @@ def dashboard_ai_status(request, pk: int, draft_id: str):
 @require_POST
 @company_required()
 def dashboard_ai_cancel(request, pk: int, draft_id: str):
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     try:
         workspace, store, draft = _draft(request, pk, draft_id)
     except (ask.AskProblem, dashboard_ai.DraftProblem) as error:
@@ -217,7 +217,7 @@ def dashboard_ai_cancel(request, pk: int, draft_id: str):
 @require_POST
 @company_required()
 def dashboard_ai_undo(request, pk: int, draft_id: str):
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     try:
         workspace, store, draft = _draft(request, pk, draft_id)
     except (ask.AskProblem, dashboard_ai.DraftProblem) as error:
@@ -237,7 +237,7 @@ def dashboard_ai_save(request, pk: int, draft_id: str):
     """💾 Save: a new dashboard (a name), or over the saved one it came from ("over"), with a
     warning when someone else saved that one after the draft started (Q7). The page is checked
     again: the data may have changed since the AI made it."""
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     try:
         workspace, store, draft = _draft(request, pk, draft_id)
     except (ask.AskProblem, dashboard_ai.DraftProblem) as error:
@@ -303,7 +303,7 @@ def dashboard_ai_save(request, pk: int, draft_id: str):
 @company_required()
 def dashboard_ai_frame(request, pk: int, draft_id: str):
     """The draft's page with the current data, in the same safety box as a saved dashboard."""
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     try:
         workspace, store, draft = _draft(request, pk, draft_id)
         with store.lock:  # the page and its name as they are now (the AI may add one any time)
@@ -335,7 +335,7 @@ def dashboard_ai_csv(request, pk: int, draft_id: str):
 
 def _preview_queries(request, pk: int, draft_id: str):
     """The draft's queries (none when it is gone: the query is then refused as unknown)."""
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     try:
         workspace, store, draft = _draft(request, pk, draft_id)
     except (ask.AskProblem, dashboard_ai.DraftProblem) as error:

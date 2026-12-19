@@ -16,7 +16,7 @@ from django_datatable.datatable import CHOICE, DATE, NUMBER, Column, RowsTable, 
 
 from findata.core import conf as core_conf
 
-from . import api_source, conf, db_source, definition, naming, tasks
+from . import access, api_source, conf, db_source, definition, naming, tasks
 from . import company as companies
 from .models import Dataset, DatasetColumn, DbConnection
 from .sample import SampleRejected, guess_from_file
@@ -76,6 +76,7 @@ def company_required(edit: bool = False, upload: bool = False):
                     status=403,
                 )
             request.findata_company = current
+            request.findata_need = access.EDIT if edit or upload else access.VIEW
             return view(request, *args, **kwargs)
 
         return wrapper
@@ -83,9 +84,13 @@ def company_required(edit: bool = False, upload: bool = False):
     return decorator
 
 
-def _own_dataset(request, pk: int) -> Dataset:
-    """A dataset of the current company only (another company's id gives "not found")."""
-    return get_object_or_404(Dataset, pk=pk, company_key=request.findata_company.key)
+def _own_dataset(request, pk: int, need: str | None = None) -> Dataset:
+    """A dataset of the current company the person may open (another company's id, or one they
+    have no access to, gives "not found"). Pages that change something need Edit (Phase 39)."""
+    dataset = get_object_or_404(Dataset, pk=pk, company_key=request.findata_company.key)
+    return access.need(
+        request, access.DATASET, dataset, need or getattr(request, "findata_need", access.VIEW)
+    )
 
 
 # ---------- open on a company (links in messages) ----------
@@ -143,9 +148,9 @@ def datasets(request):
     servers_on = db_source.servers_allowed()
     saved = set(DbConnection.objects.filter(company_key=current.key).values_list("id", flat=True))
     rows = []
-    for dataset in Dataset.objects.filter(company_key=current.key).prefetch_related(
-        "columns__references", "linked_from__dataset"
-    ):
+    shown = access.visible(request, access.DATASET, Dataset.objects.filter(company_key=current.key))
+    seen = set(shown.values_list("id", flat=True))
+    for dataset in shown.prefetch_related("columns__references", "linked_from__dataset"):
         columns = list(dataset.columns.all())
         rows.append(
             {
@@ -156,12 +161,17 @@ def datasets(request):
                 "columns": len(columns),
                 "key": " + ".join(column.label for column in columns if column.is_key)
                 or ("Row ID" if dataset.has_row_id else ""),
-                "links": ", ".join(sorted({c.references.name for c in columns if c.references_id})),
-                "linked_from": sorted({c.dataset.name for c in dataset.linked_from.all()}),
+                "links": ", ".join(
+                    sorted({c.references.name for c in columns if c.references_id in seen})
+                ),
+                "linked_from": sorted(
+                    {c.dataset.name for c in dataset.linked_from.all() if c.dataset_id in seen}
+                ),
                 "rows": counts.get(dataset.table_name, 0),
                 "updated": timezone.localdate(dataset.updated_at),
                 "description": dataset.description,
                 "pull_again": api_source.again_tab(dataset, saved),
+                "can_change": access.can_change(request, access.DATASET, dataset.id),
             }
         )
     table = RowsTable(

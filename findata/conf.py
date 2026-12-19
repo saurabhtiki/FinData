@@ -16,6 +16,8 @@ FINDATA = {
     "FOLLOW_UP_PEOPLE": "myapp.hooks.sales_people",  # request -> [("12", "Ravi"), ...]
     "FOLLOW_UP_MANAGER": "myapp.hooks.is_sales_head",  # request -> bool
     "ROW_ACTIONS": "myapp.hooks.row_actions",        # request, "sales" -> [{key, label, url}] (findata/actions.py)
+    "ITEM_ACCESS": "myapp.hooks.item_access",        # request, "dataset" -> {12: "edit", 15: "view"} / None
+    "ACCESS_URL": "myapp.hooks.access_url",          # request, "dataset", 12 -> "/who-can-see/…" / None
     "ALLOW_DB_CONNECT": True,
     "DB_ALLOWED_HOSTS": ["192.168.1.20"],
 }
@@ -60,6 +62,13 @@ DEFAULTS = {
     # [{"key": "task", "label": "Create task", "url": "/tasks/new-from-findata/", "tip": "…"}].
     # None = no Actions menu.
     "ROW_ACTIONS": None,
+    # Optional: who may see / change each dataset and workspace (findata/access.py, Phase 39).
+    # request, "dataset" | "workspace" -> {id: "view" | "edit"} (a missing id = no access), or
+    # None for every item, Edit. None (no hook) = everyone in the company sees every item.
+    "ITEM_ACCESS": None,
+    # Optional: the host's "who can see this" page: request, kind, id -> url, or None to hide the
+    # 👥 People button for this person.
+    "ACCESS_URL": None,
     # Folder for uploaded files between "upload" and "confirm". None = the system temp folder.
     "UPLOAD_DIR": None,
     # Folder for saved Transform workspaces (one DuckDB file per version). None = workspaces off.

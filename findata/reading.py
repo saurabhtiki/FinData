@@ -11,8 +11,9 @@ should import, so FinData can change its insides without breaking the host.
     list_datasets(request), list_workspaces(request)              # names for pick-lists
 
 The company comes from the request (the host's GET_COMPANY hook). With no request, pass
-company_key: the host's own code is then responsible for that call being allowed. Every reader
-sees every row and column (system columns too). Every problem with the request or the data
+company_key: the host's own code is then responsible for that call being allowed. With a request,
+only the datasets and workspaces that person may see are found (Phase 39, ITEM_ACCESS); with
+none, all of them. A reader sees every row and column (system columns too). Every problem with the request or the data
 raises FinDataReadError with a message that can be shown to users as it is.
 
 Workspace tables are built from the version's saved inputs and steps, the same way Ask AI does,
@@ -28,6 +29,7 @@ import pandas as pd
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError
 
+from . import access
 from .company import current_company
 from .core.store import ServerBusy
 from .models import OWNER, OWNER_BY_HAND, RECHECK, ROW_ID, Dataset, Workspace, WorkspaceVersion
@@ -97,13 +99,16 @@ def _company(request, company_key: str | None) -> tuple[str, str]:
 def list_datasets(request, company_key: str | None = None) -> list[str]:
     """The company's datasets by table name, e.g. ["customers", "sales"]."""
     key, _ = _company(request, company_key)
-    return sorted(Dataset.objects.filter(company_key=key).values_list("table_name", flat=True))
+    found = access.visible(request, access.DATASET, Dataset.objects.filter(company_key=key))
+    return sorted(found.values_list("table_name", flat=True))
 
 
 def _dataset(request, name: str, company_key: str | None) -> Dataset:
     key, company_name = _company(request, company_key)
     found = Dataset.objects.filter(company_key=key, table_name__iexact=name).first()
     found = found or Dataset.objects.filter(company_key=key, name__iexact=name).first()
+    if found is not None and not access.can_view(request, access.DATASET, found.pk):
+        found = None  # Phase 39: said like a missing one, so the name stays hidden
     if found is None:
         raise _fail(f"Dataset '{name}' not found for company {company_name}.")
     if not table_exists(found.schema, found.table_name):
@@ -203,12 +208,15 @@ def dataset_frame(
 def list_workspaces(request, company_key: str | None = None) -> list[str]:
     """The company's saved workspaces by name, e.g. ["Bank recon", "GST"]."""
     key, _ = _company(request, company_key)
-    return sorted(Workspace.objects.filter(company_key=key).values_list("name", flat=True))
+    found = access.visible(request, access.WORKSPACE, Workspace.objects.filter(company_key=key))
+    return sorted(found.values_list("name", flat=True))
 
 
 def _version(request, workspace_name: str, version: str | None, company_key) -> WorkspaceVersion:
     key, company_name = _company(request, company_key)
     workspace = Workspace.objects.filter(company_key=key, name__iexact=workspace_name).first()
+    if workspace is not None and not access.can_view(request, access.WORKSPACE, workspace.pk):
+        workspace = None  # Phase 39: said like a missing one
     if workspace is None:
         raise _fail(f"Workspace '{workspace_name}' not found for company {company_name}.")
     if version is None:

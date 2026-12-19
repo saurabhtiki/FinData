@@ -13,18 +13,20 @@ and open / replace / rename / delete / download the saved ones.{% endcomment %}
     </div>
     <div class="flex flex-wrap gap-2">
       <a class="link link-hover self-center text-sm" href="{% url 'findata:workspace_ask' workspace.pk %}" title="Ask questions about this workspace in plain words">✨ Ask AI</a>
-      <a class="btn btn-ghost btn-sm" href="{% url 'findata:workspace_dashboard_style' workspace.pk %}"
-         title="{% if has_style %}The house style is set: every dashboard your AI makes from the kit follows it. Click to change it.{% else %}Choose the look every dashboard should follow (filter pane, theme, tables, numbers, logo). It goes into the kit for your AI.{% endif %}">🎨 Dashboard style{% if has_style %} <span class="badge badge-xs badge-success" aria-label="set">✓</span>{% endif %}</a>
+      {% if can_change %}<a class="btn btn-ghost btn-sm" href="{% url 'findata:workspace_dashboard_style' workspace.pk %}"
+         title="{% if has_style %}The house style is set: every dashboard your AI makes from the kit follows it. Click to change it.{% else %}Choose the look every dashboard should follow (filter pane, theme, tables, numbers, logo). It goes into the kit for your AI.{% endif %}">🎨 Dashboard style{% if has_style %} <span class="badge badge-xs badge-success" aria-label="set">✓</span>{% endif %}</a>{% endif %}
       {% if has_tables %}
       <a class="btn btn-ghost btn-sm" href="{% url 'findata:workspace_dashboard_kit' workspace.pk %}"
          title="A zip for your own AI agent (e.g. Claude, ChatGPT): the tables and columns, up to 500 sample rows per table, the rules and a working example. Tell your AI what dashboard you want and give it this zip.">⬇ Download kit</a>
+      {% if can_change %}
       <form method="post" action="{% url 'findata:dashboard_ai_new' workspace.pk %}" class="contents">
         {% csrf_token %}
         <button class="btn btn-primary btn-sm" title="Describe the dashboard in plain words; the AI in FinData makes it and you fine-tune it by chatting. Nothing is saved until you click Save.">✨ Make with AI</button>
       </form>
       <button type="button" class="btn btn-sm" @click="$dispatch('dashboard-upload', { replace: '', name: '' })"
               title="Upload the .html dashboard your AI made from the kit">+ Upload dashboard</button>
-      {% else %}
+      {% endif %}
+      {% elif can_change %}
       <span class="inline-block" title="Load a table into the workspace first."><button type="button" class="btn btn-primary btn-sm" disabled>✨ Make with AI</button></span>
       <span class="inline-block" title="Load a table into the workspace first."><button type="button" class="btn btn-sm" disabled>+ Upload dashboard</button></span>
       {% endif %}

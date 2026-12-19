@@ -25,7 +25,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_datatable.datatable import DATE, NUMBER, Column, RowsTable, table_response
 
-from . import ask, conf, dashboard_style, dashboards
+from . import access, ask, conf, dashboard_style, dashboards
 from .ask_views import _file_name
 from .models import Dashboard, Workspace
 from .views import company_required
@@ -44,11 +44,13 @@ FRAME_POLICY = (
 )
 
 
-def _own(request, pk: int) -> Workspace:
-    return get_object_or_404(Workspace, pk=pk, company_key=request.findata_company.key)
+def _own(request, pk: int, wanted: str = access.VIEW) -> Workspace:
+    """A workspace the person may open; changing its dashboards needs Edit on it (Phase 39)."""
+    return access.own_workspace(request, pk, wanted)
 
 
-def _own_dashboard(request, pk: int, dashboard_pk: int) -> Dashboard:
+def _own_dashboard(request, pk: int, dashboard_pk: int, wanted: str = access.VIEW) -> Dashboard:
+    _own(request, pk, wanted)
     return get_object_or_404(
         Dashboard.objects.select_related("workspace"),
         pk=dashboard_pk,
@@ -129,6 +131,7 @@ def workspace_dashboards(request, pk: int):
         "max_mb": dashboards.MAX_BYTES // (1024 * 1024),
         "max_rows": dashboards.MAX_ROWS,
         "has_style": bool(workspace.dashboard_style),
+        "can_change": access.can_change(request, access.WORKSPACE, workspace.pk),
     }
     return table_response(request, table, PAGE, TABLE, context)
 
@@ -137,7 +140,7 @@ def workspace_dashboards(request, pk: int):
 @company_required()
 def workspace_dashboard_style(request, pk: int):
     """🎨 The house style of the workspace's dashboards, written into the kit's README."""
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT if request.method == "POST" else access.VIEW)
     saved = dict(workspace.dashboard_style or {})
     if request.method == "POST":
         form = dashboard_style.StyleForm(request.POST)
@@ -210,7 +213,7 @@ def workspace_dashboard_kit(request, pk: int):
 def workspace_dashboard_upload(request, pk: int):
     """Add a dashboard, or replace one's HTML (its name stays). Every query must run, else
     nothing is saved (Q4). Outside web addresses are only a warning (Q3)."""
-    workspace = _own(request, pk)
+    workspace = _own(request, pk, access.EDIT)
     replacing = None
     if request.POST.get("replace"):
         if not request.POST["replace"].isdigit():
@@ -301,7 +304,7 @@ def _read_upload(upload) -> str:
 @require_POST
 @company_required()
 def workspace_dashboard_rename(request, pk: int, dashboard_pk: int):
-    dashboard = _own_dashboard(request, pk, dashboard_pk)
+    dashboard = _own_dashboard(request, pk, dashboard_pk, access.EDIT)
     name, problem = _clean_name(dashboard.workspace, request.POST.get("name", ""), dashboard.pk)
     if problem:
         logger.info("Dashboard %s rename refused: %s", dashboard.pk, problem)
@@ -317,7 +320,7 @@ def workspace_dashboard_rename(request, pk: int, dashboard_pk: int):
 @require_POST
 @company_required()
 def workspace_dashboard_delete(request, pk: int, dashboard_pk: int):
-    dashboard = _own_dashboard(request, pk, dashboard_pk)
+    dashboard = _own_dashboard(request, pk, dashboard_pk, access.EDIT)
     dashboard.delete()
     logger.info("Dashboard %s (%r) deleted by %s", dashboard_pk, dashboard.name, request.user)
     messages.success(request, f"Deleted the dashboard “{dashboard.name}”.")

@@ -16,8 +16,8 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django_datatable.datatable import DATE, NUMBER, Column, RowsTable, table_response
 
+from . import access, conf
 from . import company as companies
-from . import conf
 from . import transform_workspaces as saved
 from .core import conf as core_conf
 from .models import Workspace, WorkspaceVersion
@@ -40,7 +40,8 @@ ICONS = {"file": "📄", "sqlite": "🗄️", "database": "🗄️", "api": "�
 
 
 def _own(request, pk: int) -> Workspace:
-    return get_object_or_404(Workspace, pk=pk, company_key=request.findata_company.key)
+    """Pages that change the workspace need Edit on it (Phase 39); the rest need View."""
+    return access.own_workspace(request, pk, request.findata_need)
 
 
 def _clean_name(request, ignore_pk: int | None = None) -> tuple[str, str]:
@@ -62,7 +63,9 @@ def workspaces(request):
     current = request.findata_company
     now = timezone.now()
     rows = []
-    listed = Workspace.objects.filter(company_key=current.key).annotate(
+    listed = access.visible(
+        request, access.WORKSPACE, Workspace.objects.filter(company_key=current.key)
+    ).annotate(
         version_count=Count("versions"),
     )
     currents = {
@@ -88,6 +91,8 @@ def workspaces(request):
                 "view_url": open_url(workspace, view=True),
                 "ask_url": reverse("findata:workspace_ask", args=[workspace.pk]),
                 "dashboards_url": reverse("findata:workspace_dashboards", args=[workspace.pk]),
+                "can_change": access.can_change(request, access.WORKSPACE, workspace.pk),
+                "access_url": access.access_url(request, access.WORKSPACE, workspace.pk),
             }
         )
     table = RowsTable(

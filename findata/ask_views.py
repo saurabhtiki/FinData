@@ -7,12 +7,12 @@ import logging
 from datetime import date, datetime
 from decimal import Decimal
 
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 from django_datatable.datatable import CHOICE, DATE, NUMBER, TEXT, YES_NO, Column, RowsTable
 
-from . import ask, conf
+from . import access, ask, conf
 from .models import Workspace
 from .transform import conf as transform_conf
 from .transform.ai.providers import AiFailed
@@ -26,8 +26,9 @@ TABLE = "findata/partials/ask_table.html"
 NOTES = "findata/partials/ask_notes.html"
 
 
-def _own(request, pk: int) -> Workspace:
-    return get_object_or_404(Workspace, pk=pk, company_key=request.findata_company.key)
+def _own(request, pk: int, wanted: str = access.VIEW) -> Workspace:
+    """View on the workspace is enough to ask questions and keep its AI notes (Phase 39)."""
+    return access.own_workspace(request, pk, wanted)
 
 
 def _ai_settings(request):
@@ -143,7 +144,7 @@ def workspace_ask_new(request, pk: int):
 @company_required()
 def workspace_ask_notes(request, pk: int):
     """Save the workspace's notes for the AI. Answers the notes box, saying it was saved."""
-    workspace = _own(request, pk)
+    workspace = _own(request, pk)  # read-only people may keep notes too (Phase 25)
     # The browser sends a line break as two characters; its counter and maxlength count one
     notes = request.POST.get("notes", "").replace("\r\n", "\n").strip()
     context = {"workspace": workspace, "max_notes": ask.MAX_NOTES}

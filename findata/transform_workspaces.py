@@ -30,8 +30,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 
+from . import access, conf
 from . import company as companies
-from . import conf
 from .core.loading import UploadRejected
 from .core.store import ServerBusy
 from .models import Workspace, WorkspaceVersion
@@ -147,6 +147,9 @@ def _workspace(request, workspace_id: int) -> Workspace:
     if company is None:
         raise WorkspaceGone("Pick a company first.")
     found = Workspace.objects.filter(pk=workspace_id, company_key=company.key).first()
+    if found is not None and not access.can_view(request, access.WORKSPACE, found.pk):
+        logger.warning("%s has no access to workspace %s", request.user, found.pk)
+        found = None  # said like a deleted one: the name stays hidden (Phase 39)
     if found is None:
         raise WorkspaceGone(f"This workspace is not in {company.name} (it may have been deleted).")
     if folder() is None:
@@ -191,7 +194,7 @@ def open_workspace(request, workspace_id: int, store) -> Opened:
         store.workspace_stamp = stamp
         logger.info("Workspace %s (%s) opened from its saved copy", workspace.pk, version.name)
     edits = not read_only
-    may_edit = companies.can_upload(request)
+    may_edit = access.can_change(request, access.WORKSPACE, workspace.pk)
     return Opened(
         id=workspace.pk,
         name=workspace.name,
@@ -244,8 +247,8 @@ def _url(name: str, workspace: Workspace) -> str:
 
 def _lock(request, workspace: Workspace) -> str:
     """Take or keep the lock when allowed; else say why the user only reads ("" = edits)."""
-    if not companies.can_upload(request):
-        return "you can look at this company's work but not change it"
+    if not access.can_change(request, access.WORKSPACE, workspace.pk):
+        return "you can look at this workspace but not change it"
     mine, now = browser_of(request), timezone.now()
     with transaction.atomic():
         held = Workspace.objects.select_for_update().get(pk=workspace.pk)

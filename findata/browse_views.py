@@ -23,7 +23,7 @@ from django_datatable.datatable import (
     table_response,
 )
 
-from . import actions, api_source, browse, conf, edits
+from . import access, actions, api_source, browse, conf, edits
 from . import company as companies
 from . import upload as uploads
 from .edit_forms import field as edit_field
@@ -57,8 +57,9 @@ def page_context(request, dataset: Dataset, tab: str) -> dict:
         "dataset": dataset,
         "kind_label": KIND_LABELS[dataset.kind],
         "tab": tab,
-        "can_upload": companies.can_upload(request),
+        "can_upload": access.can_change(request, access.DATASET, dataset.pk),
         "can_edit": companies.can_edit_definitions(request),
+        "access_url": access.access_url(request, access.DATASET, dataset.pk),
         "pull_again": api_source.again_tab(dataset, set(saved)),
         "rule_counts": open_counts(dataset),
     }
@@ -223,7 +224,7 @@ def data(request, pk: int):
         suffix = f"_{as_of.isoformat()}" if as_of else ""
         logger.info("%s downloaded the rows of %s", request.user, dataset.name)
         return table.csv_response(filename=f"{dataset.table_name}{suffix}.csv")
-    can_upload = companies.can_upload(request)
+    can_upload = access.can_change(request, access.DATASET, dataset.pk)
     editing = can_upload and request.GET.get("edit") == "1"
     draft = edits.draft_of(dataset, _user(request)) if can_upload else None
     _decorate_rows(dataset, columns, table.page, draft)
@@ -420,12 +421,18 @@ def row_history(request, pk: int):
 def recent_uploads(request):
     current = request.findata_company
     queryset = (
-        Upload.objects.filter(dataset__company_key=current.key)
+        Upload.objects.filter(
+            dataset__company_key=current.key,
+            dataset__in=access.visible(request, access.DATASET, Dataset.objects.all()),
+        )
         .exclude(status=Upload.CANCELLED)
         .select_related("dataset")
         .annotate(when=Coalesce("confirmed_at", "created_at"))
     )
-    names = dict(Dataset.objects.filter(company_key=current.key).values_list("id", "name"))
+    names = dict(
+        access.visible(request, access.DATASET, Dataset.objects.filter(company_key=current.key))
+        .values_list("id", "name")
+    )
     table = DataTable(
         request,
         queryset,

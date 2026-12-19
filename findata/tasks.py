@@ -30,7 +30,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import notify, periods
-from .company import _hook
+from .company import _hook, call_people_hook
 from .models import Dataset, DueTask
 
 logger = logging.getLogger(__name__)
@@ -76,13 +76,15 @@ def is_active(dataset: Dataset) -> bool:
     return has_plan(dataset) and settings_of(dataset)["on"]
 
 
-def people(request) -> list[tuple[str, str]] | None:
-    """Who may own the tasks, from the host. [] without the hook; None when the hook failed."""
+def people(request, dataset_id: int | None = None) -> list[tuple[str, str]] | None:
+    """Who may own the tasks of this dataset, from the host. [] without the hook; None when the
+    hook failed."""
     hook = _hook("TASK_PEOPLE")
     if hook is None:
         return []
     try:
-        return [(str(person_id), str(name)) for person_id, name in hook(request)]
+        found = call_people_hook(hook, request, dataset_id)
+        return [(str(person_id), str(name)) for person_id, name in found]
     except Exception:  # the page must still open
         logger.exception("FINDATA TASK_PEOPLE hook failed")
         return None

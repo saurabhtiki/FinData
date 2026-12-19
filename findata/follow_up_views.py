@@ -16,7 +16,7 @@ from django_datatable.datatable import table_response
 
 from findata.core.loading import UploadRejected
 
-from . import actions, browse, edit_forms, edits, follow_ups
+from . import access, actions, browse, edit_forms, edits, follow_ups
 from .browse_views import page_context, row_action_menu
 from .models import ALLOTTED_TO, AllotRule, Dataset, DatasetColumn
 from .views import _own_dataset, _page, company_required
@@ -78,9 +78,13 @@ def home(request):
     context = {
         "company": company,
         "manager": manager,
-        "reports": follow_ups.datasets_for(
-            company.key, follow_ups.me(request), manager, follow_ups.user_name(request)
-        ),
+        "reports": [
+            report
+            for report in follow_ups.datasets_for(
+                company.key, follow_ups.me(request), manager, follow_ups.user_name(request)
+            )
+            if access.can_view(request, access.DATASET, report["dataset"].pk)
+        ],
     }
     return _page(request, "findata/follow_ups_home.html", context)
 
@@ -464,8 +468,9 @@ def _allot_table(params, dataset: Dataset):
     )
 
 
-def _person(request, picked: str) -> tuple[str, str] | None:
-    return next(((pid, name) for pid, name in follow_ups.people(request) if pid == picked), None)
+def _person(request, picked: str, dataset_id: int) -> tuple[str, str] | None:
+    people = follow_ups.people(request, dataset_id)
+    return next(((pid, name) for pid, name in people if pid == picked), None)
 
 
 def _allotted_column(dataset: Dataset) -> str:
@@ -491,7 +496,7 @@ def allot_page(request, pk: int):
     context.update(
         table=table,
         day=follow_ups.latest_date(dataset),
-        people=follow_ups.people(request),
+        people=follow_ups.people(request, dataset.pk),
         rule_problem=follow_ups.filter_problem(dataset, table),
         filter_words=follow_ups.filter_words(table),
         not_allotted_url="?" + f"af={_allotted_column(dataset)}:blank",
@@ -520,7 +525,7 @@ def _allot_post(request, dataset: Dataset):
     action = request.POST.get("action", "")
     user = follow_ups.user_name(request)
     picked = request.POST.get("person", "")
-    person = _person(request, picked) if picked else None
+    person = _person(request, picked, dataset.pk) if picked else None
     table = _allot_table(QueryDict(filters), dataset)
     try:
         if action != "rules" and person is None:

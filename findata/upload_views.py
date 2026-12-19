@@ -28,7 +28,7 @@ from findata.core import conf as core_conf
 from findata.core.databases import KINDS
 from findata.transform.screens import odd_block, sheet_blocks
 
-from . import api_source, browse, conf, db_source, mapping, periods, tasks
+from . import access, api_source, browse, conf, db_source, mapping, periods, tasks
 from . import company as companies
 from . import upload as uploads
 from .browse_views import FILTER_TYPES, YES_NO, page_context
@@ -842,7 +842,7 @@ def cancel(request, upload_id: int):
 @company_required()
 def history(request, pk: int):
     dataset = _own_dataset(request, pk)
-    may_upload = companies.can_upload(request)
+    may_upload = access.can_change(request, access.DATASET, dataset.pk)
     latest = uploads.latest_done(dataset) if may_upload else None
     rows = [
         {
@@ -1039,7 +1039,7 @@ def _tasks_context(request, dataset: Dataset, today: date) -> dict:
     return {
         "task_settings": settings,
         "tasks_making": making,
-        "task_people": (tasks.people(request) or []) if making and can_edit else [],
+        "task_people": (tasks.people(request, dataset.pk) or []) if making and can_edit else [],
         "notify_missing": not making and conf.get("NOTIFY") is None,
         "task_has_plan": tasks.has_plan(dataset),
         "next_task": next_task,
@@ -1055,7 +1055,7 @@ def task_settings(request, pk: int):
     if not dataset.is_snapshot:
         logger.warning("Task settings refused: %s is not a periodic report", dataset.name)
         raise Http404("Only periodic reports have As-of dates.")
-    choices = tasks.people(request) if tasks.tasks_on() else []  # None: the host's list failed
+    choices = tasks.people(request, dataset.pk) if tasks.tasks_on() else []  # None: the host's list failed
     settings, problems = tasks.clean_settings(request.POST, dataset, choices, tasks.current_day())
     if problems:
         logger.warning("Task settings refused for %s: %s", dataset.name, problems)

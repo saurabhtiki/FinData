@@ -33,7 +33,7 @@ from psycopg.errors import QueryCanceled
 from findata.core.loading import UploadRejected
 from findata.transform.company_data import DatasetGone
 
-from . import periods, values
+from . import access, periods, values
 from .company import current_company
 from .models import ROW_ID, Dataset, DatasetColumn
 from .rules import sources, sqlguard
@@ -72,10 +72,48 @@ def datasets(request) -> list[dict]:
                 for label, (_, data_type) in _filter_columns(dataset).items()
             ],
         }
-        for dataset in Dataset.objects.filter(company_key=company.key)
+        for dataset in access.visible(
+            request, access.DATASET, Dataset.objects.filter(company_key=company.key)
+        )
         .order_by("name")
         .prefetch_related("columns")
     ]
+
+
+def _workspace_sources(request) -> tuple[set[str], set[str]]:
+    """What the workspace open in this tab already reads from company data: (dataset names in
+    small letters, SELECT texts). Its people may read these again (Update) even without access
+    to the datasets themselves: the workspace grant wins (Phase 39). ((), ()) outside one."""
+    from .models import WorkspaceVersion
+    from .transform.state import space_of, workspace_id_of
+
+    workspace_id = workspace_id_of(space_of(request))
+    company = current_company(request)
+    if workspace_id is None or company is None:
+        return set(), set()
+    if not access.can_view(request, access.WORKSPACE, workspace_id):
+        return set(), set()
+    names, selects = set(), set()
+    states = WorkspaceVersion.objects.filter(
+        workspace_id=workspace_id, workspace__company_key=company.key
+    ).values_list("state", flat=True)
+    for state in states:
+        for table in (state or {}).get("tables") or []:
+            source = table.get("input_source") or {}
+            if source.get("type") != filters_of.SOURCE_TYPE:
+                continue
+            if source.get("select"):
+                selects.add(source["select"].strip())
+            elif source.get("dataset"):
+                names.add(source["dataset"].casefold())
+    return names, selects
+
+
+def _may_read(request, dataset: Dataset) -> bool:
+    """The person may see the dataset, or the open workspace already reads it (Phase 39)."""
+    if access.can_view(request, access.DATASET, dataset.pk):
+        return True
+    return dataset.name.casefold() in _workspace_sources(request)[0]
 
 
 def _company(request):
@@ -90,6 +128,9 @@ def _dataset(request, name: str) -> Dataset:
     """The current company's dataset `name` (capitals ignored). Raises DatasetGone."""
     company = _company(request)
     dataset = Dataset.objects.filter(company_key=company.key, name__iexact=name).first()
+    if dataset is not None and not _may_read(request, dataset):
+        logger.warning("Company data: %s has no access to %s", request.user, dataset.pk)
+        dataset = None  # said like a missing one: its name stays hidden
     if dataset is None:
         logger.info("Company data: %s is not a dataset in %s", name, company.key)
         raise DatasetGone(
@@ -446,7 +487,7 @@ def column_descriptions(request, name: str) -> dict[str, str]:
     if company is None:
         return {}
     dataset = Dataset.objects.filter(company_key=company.key, name__iexact=name).first()
-    if dataset is None:
+    if dataset is None or not _may_read(request, dataset):
         return {}
     labels = _labels(dataset)
     return {
@@ -464,7 +505,7 @@ def column_links(request, name: str) -> list[dict[str, str]]:
     if company is None:
         return []
     dataset = Dataset.objects.filter(company_key=company.key, name__iexact=name).first()
-    if dataset is None:
+    if dataset is None or not _may_read(request, dataset):
         return []
     labels, links, parent_keys = _labels(dataset), [], {}
     for column in dataset.columns.select_related("references"):
@@ -491,10 +532,14 @@ def query(request, select: str, max_rows: int) -> pd.DataFrame:
     """The result of the user's SELECT over the current company's datasets, by name, with the
     columns by their labels: SELECT "Invoice No", Amount FROM Payments WHERE Amount > 1000."""
     company = _company(request)
-    by_name = {
-        dataset.name.casefold(): dataset
-        for dataset in Dataset.objects.filter(company_key=company.key)
-    }
+    every = Dataset.objects.filter(company_key=company.key)
+    names, selects = _workspace_sources(request)
+    if select.strip() in selects:  # the workspace's own saved SELECT: it may run it again
+        shown = list(every)
+    else:  # datasets the person may see, and those the workspace already reads
+        allowed = set(access.visible(request, access.DATASET, every).values_list("pk", flat=True))
+        shown = [item for item in every if item.pk in allowed or item.name.casefold() in names]
+    by_name = {dataset.name.casefold(): dataset for dataset in shown}
     with duckdb.connect(":memory:") as reader:
         sqlguard.lock(reader)
         wanted = sorted(sqlguard.tables_read(select, reader))

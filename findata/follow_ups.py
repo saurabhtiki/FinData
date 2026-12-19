@@ -34,7 +34,7 @@ from psycopg import sql
 from findata.core.loading import UploadRejected
 
 from . import browse, edit_forms, edits
-from .company import _hook
+from .company import _hook, call_people_hook
 from .models import (
     ALLOTTED_TO,
     OWNER,
@@ -74,14 +74,15 @@ def _default_people() -> list[tuple[str, str]]:
     return [(str(user.pk), user.get_full_name() or user.get_username()) for user in users]
 
 
-def people(request) -> list[tuple[str, str]]:
+def people(request, dataset_id: int | None = None) -> list[tuple[str, str]]:
     """Who rows can be allotted to: [("12", "Ravi"), ...]. A failing hook falls back to the
     active users, so the page still opens."""
     hook = _hook("FOLLOW_UP_PEOPLE")
     if hook is None:
         return _default_people()
     try:
-        return [(str(person_id), str(name)) for person_id, name in hook(request)]
+        found = call_people_hook(hook, request, dataset_id)
+        return [(str(person_id), str(name)) for person_id, name in found]
     except Exception:  # the host's own code: the page must still open
         logger.exception("FINDATA FOLLOW_UP_PEOPLE hook failed; using the active users")
         return _default_people()
