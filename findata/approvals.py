@@ -10,7 +10,9 @@ Hooks (FINDATA settings, both optional; without REQUEST_APPROVAL nothing can be 
 - REQUEST_APPROVAL(request, approval) -> link to the request in the host, or raises
   ValidationError with a message for the user. `approval` is a dict: company, dataset, dataset_id,
   rule, rule_id, kind, findings [{id, row_key, message, amount, row_data}], reason, approvers
-  (picked ids, as text, in order), by, link (the rule's Waiting tab, through /findata/open/).
+  (picked ids, as text, in order), by, link (the rule's Waiting tab, through /findata/open/),
+  split (Phase 40: True = the sender wants one request per row).
+  With split the host may return {finding_id: link}, one link per row; one link for all still works.
 """
 
 import logging
@@ -27,6 +29,7 @@ from .models import Finding, Rule
 logger = logging.getLogger(__name__)
 
 MAX_SEND = 500  # findings in one request
+MAX_SPLIT = 50  # findings in one send when each row gets its own request
 NOTE_MAX = LINK_MAX = 500  # Finding.approval_note / approval_link lengths
 APPROVED, REJECTED, RETURNED, WITHDRAWN = "approved", "rejected", "returned", "withdrawn"
 OUTCOME_WORDS = {
@@ -67,8 +70,46 @@ def _user(request) -> str:
     return request.user.get_username() if request.user.is_authenticated else ""
 
 
-def send(request, rule: Rule, finding_ids: list[int], reason: str, approvers: list[str]) -> int:
+def _links(answer, findings) -> dict[int, str]:
+    """The host's answer as {finding id: link}. One link (text) goes to every row; a dict must
+    name every sent row. Raises ValidationError (logged) when it doesn't fit."""
+    if isinstance(answer, dict):
+        try:
+            links = {int(key): str(value or "") for key, value in answer.items()}
+        except (TypeError, ValueError):
+            logger.error("REQUEST_APPROVAL gave links keyed by non-ids: %.200r", answer)
+            links = {}
+    else:
+        links = {item.pk: str(answer or "") for item in findings}
+    missing = [item.pk for item in findings if item.pk not in links]
+    if missing:
+        logger.error("REQUEST_APPROVAL gave no link for findings %s", missing[:10])
+        raise ValidationError(
+            "The approval request could not be created (some rows got no request). "
+            "Tell your administrator."
+        )
+    too_long = next((link for link in links.values() if len(link) > LINK_MAX), None)
+    if too_long is not None:
+        logger.error(
+            "REQUEST_APPROVAL gave a link of %s characters: %.80s", len(too_long), too_long
+        )
+        raise ValidationError(
+            "The approval request could not be created (its link is too long). "
+            "Tell your administrator."
+        )
+    return links
+
+
+def send(
+    request,
+    rule: Rule,
+    finding_ids: list[int],
+    reason: str,
+    approvers: list[str],
+    split: bool = False,
+) -> int:
     """Send open findings of one rule for approval. Returns how many were sent.
+    split: one request per row (at most MAX_SPLIT rows), e.g. so each discount is decided alone.
     Raises ValidationError with a message for the user."""
     reason = reason.strip()
     if not can_send(request, rule.dataset_id):
@@ -79,6 +120,12 @@ def send(request, rule: Rule, finding_ids: list[int], reason: str, approvers: li
     if len(finding_ids) > MAX_SEND:
         logger.info("Approval send of %s rows refused (max %s)", len(finding_ids), MAX_SEND)
         raise ValidationError(f"At most {MAX_SEND} rows in one request. Untick some.")
+    if split and len(finding_ids) > MAX_SPLIT:
+        logger.info("Split approval send of %s rows refused (max %s)", len(finding_ids), MAX_SPLIT)
+        raise ValidationError(
+            f"At most {MAX_SPLIT} rows when each row gets its own request. "
+            "Untick some, or send them as one request."
+        )
     if not reason:
         raise ValidationError("Write the reason, so the approver knows why these rows are fine.")
     with transaction.atomic():
@@ -112,13 +159,14 @@ def send(request, rule: Rule, finding_ids: list[int], reason: str, approvers: li
             "reason": reason,
             "approvers": [value for value in approvers if value],
             "by": _user(request),
+            "split": bool(split),
             "link": notify.link(
                 rule.company_key,
                 reverse("findata:rule", args=[rule.dataset_id, rule.pk]) + "?show=waiting",
             ),
         }
         try:
-            link = _hook("REQUEST_APPROVAL")(request, approval) or ""  # an error rolls all back
+            answer = _hook("REQUEST_APPROVAL")(request, approval)  # an error rolls all back
         except ValidationError:
             raise
         except Exception as error:
@@ -126,15 +174,10 @@ def send(request, rule: Rule, finding_ids: list[int], reason: str, approvers: li
             raise ValidationError(
                 "The approval request could not be created. Try again, or tell your administrator."
             ) from error
-        if len(link) > LINK_MAX:
-            logger.error("REQUEST_APPROVAL gave a link of %s characters: %.80s", len(link), link)
-            raise ValidationError(
-                "The approval request could not be created (its link is too long). "
-                "Tell your administrator."
-            )
+        links = _links(answer, findings)
         now = timezone.now()
         for item in findings:
-            item.approval, item.approval_link = Finding.WAITING, link
+            item.approval, item.approval_link = Finding.WAITING, links[item.pk]
             item.approval_by, item.approval_reason, item.approval_at = approval["by"], reason, now
             item.approved_row = item.row_data
             item.approval_note = f"Waiting: sent by {approval['by']}"

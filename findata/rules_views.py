@@ -824,6 +824,7 @@ def rule_detail(request, pk: int, rule_id: int):
         "can_send": can_send,
         "route": approvals.route(request) if can_send else {},
         "max_send": approvals.MAX_SEND,
+        "max_split": approvals.MAX_SPLIT,
         "last_run": rule.runs.first(),
         "can_run": access.can_change(request, access.DATASET, dataset.pk),
         "data_columns": data_columns,
@@ -863,13 +864,16 @@ def rule_approval(request, pk: int, rule_id: int):
             finding_ids,
             request.POST.get("reason", ""),
             request.POST.getlist("approvers"),
+            split=request.POST.get("split") == "1",
         )
     except ValidationError as refused:
         logger.info("Rule %s approval not sent: %s", rule.pk, refused.messages)
         messages.error(request, " ".join(refused.messages))
         return redirect("findata:rule", pk, rule.id)
+    each = ", one request each" if request.POST.get("split") == "1" and sent > 1 else ""
     messages.success(
-        request, f"Sent {sent} row{'s' if sent != 1 else ''} for approval. See the Waiting tab."
+        request,
+        f"Sent {sent} row{'s' if sent != 1 else ''} for approval{each}. See the Waiting tab.",
     )
     return redirect("findata:rule", pk, rule.id)
 

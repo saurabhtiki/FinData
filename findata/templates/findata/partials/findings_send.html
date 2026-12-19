@@ -15,6 +15,14 @@
         <textarea name="reason" class="textarea w-full" rows="3" required maxlength="2000" placeholder="e.g. Festival offer, scheme FO-24"
           title="Why these rows are fine. The approver sees this"></textarea>
       </fieldset>
+      <fieldset class="fieldset" x-data="{ split: false }">
+        <legend class="fieldset-legend">Requests</legend>
+        <label class="label cursor-pointer gap-2" title="One request holds every ticked row; the approver decides on all of them together">
+          <input type="radio" name="split" value="0" class="radio radio-sm" checked @change="split = false"> One request for all rows</label>
+        <label class="label cursor-pointer gap-2" title="Each ticked row gets its own request, so each can be approved or rejected alone. At most {{ max_split }} rows">
+          <input type="radio" name="split" value="1" class="radio radio-sm" @change="split = true"> One request per row</label>
+        <p class="text-xs text-warning" x-show="split &amp;&amp; ticked.length &gt; {{ max_split }}">At most {{ max_split }} rows when each row gets its own request. Untick some.</p>
+      </fieldset>
       <fieldset class="fieldset">
         <legend class="fieldset-legend">Goes to</legend>
         {% if route.flow %}

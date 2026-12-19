@@ -52,9 +52,11 @@ def page(client, rule, status="open"):
     return client.get(f"/findata/{rule.dataset_id}/rules/{rule.id}/?show={status}")
 
 
-def send_for_approval(client, rule, ids=None, reason="Festival offer", approvers=()):
+def send_for_approval(client, rule, ids=None, reason="Festival offer", approvers=(), split=False):
     ids = [item.id for item in rule.findings.all()] if ids is None else ids
     post = {"findings": ids, "reason": reason, "approvers": list(approvers)}
+    if split:
+        post["split"] = "1"
     return client.post(f"/findata/{rule.dataset_id}/rules/{rule.id}/approval/", post, follow=True)
 
 
@@ -274,3 +276,89 @@ def test_a_row_fixed_while_waiting_is_not_approved(acme, chart, broken, host):
 def test_unreadable_ticked_rows_get_their_own_message(acme, broken, host):
     response = send_for_approval(acme, broken, ids=["abc"])
     assert "were not understood" in response.content.decode()
+
+
+# ---------- Phase 40: one request per row ----------
+
+TWO_BAD_CSV = (
+    "Account Code,Account Name,Group,Opening Balance\nA1,Cash,Assets,-100\nA2,Bank,Assets,-50\n"
+)
+
+
+@pytest.fixture
+def two_broken(acme, chart):
+    """A rule with two open errors (A1 and A2)."""
+    rule = make_rule(chart, NEGATIVE_BALANCE)
+    confirm(acme, send(acme, chart, TWO_BAD_CSV)[0])
+    assert rule.findings.count() == 2
+    return rule
+
+
+def per_row_host(settings, sent):
+    """A host that makes one request per row and answers {finding id: link}."""
+
+    def request_approval(request, approval):
+        sent.append(approval)
+        return {item["id"]: f"/approvals/{item['id']}/" for item in approval["findings"]}
+
+    settings.FINDATA = {**settings.FINDATA, "REQUEST_APPROVAL": request_approval}
+
+
+def test_the_send_box_offers_one_request_per_row(acme, broken, host):
+    text = page(acme, broken).content.decode()
+    assert "One request for all rows" in text and "One request per row" in text
+    assert 'name="split" value="0" class="radio radio-sm" checked' in text  # all rows by default
+
+
+def test_a_normal_send_says_split_false(acme, broken, host):
+    send_for_approval(acme, broken)
+    assert host["requests"][0]["split"] is False
+
+
+def test_each_row_keeps_its_own_link_and_decision(acme, two_broken, settings):
+    sent = []
+    per_row_host(settings, sent)
+    response = send_for_approval(acme, two_broken, split=True)
+    assert "Sent 2 rows for approval, one request each" in response.content.decode()
+    assert sent[0]["split"] is True
+    first, second = two_broken.findings.order_by("row_key")
+    assert first.approval_link == f"/approvals/{first.id}/"
+    assert second.approval_link == f"/approvals/{second.id}/"
+    approvals.record_decision("acme", [first.id], "approved", "Amit", "", first.approval_link)
+    approvals.record_decision("acme", [second.id], "rejected", "Amit", "no", second.approval_link)
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert (first.approval, second.approval) == (Finding.APPROVED, "")
+
+
+def test_a_host_giving_one_link_still_works_for_a_split_send(acme, two_broken, host):
+    send_for_approval(acme, two_broken, split=True)
+    assert {item.approval_link for item in two_broken.findings.all()} == {LINK}
+
+
+def test_a_split_send_is_limited(acme, two_broken, host, monkeypatch):
+    monkeypatch.setattr(approvals, "MAX_SPLIT", 1)
+    text = send_for_approval(acme, two_broken, split=True).content.decode()
+    assert "At most 1 rows when each row gets its own request" in text
+    assert host["requests"] == []
+    assert (
+        "Sent 2 rows" in send_for_approval(acme, two_broken).content.decode()
+    )  # one request is fine
+
+
+@pytest.mark.parametrize(
+    "make_answer",
+    [
+        lambda ids: {ids[0]: LINK},  # the second row got no request
+        lambda ids: {"abc": LINK},
+        lambda ids: dict.fromkeys(ids, "/" * 501),
+    ],
+    ids=["a row without a link", "keys that are not ids", "a too long link"],
+)
+def test_a_bad_answer_for_a_split_send_sends_nothing(acme, two_broken, settings, make_answer):
+    answer = make_answer(list(two_broken.findings.values_list("id", flat=True)))
+    settings.FINDATA = {**settings.FINDATA, "REQUEST_APPROVAL": lambda request, approval: answer}
+    assert (
+        "could not be created" in send_for_approval(acme, two_broken, split=True).content.decode()
+    )
+    assert set(two_broken.findings.values_list("approval", flat=True)) == {""}
