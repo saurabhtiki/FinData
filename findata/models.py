@@ -758,11 +758,27 @@ class RowPick(models.Model):
     who made it may read it, for a day."""
 
     BROWSE, FOLLOW_UPS, FINDINGS = "browse", "follow_ups", "findings"
-    SCREEN_CHOICES = [(BROWSE, "Browse"), (FOLLOW_UPS, "Follow-ups"), (FINDINGS, "Findings")]
+    WS_TABLE, WS_FINDINGS = "ws_table", "ws_findings"  # a workspace's table / Errors & flags
+    SCREEN_CHOICES = [
+        (BROWSE, "Browse"),
+        (FOLLOW_UPS, "Follow-ups"),
+        (FINDINGS, "Findings"),
+        (WS_TABLE, "Workspace table"),
+        (WS_FINDINGS, "Workspace errors & flags"),
+    ]
 
     token = models.CharField(max_length=40, unique=True)  # the ?pick= code in the host's address
     company_key = models.CharField(max_length=40, db_index=True)
-    dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE, related_name="row_picks")
+    # A pick comes from a dataset, or (Phase 41) from a workspace's current version: then it is
+    # only a copy (workspace rows have no lasting key, so they get no badges).
+    dataset = models.ForeignKey(
+        Dataset, on_delete=models.CASCADE, related_name="row_picks", null=True, blank=True
+    )
+    workspace = models.ForeignKey(
+        "Workspace", on_delete=models.CASCADE, related_name="row_picks", null=True, blank=True
+    )
+    version_name = models.CharField(max_length=100, blank=True)  # the workspace's, e.g. "March"
+    table = models.CharField(max_length=200, blank=True)  # the workspace's table, e.g. "Result"
     action = models.CharField(max_length=40)  # the host's key, e.g. "task"
     action_label = models.CharField(max_length=100)  # "Create task"
     screen = models.CharField(max_length=12, choices=SCREEN_CHOICES)
@@ -777,7 +793,8 @@ class RowPick(models.Model):
         ordering = ["-created_at"]
 
     def __str__(self):
-        return f"{self.action_label}: {len(self.rows)} rows of {self.dataset.name}"
+        source = self.dataset.name if self.dataset_id else f"{self.workspace} · {self.table}"
+        return f"{self.action_label}: {len(self.rows)} rows of {source}"
 
 
 class RowActionMark(models.Model):

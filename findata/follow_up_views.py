@@ -18,7 +18,7 @@ from findata.core.loading import UploadRejected
 
 from . import access, actions, browse, edit_forms, edits, follow_ups
 from .browse_views import page_context, row_action_menu
-from .models import ALLOTTED_TO, AllotRule, Dataset, DatasetColumn
+from .models import ALLOTTED_TO, AllotRule, Dataset, DatasetColumn, RowPick
 from .views import _own_dataset, _page, company_required
 
 logger = logging.getLogger(__name__)
@@ -196,7 +196,7 @@ def _rows_table(request, params, dataset: Dataset):
             )
         ],
         max_ticked=edits.MAX_TICKED,
-        **row_action_menu(request, dataset),
+        **row_action_menu(request, dataset, RowPick.FOLLOW_UPS),
         back=table.url(add=[("page", table.page.number)]),  # Save all redraws this page
         empty_text=(
             "Nothing is loaded yet."

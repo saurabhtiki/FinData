@@ -1,0 +1,36 @@
+{% comment %}
+  Above a saved workspace's table or found rows (findata/transform/row_actions.py): Actions ▾,
+  how many are ticked, and "Tick all N that match". Sends a copy of the rows in a new tab.
+  Needs: row_actions, max_pick, pick_screen, pick_stamp, table; the table screen also `current`,
+  Errors & flags also `view` and `picked`. The Alpine scope has `ticked` and `all`.
+{% endcomment %}{% load humanize %}
+<div class="mb-2 flex min-h-9 flex-wrap items-center gap-2">
+  <form method="post" action="{% url 'transform_data:row_action_send' %}" target="_blank" class="dropdown dropdown-bottom">
+    {% csrf_token %}
+    <input type="hidden" name="screen" value="{{ pick_screen }}">
+    <input type="hidden" name="stamp" value="{{ pick_stamp }}">
+    {% if current %}<input type="hidden" name="table" value="{{ current.name }}">{% endif %}
+    {% if view %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
+    {% if picked %}<input type="hidden" name="rule" value="{{ picked.rule.id }}">{% endif %}
+    <input type="hidden" name="filters" value="{{ table.filter_query }}">
+    <input type="hidden" name="all" :value="all ? '1' : ''">
+    <template x-for="key in ticked"><input type="hidden" name="rows" :value="key"></template>
+    <button type="button" class="btn btn-sm" :class="ticked.length ? 'btn-primary btn-soft' : ''"
+            :disabled="!ticked.length || (all && {{ table.page.paginator.count|default:0 }} > {{ max_pick }})"
+            title="Send a copy of the ticked rows to another app, e.g. for approval. Tick rows first. At most {{ max_pick|intcomma }} rows at once">Actions ▾</button>
+    <ul tabindex="0" class="dropdown-content menu z-20 mt-1 w-64 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg">
+      {% for action in row_actions %}
+        <li><button name="action" value="{{ action.key }}" title="{{ action.tip|default:action.label }} · opens in a new tab">{{ action.label }}</button></li>
+      {% endfor %}
+    </ul>
+  </form>
+  <span class="text-sm font-medium" x-show="ticked.length" x-cloak x-text="(all ? '{{ table.page.paginator.count|intcomma }}' : ticked.length) + ' ticked'"></span>
+  {% if table.page.paginator.count > table.page|length %}
+    <span x-show="ticked.length && ticked.length === $root.querySelectorAll('input[name=row_tick]').length" x-cloak class="text-sm">
+      <template x-if="!all"><button type="button" class="link link-primary" @click="all = true"{% if table.page.paginator.count > max_pick %} disabled title="At most {{ max_pick|intcomma }} rows at once: narrow the filter"{% else %} title="Tick every row that passes the search and filters, on every page"{% endif %}>Tick all {{ table.page.paginator.count|intcomma }} rows that match your filter</button></template>
+      <template x-if="all"><span>All {{ table.page.paginator.count|intcomma }} matching rows are ticked.</span></template>
+    </span>
+  {% endif %}
+  <button type="button" class="btn btn-ghost btn-xs" x-show="ticked.length" x-cloak title="Untick every row" @click="ticked = []; all = false">Clear</button>
+  <span class="text-xs text-base-content/60" x-show="!ticked.length">Tick rows to send a copy of them to another app.</span>
+</div>

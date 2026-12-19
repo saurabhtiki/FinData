@@ -27,7 +27,8 @@ from findata.core.loading import UploadRejected, display_value
 from findata.core.store import MB, ServerBusy
 from findata.core.uploads import MemoryOnlyUploadHandler
 
-from . import company_data, conf, data_notes, downloads, workspaces
+from ..models import RowPick
+from . import company_data, conf, data_notes, downloads, row_actions, workspaces
 from .ai.proposal import headline
 from .ai.providers import PROVIDERS, AiFailed
 from .engine.cleaner.naming import MAX_SHEET_NAME_LENGTH
@@ -150,6 +151,7 @@ def home(request):
     if current is not None:
         table = _preview_table(request, current)
         context.update(table=table, preview_rows=conf.get("PREVIEW_ROWS"))
+        context.update(row_actions.menu(request, store, RowPick.WS_TABLE))
         if table.wants_csv:
             return table.csv_response()
         if request.headers.get("HX-Target") == TABLE_ID:
@@ -271,8 +273,10 @@ def _step_rows(store: TransformStore) -> list[dict]:
     return rows
 
 
-def _preview_table(request, current) -> RowsTable:
-    """The table on screen, through django-datatable (filter, sort, pages, CSV)."""
+def _preview_table(request, current, params=None) -> RowsTable:
+    """The table on screen, through django-datatable (filter, sort, pages, CSV). Each row's
+    "tick" is its row number (1 = the first), for the tick boxes of Actions ▾. `params`: a
+    sent page's filters instead of the request's (row_actions.send)."""
     frame = current.frame.head(conf.get("PREVIEW_ROWS"))
     keys = [f"c{index}" for index in range(len(frame.columns))]
     columns = []
@@ -294,13 +298,16 @@ def _preview_table(request, current) -> RowsTable:
     }
     rows = [
         {
-            key: display_value(_plain(value)) if key in timed else _plain(value)
-            for key, value in zip(keys, record, strict=True)
+            "tick": number,
+            **{
+                key: display_value(_plain(value)) if key in timed else _plain(value)
+                for key, value in zip(keys, record, strict=True)
+            },
         }
-        for record in frame.itertuples(index=False, name=None)
+        for number, record in enumerate(frame.itertuples(index=False, name=None), start=1)
     ]
     return RowsTable(
-        request,
+        request if params is None else params,
         rows,
         columns,
         table_id=TABLE_ID,

@@ -14,9 +14,9 @@ from django.views.decorators.http import require_GET, require_POST
 from django_datatable.datatable import CHOICE, NUMBER, TEXT, Column, RowsTable, table_response
 
 from .. import rules_views as shared
-from ..models import Rule
+from ..models import RowPick, Rule
 from ..rules.sources import RuleError
-from . import conf, workspaces
+from . import conf, row_actions, workspaces
 from . import rules as transform_rules
 from .state import TransformStore, home_url, registry, space_of
 
@@ -80,6 +80,7 @@ def _found_lines(results) -> list[dict]:
             lines.append(
                 {
                     **base,
+                    "tick": f"{rule['id']}:{key}",  # for Actions ▾ (row_actions)
                     "row": _row_number(key),
                     "message": values["message"],
                     "details": f"{group}{values['details']}".strip(" ·"),
@@ -93,11 +94,11 @@ def _choices(values) -> dict:
     return {value: value for value in sorted(set(values), key=str.casefold)}
 
 
-def _all_table(request, results) -> RowsTable:
+def _all_table(request, results, params=None) -> RowsTable:
     lines = _found_lines(results)
     amounts = any(line["amount"] is not None for line in lines)
     return RowsTable(
-        request,
+        request if params is None else params,
         lines,
         [
             Column("kind", "Kind", type=CHOICE, choices=KIND_LABELS),
@@ -175,7 +176,7 @@ def _typed(value: str, number: bool):
         return None
 
 
-def _rule_table(request, store: TransformStore, result) -> RowsTable:
+def _rule_table(request, store: TransformStore, result, params=None) -> RowsTable:
     """One rule's found rows: Row, What is wrong, Details, then the row's own columns."""
     table = store.table(result.rule["table"])
     names = [str(name) for name in table.frame.columns] if table is not None else []
@@ -187,6 +188,7 @@ def _rule_table(request, store: TransformStore, result) -> RowsTable:
         data = values.get("row_data") or {}
         rows.append(
             {
+                "tick": f"{result.rule['id']}:{key}",  # for Actions ▾ (row_actions)
                 "row": _row_number(key),
                 "message": values["message"],
                 "details": values["details"]
@@ -198,7 +200,7 @@ def _rule_table(request, store: TransformStore, result) -> RowsTable:
         )
     amounts = any(row["amount"] is not None for row in rows)
     return RowsTable(
-        request,
+        request if params is None else params,
         rows,
         [
             Column("row", "Row", type=NUMBER),
@@ -252,6 +254,8 @@ def rules_panel(request):
     }
     if not results:
         return render(request, "transform_data/partials/rules_panel.html", context)
+    if view != "rules":  # tick boxes and Actions ▾ on found rows (a saved workspace only)
+        context.update(row_actions.menu(request, store, RowPick.WS_FINDINGS))
     if view == "rule":
         table = _rule_table(request, store, picked)
         partial = "transform_data/partials/rule_rows_table.html"

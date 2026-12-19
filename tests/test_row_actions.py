@@ -30,7 +30,7 @@ NOTE = {"key": "note", "label": "Make a note", "url": "/demo/note/", "tip": "A n
 TASK = {"key": "task", "label": "Create task", "url": "/tasks/new/?from=findata"}
 
 
-def two_actions(request, dataset):
+def two_actions(request, dataset, screen):
     return [NOTE, TASK]
 
 
@@ -113,11 +113,13 @@ def test_browse_shows_the_hooks_actions_and_tick_boxes(items, ravi, hook):
     assert 'target="_blank"' in page  # the host's page opens in a new tab
 
 
-def test_the_hook_gets_the_table_name_and_bad_entries_are_left_out(items, ravi, settings):
+def test_the_hook_gets_the_table_name_and_screen_and_bad_entries_are_left_out(
+    items, ravi, settings
+):
     asked = []
 
-    def hook_(request, dataset):
-        asked.append(dataset)
+    def hook_(request, dataset, screen):
+        asked.append((dataset, screen))
         return [
             NOTE,
             {"key": "Bad Key", "label": "x", "url": "/x/"},
@@ -126,12 +128,12 @@ def test_the_hook_gets_the_table_name_and_bad_entries_are_left_out(items, ravi, 
 
     settings.FINDATA = {**settings.FINDATA, "ROW_ACTIONS": hook_}
     page = ravi.get(f"/findata/{items.id}/").content.decode()
-    assert asked == ["items"]
+    assert asked == [("items", "browse")]
     assert "Make a note" in page and "Create task" not in page and 'value="Bad Key"' not in page
 
 
 def test_a_failing_hook_leaves_the_page_working(items, ravi, settings):
-    def broken(request, dataset):
+    def broken(request, dataset, screen):
         raise RuntimeError("host is down")
 
     settings.FINDATA = {**settings.FINDATA, "ROW_ACTIONS": broken}
@@ -401,3 +403,40 @@ def test_the_menu_is_off_when_more_rows_are_ticked_than_allowed(items, ravi, hoo
     monkeypatch.setattr(actions, "MAX_ROWS", 2)
     page = ravi.get(f"/findata/{items.id}/").content.decode()
     assert "(all &amp;&amp; 3 &gt; 2)" in page or "(all && 3 > 2)" in page
+
+
+def test_a_result_can_badge_only_some_rows(items, ravi, hook):
+    token = pick_of(send(ravi, items, keys=[key(item_code="I1"), key(item_code="I3")]))
+    labels = [row["label"] for row in read_pick(Asking(ravi), token).rows]
+    assert record_result(Asking(ravi), token, ref="Approval #12", labels=labels[:1]) == 1
+    assert record_result(Asking(ravi), token, ref="Approval #13", labels=labels[1:]) == 1
+    page = ravi.get(f"/findata/{items.id}/").content.decode()
+    assert page.count("📌 Approval #12") == 1 and page.count("📌 Approval #13") == 1
+    with pytest.raises(RowActionError, match="None of those rows"):
+        record_result(Asking(ravi), token, ref="Approval #14", labels=["not a row"])
+
+
+def test_a_dataset_pick_says_where_its_rows_live(items, ravi, hook):
+    pick = read_pick(Asking(ravi), pick_of(send(ravi, items, keys=[key(item_code="I2")])))
+    assert (pick.source, pick.source_url) == ("dataset", f"/findata/{items.id}/")
+
+
+def test_the_hook_is_told_follow_ups_and_findings(items, cheap, report, ravi, settings):
+    asked = []
+
+    def hook_(request, dataset, screen):
+        asked.append(screen)
+        return [NOTE]
+
+    settings.FINDATA = {**settings.FINDATA, "ROW_ACTIONS": hook_}
+    ravi.get(f"/findata/{report.id}/follow-ups/")
+    ravi.get(f"/findata/{items.id}/rules/{cheap.id}/")
+    assert "follow_ups" in asked and "findings" in asked
+
+
+def test_a_hook_written_before_screens_still_works(items, ravi, settings):
+    def old_hook(request, dataset):
+        return [NOTE]
+
+    settings.FINDATA = {**settings.FINDATA, "ROW_ACTIONS": old_hook}
+    assert "Make a note" in ravi.get(f"/findata/{items.id}/").content.decode()

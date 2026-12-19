@@ -63,12 +63,14 @@ def note(request):
         else:
             notes = request.session.get(NOTES, [])
             number = len(notes) + 1
-            notes.append({"text": text, "rows": len(pick.rows), "dataset": pick.dataset_name})
+            source = pick.dataset_name or f"{pick.workspace_name} · {pick.table}"
+            notes.append({"text": text, "rows": len(pick.rows), "dataset": source})
             request.session[NOTES] = notes
             try:
-                record_result(
-                    request, pick.token, ref=f"Note #{number}", link=f"/demo/note/{number}/"
-                )
+                if pick.source == "dataset":  # a workspace's rows are a copy: no badge
+                    record_result(
+                        request, pick.token, ref=f"Note #{number}", link=f"/demo/note/{number}/"
+                    )
             except RowActionError as problem:
                 return render(request, "demo/note.html", {"problem": str(problem)}, status=400)
             return redirect("demo_note_detail", number)

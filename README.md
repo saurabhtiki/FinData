@@ -86,7 +86,8 @@ On **Browse**, **Follow-ups** and a rule's **Findings**, people tick rows and pi
 
 1. List your actions with a hook (`FINDATA["ROW_ACTIONS"] = "myapp.hooks.row_actions"`):
 ```python
-def row_actions(request, dataset):          # dataset = table name, e.g. "sales"
+def row_actions(request, dataset, screen):  # dataset = table name, e.g. "sales";
+    # screen = "browse" / "follow_ups" / "findings": leave an action off a screen if you like
     return [{"key": "task", "label": "Create task", "url": "/tasks/new-from-findata/",
              "tip": "A follow-up task for these rows"}]   # only what this user may use
 ```
@@ -101,12 +102,14 @@ pick = read_pick(request, request.GET["pick"])
 #             "values": {"customer": "Ravi", "amount": "5000.00", ...},
 #             "finding": None or {"id", "rule", "message", "details", "amount"}}, ...]
 record_result(request, pick.token, ref="Task #45", link="/tasks/45/")   # rows get 📌 Task #45
+record_result(request, pick.token, ref="Task #46", labels=["INV-117"])  # only these rows
 remove_result("Task #45", action="task", company_key="acme")            # e.g. task cancelled
 ```
 - **Who:** a pick can be read only by the person who made it, in the same company, for **one day**. Otherwise `RowActionError`: "This selection isn't yours or has expired…".
 - **Rows:** the ticked rows, or every row matching the filter, at most **1,000**. `values` are a copy taken at the click (dates and exact numbers as text). On Findings the values are the rule's copy of the row, plus what is wrong.
 - **Badges:** shown on all three screens. Ticking rows that already have the same action's badge asks "Send anyway?" first. `link` must be a path (`/tasks/45/`) or a web address.
 - The demo has one action, **Make a note** (`demo/hooks.py`, `demo/views.py`).
+- **Workspaces:** a second hook, `FINDATA["WORKSPACE_ROW_ACTIONS"]`, `(request, workspace, screen)` with a `Workspace` and `"ws_table"` (its table) or `"ws_findings"` (its Errors & flags), puts tick boxes and **Actions ▾** on a saved workspace's current version. Only the rows on screen (the first 2,000) can be sent. Its pick is a **copy only**: `pick.source` is `"workspace"`, with `workspace_id`, `workspace_name`, `version_name` and `table`; each row's `label` is its row number ("37"), and an Errors & flags row's `finding` adds `kind` and `table`. Workspace rows change on every re-run, so they get no badges (`record_result` refuses). If the workspace was saved or re-run after the page loaded, the send is refused: "The workspace changed… tick the rows again." Every pick also has `source_url`, where its rows live in FinData.
 
 ## Run the demo
 1. Create a PostgreSQL user that can create databases, and a database (see `.env.example`).

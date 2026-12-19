@@ -23,7 +23,7 @@ from django_datatable.datatable import CHOICE, DATE, NUMBER, Column, RowsTable, 
 
 from . import access, actions, approvals
 from .browse_views import page_context, row_action_menu
-from .models import ROW_ID, Finding, Rule
+from .models import ROW_ID, Finding, RowPick, Rule
 from .rules import ai, checks, engine
 from .rules.check_rows import check_formula
 from .rules.checks import CheckProblem
@@ -813,7 +813,7 @@ def rule_detail(request, pk: int, rule_id: int):
         row["marks"] = marks.get(row["row_key"], [])
     context = {
         **page_context(request, dataset, "rules"),
-        **row_action_menu(request, dataset),
+        **row_action_menu(request, dataset, RowPick.FINDINGS),
         "rule": rule,
         "table": table,
         "status": status,

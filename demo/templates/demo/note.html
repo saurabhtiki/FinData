@@ -9,12 +9,12 @@
     <div role="status" class="alert alert-success alert-soft"><span>Note #{{ number }} is saved. In FinData, its {{ saved.rows }} row{{ saved.rows|pluralize }} of {{ saved.dataset }} now show 📌 Note #{{ number }}.</span></div>
     <p class="rounded-box bg-base-100 p-4 whitespace-pre-line">{{ saved.text }}</p>
   {% else %}
-    <p class="text-sm text-base-content/70">{{ pick.rows|length }} row{{ pick.rows|length|pluralize }} of <strong>{{ pick.dataset_name }}</strong>, ticked by {{ pick.user_name }} on the {{ pick.screen_label }} screen.</p>
+    <p class="text-sm text-base-content/70">{{ pick.rows|length }} row{{ pick.rows|length|pluralize }} of <strong>{% if pick.dataset_name %}{{ pick.dataset_name }}{% else %}{{ pick.workspace_name }} · {{ pick.version_name }}{% if pick.table %} · {{ pick.table }}{% endif %}{% endif %}</strong>, ticked by {{ pick.user_name }} on the {{ pick.screen_label }} screen.</p>
     <div class="overflow-x-auto rounded-box bg-base-100">
       <table class="table table-sm">
-        <thead><tr><th>Row</th>{% if pick.screen == "findings" %}<th>What is wrong</th>{% endif %}</tr></thead>
+        <thead><tr><th>Row</th>{% if pick.screen == "findings" or pick.screen == "ws_findings" %}<th>What is wrong</th>{% endif %}</tr></thead>
         <tbody>
-          {% for row in shown %}<tr><td class="font-mono text-xs">{{ row.label }}</td>{% if pick.screen == "findings" %}<td>{{ row.finding.message }}</td>{% endif %}</tr>{% endfor %}
+          {% for row in shown %}<tr><td class="font-mono text-xs">{{ row.label }}</td>{% if pick.screen == "findings" or pick.screen == "ws_findings" %}<td>{{ row.finding.message }}</td>{% endif %}</tr>{% endfor %}
         </tbody>
       </table>
       {% if pick.rows|length > shown|length %}<p class="p-2 text-xs text-base-content/60">… and {{ pick.rows|length|add:"-20" }} more.</p>{% endif %}

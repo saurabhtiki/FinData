@@ -46,10 +46,11 @@ def notify(event):
     )
 
 
-def row_actions(request, dataset):
-    """Actions ▾ on ticked rows (FINDATA["ROW_ACTIONS"]). A real host lists its own apps, e.g.
-    CoinErp: "Create task" → its Tasks app, "Send for approval" → its approvals. `dataset` is the
-    table name, e.g. "sales"; return only what this user may use on it."""
+def row_actions(request, dataset, screen=""):
+    """Actions ▾ on ticked rows (FINDATA["ROW_ACTIONS"], and WORKSPACE_ROW_ACTIONS with a
+    Workspace). A real host lists its own apps, e.g. CoinErp: "Create task" → its Tasks app,
+    "Send for approval" → its approvals. `dataset` is the table name, e.g. "sales"; `screen` says
+    where the rows were ticked. Return only what this user may use there."""
     return [
         {
             "key": "note",

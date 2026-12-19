@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import rule_views, views
+from . import row_actions, rule_views, views
 from .workspaces import gate
 
 app_name = "transform_data"
@@ -55,6 +55,7 @@ urlpatterns = [
     path("rules/new/ask/", rule_views.rule_ask, name="rule_ask"),
     path("rules/new/save/", rule_views.rule_save, name="rule_save"),
     path("rules/remove/", rule_views.rule_remove, name="rule_remove"),
+    path("rows/send/", row_actions.send, name="row_action_send"),
     path("host/return/", views.host_return, name="host_return"),
     path("host/cancel/", views.host_cancel, name="host_cancel"),
 ]

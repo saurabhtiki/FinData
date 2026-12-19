@@ -27,7 +27,7 @@ from . import access, actions, api_source, browse, conf, edits
 from . import company as companies
 from . import upload as uploads
 from .edit_forms import field as edit_field
-from .models import ROW_ID, Dataset, DatasetColumn, DbConnection, Upload
+from .models import ROW_ID, Dataset, DatasetColumn, DbConnection, RowPick, Upload
 from .rules.engine import open_counts
 from .schema_builder import AS_OF
 from .views import _own_dataset, company_required
@@ -204,9 +204,12 @@ def data_table(params, dataset: Dataset, columns: list[DatasetColumn], path: str
     return table, as_of, loaded, one_key
 
 
-def row_action_menu(request, dataset: Dataset) -> dict:
+def row_action_menu(request, dataset: Dataset, screen: str) -> dict:
     """Actions ▾ (send ticked rows to the host's apps): what Browse, Follow-ups and Findings need."""
-    return {"row_actions": actions.available(request, dataset), "max_pick": actions.MAX_ROWS}
+    return {
+        "row_actions": actions.available(request, dataset, screen),
+        "max_pick": actions.MAX_ROWS,
+    }
 
 
 def _user(request) -> str:
@@ -245,7 +248,7 @@ def data(request, pk: int):
         back="?" + request.GET.urlencode() if request.GET else "?edit=1",
     )
     if not editing:
-        context.update(row_action_menu(request, dataset))
+        context.update(row_action_menu(request, dataset, RowPick.BROWSE))
     if editing:
         context.update(
             edit_warning=edits.overwrite_warning(dataset),

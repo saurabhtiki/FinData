@@ -11,14 +11,23 @@ page in a new tab: /tasks/new-from-findata/?pick=8f3a…. That page shows its ow
     remove_result("Task #45", action="task", company_key="acme")  # e.g. the task was cancelled
 
 Which actions a user sees comes from the host's hook (FINDATA["ROW_ACTIONS"]):
-    def row_actions(request, dataset):  # dataset = the table name, e.g. "sales"
+    def row_actions(request, dataset, screen):  # dataset = the table name, e.g. "sales";
+        # screen = "browse", "follow_ups" or "findings" (where the rows were ticked)
         return [{"key": "task", "label": "Create task", "url": "/tasks/new-from-findata/",
                  "tip": "A follow-up task for these rows"}]
+
+Workspaces (Phase 41) have their own hook, FINDATA["WORKSPACE_ROW_ACTIONS"]:
+    def workspace_row_actions(request, workspace, screen):  # a findata.models.Workspace;
+        # screen = "ws_table" (its table) or "ws_findings" (its Errors & flags)
+        return [...]
+A workspace pick is only a copy: its rows are numbered ("37") and change on every re-run, so
+it has no badges (record_result refuses it). read_pick tells the two apart with `source`.
 
 A pick may be read only by the person who made it, in the same company, for a day.
 Every problem raises RowActionError with a message ready to show the user (logged first).
 """
 
+import inspect
 import logging
 import re
 import secrets
@@ -27,11 +36,12 @@ from datetime import UTC, date, datetime, timedelta
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
+from django.urls import reverse
 from django.utils import timezone
 
 from . import browse
 from .company import _hook, current_company
-from .models import ROW_ID, Dataset, Finding, RowActionMark, RowPick
+from .models import ROW_ID, Dataset, Finding, RowActionMark, RowPick, Workspace
 from .rules.sources import KEY_SEPARATOR
 from .schema_builder import AS_OF
 
@@ -75,12 +85,12 @@ def _safe_link(link: str) -> bool:
 def _action(entry) -> Action | None:
     """One entry of the hook's list, checked. A bad one is logged and left out."""
     if not isinstance(entry, dict):
-        logger.error("FINDATA ROW_ACTIONS gave %r, not a dict", entry)
+        logger.error("FINDATA row actions hook gave %r, not a dict", entry)
         return None
     key, label, url = (str(entry.get(name) or "") for name in ("key", "label", "url"))
     if not ACTION_KEY.fullmatch(key) or not label or not _safe_link(url):
         logger.error(
-            "FINDATA ROW_ACTIONS entry left out: key %r (small letters, digits, - or _), "
+            "FINDATA row actions entry left out: key %r (small letters, digits, - or _), "
             "label %r and url %r (a path like /tasks/new/ or a web address) are needed",
             key,
             label,
@@ -90,15 +100,37 @@ def _action(entry) -> Action | None:
     return Action(key, label[:LABEL_MAX], url, str(entry.get("tip") or ""))
 
 
-def available(request, dataset: Dataset) -> list[Action]:
-    """The actions this user may use on this dataset ([] without the hook)."""
-    hook = _hook("ROW_ACTIONS")
+def available(request, dataset: Dataset, screen: str) -> list[Action]:
+    """The actions this user may use on this dataset's screen ([] without the hook)."""
+    return _from_hook("ROW_ACTIONS", request, dataset.table_name, screen)
+
+
+def workspace_available(request, workspace: Workspace, screen: str) -> list[Action]:
+    """The actions this user may use on this workspace's screen ([] without the hook)."""
+    return _from_hook("WORKSPACE_ROW_ACTIONS", request, workspace, screen)
+
+
+def _takes_screen(hook) -> bool:
+    """A hook written before Phase 41 takes (request, dataset): it is still called that way."""
+    try:
+        inspect.signature(hook).bind(None, None, None)
+    except TypeError:
+        return False
+    except ValueError:  # no signature to read (some built-ins): try the new way
+        return True
+    return True
+
+
+def _from_hook(setting: str, request, item, screen: str) -> list[Action]:
+    hook = _hook(setting)
     if hook is None:
         return []
     try:
-        entries = hook(request, dataset.table_name) or []
+        entries = (
+            hook(request, item, screen) if _takes_screen(hook) else hook(request, item)
+        ) or []
     except Exception:  # the host's code: its failure must not break FinData's page
-        logger.exception("FINDATA ROW_ACTIONS failed for dataset %s", dataset.pk)
+        logger.exception("FINDATA %s failed for %s (%s)", setting, item, screen)
         return []
     found, seen = [], set()
     for entry in entries:
@@ -263,6 +295,44 @@ def make_pick(
     request, dataset: Dataset, action: Action, screen: str, entries: list[dict]
 ) -> RowPick:
     """Save what was ticked. Old picks (more than a day) are cleared out on the way."""
+    return _save_pick(
+        request,
+        action,
+        screen,
+        entries,
+        columns_of(dataset),
+        company_key=dataset.company_key,
+        dataset=dataset,
+        source=dataset.name,
+    )
+
+
+def make_workspace_pick(
+    request,
+    workspace: Workspace,
+    version_name: str,
+    table: str,
+    action: Action,
+    screen: str,
+    columns: list[list[str]],
+    entries: list[dict],
+) -> RowPick:
+    """Save a copy of rows ticked on a workspace's current version (no badges follow)."""
+    return _save_pick(
+        request,
+        action,
+        screen,
+        entries,
+        columns,
+        company_key=workspace.company_key,
+        workspace=workspace,
+        version_name=version_name[:100],
+        table=table[:200],
+        source=f"{workspace.name} · {version_name} · {table or 'Errors & flags'}",
+    )
+
+
+def _save_pick(request, action: Action, screen: str, entries, columns, source: str, **fields):
     if not entries:
         raise _fail("No rows were ticked. Tick at least one row first.")
     if len(entries) > MAX_ROWS:
@@ -273,21 +343,20 @@ def make_pick(
     RowPick.objects.filter(created_at__lt=timezone.now() - PICK_LIFE).delete()
     pick = RowPick.objects.create(
         token=secrets.token_urlsafe(24),
-        company_key=dataset.company_key,
-        dataset=dataset,
         action=action.key,
         action_label=action.label,
         screen=screen,
         user_id=str(user.pk),
         user_name=user.get_username(),
-        columns=columns_of(dataset),
+        columns=columns,
         rows=entries,
+        **fields,
     )
     logger.info(
         "%s sent %s rows of %s to %s (pick %s)",
         pick.user_name,
         len(entries),
-        dataset.name,
+        source,
         action.key,
         pick.pk,
     )
@@ -308,18 +377,27 @@ class Pick:
 
     token: str
     company_key: str
-    dataset: str  # table name, e.g. "sales" (as findata.reading uses it)
-    dataset_name: str  # what people see, e.g. "Sales"
+    dataset: str  # table name, e.g. "sales" (as findata.reading uses it); "" for a workspace
+    dataset_name: str  # what people see, e.g. "Sales"; "" for a workspace
     action: str  # "task"
     action_label: str  # "Create task"
-    screen: str  # "browse", "follow_ups" or "findings"
+    screen: str  # "browse", "follow_ups", "findings", "ws_table" or "ws_findings"
     user_name: str
     created_at: datetime
     columns: list  # [[name, label]] in the table's order
     # [{"key": {"invoice_no": "INV-101"}, "label": "INV-101",
     #   "values": {"customer": "Ravi", "amount": "5000.00", ...},   # dates and decimals as text
     #   "finding": None or {"id", "rule", "message", "details", "amount"}}]
+    # A workspace's rows: {"key": None, "label": "37" (the row number), "values": {...},
+    #   "finding": None or {"id": "a1b2…:37", "rule", "kind", "table", "message", "details",
+    #   "amount"}}; a group finding's label is its key, e.g. "INV-9".
     rows: list
+    source: str = "dataset"  # "dataset" or "workspace"
+    workspace_id: int | None = None
+    workspace_name: str = ""  # "Margin check"
+    version_name: str = ""  # "v4" / "March"
+    table: str = ""  # the workspace's table, e.g. "Result"; "" for rows of several tables
+    source_url: str = ""  # where the rows live in FinData (Browse, or the workspace to view)
 
     @property
     def screen_label(self) -> str:
@@ -337,7 +415,9 @@ def _own_pick(request, token: str) -> RowPick:
     user = getattr(request, "user", None)
     user_id = str(user.pk) if user is not None and user.is_authenticated else ""
     pick = (
-        RowPick.objects.select_related("dataset").filter(token=str(token or "")[:40]).first()
+        RowPick.objects.select_related("dataset", "workspace")
+        .filter(token=str(token or "")[:40])
+        .first()
         if token
         else None
     )
@@ -362,31 +442,60 @@ def _own_pick(request, token: str) -> RowPick:
 def read_pick(request, token: str) -> Pick:
     """The rows the user ticked, for the host's page. Raises RowActionError."""
     pick = _own_pick(request, token)
+    common = {
+        "token": pick.token,
+        "company_key": pick.company_key,
+        "action": pick.action,
+        "action_label": pick.action_label,
+        "screen": pick.screen,
+        "user_name": pick.user_name,
+        "created_at": pick.created_at,
+        "columns": [list(column) for column in pick.columns],
+        "rows": [dict(row) for row in pick.rows],
+    }
+    if pick.dataset is not None:
+        return Pick(
+            **common,
+            dataset=pick.dataset.table_name,
+            dataset_name=pick.dataset.name,
+            source_url=reverse("findata:data", args=[pick.dataset.pk]),
+        )
+    if pick.workspace is None:  # its workspace was deleted: the pick went with it (CASCADE)
+        raise _fail(NOT_YOURS)
+    from .transform_workspaces import open_url
+
     return Pick(
-        token=pick.token,
-        company_key=pick.company_key,
-        dataset=pick.dataset.table_name,
-        dataset_name=pick.dataset.name,
-        action=pick.action,
-        action_label=pick.action_label,
-        screen=pick.screen,
-        user_name=pick.user_name,
-        created_at=pick.created_at,
-        columns=[list(column) for column in pick.columns],
-        rows=[dict(row) for row in pick.rows],
+        **common,
+        dataset="",
+        dataset_name="",
+        source="workspace",
+        workspace_id=pick.workspace.pk,
+        workspace_name=pick.workspace.name,
+        version_name=pick.version_name,
+        table=pick.table,
+        source_url=open_url(pick.workspace, view=True),
     )
 
 
-def record_result(request, token: str, ref: str, link: str = "") -> int:
+def record_result(request, token: str, ref: str, link: str = "", labels=None) -> int:
     """Tell FinData what the action made, e.g. ref "Task #45", link "/tasks/45/". The pick's
-    rows then show 📌 Task #45. Returns how many rows got the badge. Raises RowActionError."""
+    rows then show 📌 Task #45; with `labels` (rows' "label"), only those rows do, e.g. one
+    approval per row. Returns how many rows got the badge. Raises RowActionError (also for a
+    workspace's pick: its rows have no lasting key to hang a badge on)."""
     pick = _own_pick(request, token)
+    if pick.dataset_id is None:
+        raise _fail("Rows of a workspace get no badges: they change on every re-run.")
     ref, link = str(ref or "").strip(), str(link or "").strip()
     if not ref or len(ref) > REF_MAX:
         raise _fail(f"The result needs a short name (at most {REF_MAX} characters), e.g. Task #45.")
     if link and (len(link) > LINK_MAX or not _safe_link(link)):
         raise _fail("The result's link must be a path like /tasks/45/ or a web address.")
-    labels = sorted({_stored(row["label"]) for row in pick.rows if row.get("label")})
+    picked = {_stored(row["label"]) for row in pick.rows if row.get("label")}
+    if labels is not None:
+        picked &= {_stored(str(label)) for label in labels}
+        if not picked:
+            raise _fail("None of those rows are in this selection.")
+    labels = sorted(picked)
     with transaction.atomic():
         RowActionMark.objects.bulk_create(
             [

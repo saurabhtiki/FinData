@@ -29,4 +29,4 @@ FINDATA = {**FINDATA, "WORKSPACE_DIR": None}
 FINDATA = {**FINDATA, "NOTIFY": None}
 
 # Row actions: tests that need them set their own hook.
-FINDATA = {**FINDATA, "ROW_ACTIONS": None}
+FINDATA = {**FINDATA, "ROW_ACTIONS": None, "WORKSPACE_ROW_ACTIONS": None}

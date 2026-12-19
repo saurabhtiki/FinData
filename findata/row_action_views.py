@@ -96,16 +96,16 @@ def send(request, pk: int):
     """POST from the Actions menu (opens in a new tab). Asks first if some rows already have
     this action's badge, then goes to the host's page with ?pick=…"""
     dataset = _own_dataset(request, pk)
+    screen = request.POST.get("screen", "")
+    if screen not in (RowPick.BROWSE, RowPick.FOLLOW_UPS, RowPick.FINDINGS):
+        screen = RowPick.BROWSE
     wanted = request.POST.get("action", "")
     action = next(
-        (item for item in actions.available(request, dataset) if item.key == wanted), None
+        (item for item in actions.available(request, dataset, screen) if item.key == wanted), None
     )
     if action is None:
         logger.warning("%s asked for row action %r on %s", request.user, wanted, dataset.name)
         return _problem(request, "That action isn't available to you on this dataset.", 403)
-    screen = request.POST.get("screen", "")
-    if screen not in dict(RowPick.SCREEN_CHOICES):
-        screen = RowPick.BROWSE
     try:
         entries = _entries(request, dataset, screen)
         if not entries:
