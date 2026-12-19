@@ -46,12 +46,12 @@ def is_on() -> bool:
 
 
 def can_send(request, dataset_id: int | None = None) -> bool:
-    """Approvals are on and the person may change this dataset (Phase 39: Edit on it)."""
+    """Approvals are on and the person may see this dataset (View is enough to send)."""
     if not is_on():
         return False
     if dataset_id is None:
         return can_upload(request)
-    return access.can_change(request, access.DATASET, dataset_id)
+    return access.can_view(request, access.DATASET, dataset_id)
 
 
 def route(request) -> dict:
@@ -113,7 +113,10 @@ def send(
     Raises ValidationError with a message for the user."""
     reason = reason.strip()
     if not can_send(request, rule.dataset_id):
-        logger.warning("Approval send refused for %s: no hook or no upload right", _user(request))
+        logger.warning(
+            "Approval send refused for %s: approvals off or no access to the dataset",
+            _user(request),
+        )
         raise ValidationError("You can't send rows for approval here.")
     if not finding_ids:
         raise ValidationError("Tick at least one row to send.")

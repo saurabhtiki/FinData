@@ -30,12 +30,13 @@ Ravi has View on workspace *Payroll check*, which pulls in *Salaries* → he see
 | 10 | Grants table | New `ItemGrant` in `core/access` (OK given). |
 | 11 | Approvers | The copy in Coin (reason, rows, CSV) is enough; "Open in FinData" is hidden if they can't View the dataset; no automatic grant. |
 | 12 | Row actions (Phase 38) | **View** is enough (keep it simple). |
+| 14 | Send errors / flags for approval | **View** is enough (changed after build). |
 | 13 | Other apps reading FinData (Phase 37) | With a person: only what they may View. Background job (no person): everything. |
 
 ## What each level means
 | | No access | View | Edit |
 |---|---|---|---|
-| **Dataset** | Not in any list; its links show "not found" | See rows, uploads, rules and their findings; download CSV; work own follow-ups; row actions | View + upload, undo upload, edit rows, run rules, send errors / flags for approval |
+| **Dataset** | Not in any list; its links show "not found" | See rows, uploads, rules and their findings; download CSV; work own follow-ups; row actions; send errors / flags for approval | View + upload, undo upload, edit rows, run rules |
 | **Workspace** | Not in any list; links show "not found" | Open it, its tables, dashboards and Ask AI (ask questions) | View + take the edit lock, change steps, update, add / change dashboards, AI notes, rename |
 
 Stays **admin only** (as today): create / change / delete a dataset's definition (columns, rules,

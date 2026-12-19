@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from demo.hooks import SESSION_KEY
-from findata import access, follow_ups, reading, tasks, transform_company
+from findata import access, approvals, follow_ups, reading, tasks, transform_company
 from findata.models import Workspace, WorkspaceVersion
 from findata.transform.company_data import DatasetGone
 
@@ -123,6 +123,14 @@ def test_edit_opens_upload_and_shows_the_people_button(acme, chart):
     GRANTS[access.DATASET] = {chart.pk: "edit"}
     assert acme.get(f"/findata/{chart.pk}/upload/").status_code == 200
     assert f"/who/dataset/{chart.pk}/" in acme.get(f"/findata/{chart.pk}/").content.decode()
+
+
+def test_view_is_enough_to_send_for_approval(settings, chart, debtors):
+    settings.FINDATA = {**settings.FINDATA, "REQUEST_APPROVAL": lambda request, approval: "/a/1/"}
+    GRANTS[access.DATASET] = {chart.pk: "view"}
+    request = asking()
+    assert approvals.can_send(request, chart.pk)
+    assert not approvals.can_send(request, debtors.pk)
 
 
 # ---------- workspaces ----------
