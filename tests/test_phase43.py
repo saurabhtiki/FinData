@@ -78,10 +78,12 @@ def test_one_of_a_kind_shows_its_ref_and_more_show_a_count(settings):
     html = render_to_string("findata/partials/row_marks.html", {"marks": marks})
     assert "📌 Approval #12" in html
     assert "📋 3" in html and 'popovertarget="row-marks-2"' in html and 'id="row-marks-2"' in html
-    # the list stays hidden until the count is clicked: no display class (card, flex…) on it,
-    # because one would beat the browser's "hide a closed popover" rule
+    # the list is a DaisyUI popover dropdown tied to its count: hidden until clicked, opens below it.
+    # No display class (card, flex…) on it: one would beat the "hide a closed popover" rule.
+    assert 'style="anchor-name:--row-marks-2"' in html
     popover_tag = html.split('<div popover id="row-marks-2"', 1)[1].split(">", 1)[0]
-    assert not any(word in popover_tag.split() for word in ('class="card', "card", "flex", "block", "grid"))
+    assert 'style="position-anchor:--row-marks-2"' in popover_tag and 'class="dropdown dropdown-end' in popover_tag
+    assert not any(word in popover_tag.split() for word in ("card", "flex", "block", "grid"))
     assert html.count('href="/x/') == 4  # every task is a link in the list
     assert "TSK-0046" in html and "ravi" in html and "20-12-2026" in html
 
