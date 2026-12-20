@@ -55,3 +55,27 @@ def company_tabs(context) -> dict:
         "active": active,
         "saved": workspaces.provider() is not None,
     }
+
+
+@register.filter
+def mark_groups(marks) -> list[dict]:
+    """A row's badges grouped by action, in first-made order (Phase 43), e.g.
+    [{"icon": "📌", "label": "Send for approval", "marks": [Approval #12]},
+     {"icon": "📋", "label": "Create task", "marks": [TSK-0045, TSK-0046]}].
+    The icon comes from FINDATA["ACTION_ICONS"] ({"task": "📋"}); 📌 when not set."""
+    from .. import conf
+
+    icons = conf.get("ACTION_ICONS") or {}
+    groups: dict[str, dict] = {}
+    for mark in marks:
+        group = groups.setdefault(
+            mark.action,
+            {
+                "icon": icons.get(mark.action, "📌"),
+                "label": mark.action_label,
+                "pop_id": f"row-marks-{mark.pk}",  # the list's id: unique on the page
+                "marks": [],
+            },
+        )
+        group["marks"].append(mark)
+    return list(groups.values())

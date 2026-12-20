@@ -313,17 +313,20 @@ def test_save_test_and_edit_connection(acme, server):
     assert "host name or IP" in response.context["error"]
 
 
-def test_delete_connection_forgets_pull_again(acme, chart, server):
+def test_a_connection_in_use_is_kept_and_a_free_one_deleted(acme, chart, server):
+    """Phase 43: a connection that datasets pull from can't be deleted; once free it can, and
+    the upload history keeps its name."""
     pull(acme, chart, server)
     upload = Upload.objects.latest("id")
     page = acme.get(f"/findata/connections/{server.id}/delete/")
     assert page.context["used_by"] == ["Chart of Accounts"]
     acme.post(f"/findata/connections/{server.id}/delete/")
-    chart.refresh_from_db()
+    assert DbConnection.objects.filter(pk=server.pk).exists()
+    Dataset.objects.filter(pk=chart.pk).update(remembered_source={})
+    acme.post(f"/findata/connections/{server.id}/delete/")
     upload.refresh_from_db()
-    assert chart.remembered_source == {}
+    assert not DbConnection.objects.filter(pk=server.pk).exists()
     assert (upload.connection, upload.file_name) == (None, "Local server")
-    assert "Pull again" not in acme.get("/findata/").content.decode()
 
 
 def test_other_company_cannot_use_a_connection(client, chart, server):

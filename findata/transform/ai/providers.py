@@ -45,6 +45,9 @@ class AiSettings:
     model: str = ""
     # Phase 29: an optional stronger model for making dashboards ("" = the same as model)
     dashboard_model: str = ""
+    # Phase 43: True when it came from the host's saved setup (FINDATA["AI_SETTINGS"]), not typed in
+    # this browser session; it is read again on each request, so a deleted key stops at once.
+    saved: bool = field(default=False, repr=False)
 
     @property
     def provider_label(self) -> str:

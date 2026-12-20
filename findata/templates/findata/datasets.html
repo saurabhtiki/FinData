@@ -10,10 +10,8 @@
   <div class="flex flex-wrap gap-2">
     <a href="{% url 'findata:follow_up_home' %}" class="btn" title="Reports where you type remarks, expected dates and amounts for your rows">My follow-ups</a>
     <a href="{% url 'findata:recent_uploads' %}" class="btn" title="Every upload into any dataset of {{ company.name }}, newest first">Recent uploads</a>
-  {% if can_edit %}
-    {% if servers_on %}<a href="{% url 'findata:connections' %}" class="btn" title="Database servers this company reads from (no passwords are saved)">Connections</a>{% endif %}
-    <a href="{% url 'findata:new' %}" class="btn btn-primary" title="Define a new dataset: from a sample file, a copy, or from scratch">+ New dataset</a>
-  {% endif %}
+  {% if can_connections %}<a href="{% url 'findata:connections' %}" class="btn" title="Database servers this company reads from (no passwords are saved)">Connections</a>{% endif %}
+  {% if can_create %}<a href="{% url 'findata:new' %}" class="btn btn-primary" title="Define a new dataset: from a sample file, a copy, or from scratch. You own the ones you make.">+ New dataset</a>{% endif %}
   </div>
 </div>
 <div class="mb-4 grid gap-3 sm:grid-cols-3">

@@ -1369,6 +1369,9 @@ class TransformRegistry(StoreRegistry):
             shared = self.shared_ai(request)
             if shared is not None and store.ai_settings is None:
                 store.ai_shared = shared
+            current = store.ai_settings
+            if current is None or current.saved:  # a key typed in this session wins (Phase 43)
+                store.ai_settings = _saved_ai(request)
         return store, expired
 
     def shared_ai(self, request) -> SharedAi | None:
@@ -1384,9 +1387,18 @@ class TransformRegistry(StoreRegistry):
         return None
 
     def ai_settings_for(self, request) -> AiSettings | None:
-        """The browser's AI setup, even when this company has no tables yet."""
+        """The browser's AI setup, even when this company has no tables yet; else the person's
+        saved one from the host (Phase 43)."""
         shared = self.shared_ai(request)
-        return shared.settings if shared is not None else None
+        if shared is not None and not shared.settings.saved:
+            return shared.settings
+        return _saved_ai(request)
+
+
+def _saved_ai(request) -> AiSettings | None:
+    from findata import company
+
+    return company.saved_ai_settings(request)
 
 
 registry = TransformRegistry(TransformStore, SESSION_KEY)

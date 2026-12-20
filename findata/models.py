@@ -36,6 +36,8 @@ class Dataset(models.Model):
     task_settings = models.JSONField(default=dict, blank=True)
     # File header -> column name ("" = skip), so next month's file maps itself.
     remembered_mapping = models.JSONField(default=dict, blank=True)
+    # Who made it (username; blank before Phase 43). The host may let them change its setup.
+    created_by = models.CharField(max_length=150, blank=True)
     # The last database read, for "Pull again": {"kind": "server", "connection": 3,
     # "table": "vouchers", "select": ""} (kind "sqlite" only pre-fills the table pick),
     # or the last API fetch: {"kind": "api", "url": ..., "method": "GET", "body": "",
@@ -222,6 +224,8 @@ class DbConnection(models.Model):
     database = models.CharField(max_length=128)
     user = models.CharField(max_length=128)
     require_ssl = models.BooleanField(default=False)
+    # Who added it (username; blank before Phase 43): they may change / delete it.
+    created_by = models.CharField(max_length=150, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

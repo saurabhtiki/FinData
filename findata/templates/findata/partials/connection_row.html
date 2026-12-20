@@ -3,9 +3,9 @@
   <td {% dt_cell row "kind" %}>{% if row.kind == "mysql" %}MySQL / MariaDB{% else %}PostgreSQL{% endif %}</td>
   <td {% dt_cell row "place" %}>{{ row.place }}</td>
   <td {% dt_cell row "user" %}>{{ row.user }}</td>
-  <td {% dt_cell row "used_by" "max-w-48 truncate" %} title="Datasets whose “Pull again” reads from this connection">{{ row.used_by|default:"—" }}</td>
+  <td {% dt_cell row "used_by" "max-w-48 truncate" %} title="Datasets that pull from this connection, or read it in their recipe">{{ row.used_by|default:"—" }}</td>
   <td class="whitespace-nowrap text-right">
-    <a class="btn btn-ghost btn-xs" href="{% url 'findata:connection_edit' row.id %}" title="Change the server, database or user">Edit</a>
-    <a class="btn btn-ghost btn-xs text-error" href="{% url 'findata:connection_delete' row.id %}" title="Delete this saved connection (you see which datasets use it first)">Delete</a>
+    {% if row.can_change %}<a class="btn btn-ghost btn-xs" href="{% url 'findata:connection_edit' row.id %}" title="Change the server, database or user">Edit</a>
+    <a class="btn btn-ghost btn-xs text-error" href="{% url 'findata:connection_delete' row.id %}" title="Delete this saved connection (you see which datasets use it first)">Delete</a>{% else %}<span class="text-xs text-base-content/60" title="Only the person who added it, or an admin, can change it">Use only</span>{% endif %}
   </td>
 </tr>

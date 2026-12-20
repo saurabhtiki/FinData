@@ -20,6 +20,7 @@ from findata.core import databases
 from findata.core.databases import check_server, open_sqlite
 from findata.core.loading import UploadRejected
 
+from . import company as companies
 from . import conf, db_define, db_source
 from . import upload as uploads
 from .models import Dataset, DatasetColumn, DbConnection, Upload
@@ -32,6 +33,24 @@ logger = logging.getLogger(__name__)
 def _own_connection(request, connection_id) -> DbConnection:
     return get_object_or_404(
         DbConnection, pk=connection_id, company_key=request.findata_company.key
+    )
+
+
+def _may_not_change(request, connection: DbConnection):
+    """403 page unless this person may change / delete this connection (its maker or an admin,
+    Phase 43), else None."""
+    if companies.can_edit_connection(request, connection):
+        return None
+    logger.warning("%s may not change connection %s", request.user, connection.pk)
+    return _page(
+        request,
+        "findata/message.html",
+        {
+            "title": "Not allowed",
+            "text": f"Only the person who added “{connection.name}”, or a FinData administrator, "
+            "can change or delete it. You can still use it to read data.",
+        },
+        status=403,
     )
 
 
@@ -52,7 +71,7 @@ def _switched_off(request):
 
 
 @require_GET
-@company_required(edit=True)
+@company_required(connections=True)
 def connections(request):
     if not db_source.servers_allowed():
         return _switched_off(request)
@@ -63,7 +82,8 @@ def connections(request):
             "kind": item.kind,
             "place": item.place,
             "user": item.user,
-            "used_by": ", ".join(db_source.datasets_using(item)),
+            "used_by": ", ".join(db_source.in_use(item)),
+            "can_change": companies.can_edit_connection(request, item),
         }
         for item in DbConnection.objects.filter(company_key=request.findata_company.key)
     ]
@@ -132,11 +152,13 @@ def _connection_from_form(
 
 @sensitive_post_parameters("password")
 @require_http_methods(["GET", "POST"])
-@company_required(edit=True)
+@company_required(connections=True)
 def connection_edit(request, connection_id: int | None = None):
     if not db_source.servers_allowed():
         return _switched_off(request)
     existing = _own_connection(request, connection_id) if connection_id else None
+    if existing is not None and (refused := _may_not_change(request, existing)):
+        return refused
     connection = existing or DbConnection(company_key=request.findata_company.key)
     error = ""
     if request.method == "POST":
@@ -146,6 +168,8 @@ def connection_edit(request, connection_id: int | None = None):
             error = str(problem)
             logger.warning("Connection not saved: %s", error)
         else:
+            if not connection.pk:
+                connection.created_by = request.user.get_username()
             connection.save()
             logger.info("Connection %s saved for %s", connection.name, connection.company_key)
             messages.success(request, f"Saved “{connection.name}”. No password is kept.")
@@ -162,7 +186,7 @@ def connection_edit(request, connection_id: int | None = None):
 
 @sensitive_post_parameters("password")
 @require_POST
-@company_required(edit=True)
+@company_required(connections=True)
 def connection_test(request):
     """htmx: try the form's connection with the typed password; answers in plain words."""
     try:
@@ -179,19 +203,26 @@ def connection_test(request):
 
 
 @require_http_methods(["GET", "POST"])
-@company_required(edit=True)
+@company_required(connections=True)
 def connection_delete(request, connection_id: int):
     connection = _own_connection(request, connection_id)
+    if refused := _may_not_change(request, connection):
+        return refused
+    used_by = db_source.in_use(connection)
+    if request.method == "POST" and used_by:
+        text = f"“{connection.name}” can't be deleted: {', '.join(used_by)} use it."
+        logger.warning(text)
+        messages.error(request, text)
+        return redirect("findata:connections")
     if request.method == "POST":
-        names = db_source.forget_connection(connection)
-        connection.delete()
-        logger.info("Connection %s deleted; forgotten by %s", connection.name, names)
+        connection.delete()  # not in use (checked above); old uploads keep its name
+        logger.info("Connection %s deleted", connection.name)
         messages.success(request, f"Deleted “{connection.name}”.")
         return redirect("findata:connections")
     context = {
         "company": request.findata_company,
         "connection": connection,
-        "used_by": db_source.datasets_using(connection),
+        "used_by": used_by,
     }
     return _page(request, "findata/connection_delete.html", context)
 
@@ -330,7 +361,7 @@ def _back_to_new(request, text: str):
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(create=True)
 def new_db_file(request):
     """The SQLite file is kept until Create (or a day); next the tables are ticked."""
     upload_file = request.FILES.get("file")
@@ -357,7 +388,7 @@ def new_db_file(request):
 
 
 @require_GET
-@company_required(edit=True)
+@company_required(create=True)
 def new_db_ticks(request):
     """Tick the tables of the uploaded SQLite file."""
     saved = _new_file(request)
@@ -383,7 +414,7 @@ def new_db_ticks(request):
 
 @sensitive_post_parameters("password")
 @require_POST
-@company_required(edit=True)
+@company_required(create=True)
 def new_db_tables(request):
     """htmx: the tables of the picked connection, to tick."""
     try:
@@ -399,7 +430,7 @@ def new_db_tables(request):
 
 @sensitive_post_parameters("password")
 @require_POST
-@company_required(edit=True)
+@company_required(create=True)
 def new_db_review(request):
     """Read the ticked tables (a sample of rows each) and show what will be created."""
     picked = request.POST.getlist("tables")
@@ -458,7 +489,7 @@ def _review(request, guesses, connection, source_label, problems=None):
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(create=True)
 def new_db_create(request):
     company_key = request.findata_company.key
     guesses = db_define.parse_guesses(request.POST.get("guesses", ""))
@@ -485,7 +516,9 @@ def new_db_create(request):
             )
         source_label = saved[1]
     try:
-        created = db_define.create_all(company_key, guesses, connection, source_label)
+        created = db_define.create_all(
+            company_key, guesses, connection, source_label, request.user.get_username()
+        )
     except db_define.DefineProblems as error:
         logger.warning("New datasets from %s refused: %s", source_label, error)
         return _review(request, guesses, connection, source_label, problems=error.problems)

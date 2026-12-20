@@ -394,8 +394,11 @@ def _same_apart_from_schedule(dataset: Dataset, clean: dict) -> bool:
     return shape(saved) == shape(clean)
 
 
-def save(company_key: str, checked: Checked, dataset: Dataset | None = None) -> Dataset:
-    """Save the definition and build / change its table, all or nothing.
+def save(
+    company_key: str, checked: Checked, dataset: Dataset | None = None, created_by: str = ""
+) -> Dataset:
+    """Save the definition and build / change its table, all or nothing. A new dataset keeps
+    `created_by` (the maker's username, Phase 43).
     Raises schema_builder.SchemaBlocked when the table's data doesn't allow a change."""
     clean = checked.payload
     if dataset is not None and _same_apart_from_schedule(dataset, clean):
@@ -409,7 +412,7 @@ def save(company_key: str, checked: Checked, dataset: Dataset | None = None) -> 
     with transaction.atomic():
         before = TableState.of(dataset) if dataset is not None else None
         if dataset is None:
-            dataset = Dataset(company_key=company_key)
+            dataset = Dataset(company_key=company_key, created_by=created_by)
         dataset.name = clean["name"]
         dataset.table_name = clean["table_name"]
         dataset.kind = clean["kind"]

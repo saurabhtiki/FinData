@@ -58,7 +58,7 @@ def page_context(request, dataset: Dataset, tab: str) -> dict:
         "kind_label": KIND_LABELS[dataset.kind],
         "tab": tab,
         "can_upload": access.can_change(request, access.DATASET, dataset.pk),
-        "can_edit": companies.can_edit_definitions(request),
+        "can_edit": companies.can_edit_dataset(request, dataset),  # its setup (Phase 43)
         "access_url": access.access_url(request, access.DATASET, dataset.pk),
         "pull_again": api_source.again_tab(dataset, set(saved)),
         "rule_counts": open_counts(dataset),

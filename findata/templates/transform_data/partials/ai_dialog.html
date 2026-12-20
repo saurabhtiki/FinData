@@ -26,12 +26,16 @@ for_rules: the same box on a New rule page's Ask AI tab (one AI setup for both).
   <span class="max-w-[16rem] truncate font-mono text-xs" title="Model: {{ ai_settings.model }}">{{ ai_settings.model }}</span>
   {% if ai_settings.dashboard_model %}<span class="max-w-[16rem] truncate font-mono text-xs" title="Model for dashboards: {{ ai_settings.dashboard_model }}">📊 {{ ai_settings.dashboard_model }}</span>{% endif %}
   {% if ai_settings.provider == "openai" %}<span class="max-w-[14rem] truncate font-mono text-xs text-base-content/60" title="Base URL: {{ ai_settings.base_url }}">{{ ai_settings.host }}</span>{% endif %}
+  {% if ai_settings.saved %}
+  <span class="badge badge-ghost badge-sm" title="Your own AI settings, saved in the main app. Change or delete them there; “Change” here uses another key for this session only.">Your saved settings</span>
+  {% else %}
   <span class="font-mono text-xs text-base-content/60" title="API key: hidden. Kept in memory for this session only, never saved or shown again.">key {% if ai_settings.api_key %}••••••••{% else %}none{% endif %}</span>
+  {% endif %}
   <span class="ml-auto flex gap-1">
     <button type="button" class="btn btn-ghost btn-xs" hx-get="{% url 'transform_data:ai_dialog' %}?change=1{% if for_rules %}&amp;place=rules{% endif %}" hx-target="#ai-dialog-body"
       title="Use another provider, key or model">Change</button>
-    <button type="button" class="btn btn-ghost btn-xs" hx-post="{% url 'transform_data:ai_forget' %}" hx-target="#ai-dialog-body"{% if for_rules %} hx-vals='{"place": "rules"}'{% endif %}
-      hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}' title="Remove the key and settings from this session now">Forget key</button>
+    {% if not ai_settings.saved %}<button type="button" class="btn btn-ghost btn-xs" hx-post="{% url 'transform_data:ai_forget' %}" hx-target="#ai-dialog-body"{% if for_rules %} hx-vals='{"place": "rules"}'{% endif %}
+      hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}' title="Remove the key and settings from this session now">Forget key</button>{% endif %}
   </span>
 </div>
 {% if not for_rules %}<div id="ai-work" class="mt-4" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>{% include "transform_data/partials/ai_work.html" %}</div>{% endif %}

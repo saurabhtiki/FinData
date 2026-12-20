@@ -6,13 +6,15 @@
   <p class="mt-2 text-sm text-base-content/70">{{ connection.place }} · user {{ connection.user }}. No data in FinData is deleted, and the upload history keeps its name.</p>
   {% if used_by %}
     <div role="alert" class="alert alert-warning alert-soft mt-4 text-sm">
-      <span>Used by {{ used_by|join:", " }}. Their “Pull again” button goes away until they read from a database again.</span>
+      <span>It can't be deleted: {{ used_by|join:", " }} use it. Point them at another connection first.</span>
     </div>
-  {% endif %}
+    <div class="mt-5"><a class="btn" href="{% url 'findata:connections' %}">Back to connections</a></div>
+  {% else %}
   <form method="post" class="mt-5 flex gap-2">
     {% csrf_token %}
     <a class="btn btn-ghost" href="{% url 'findata:connections' %}">Cancel</a>
     <button class="btn btn-error">Delete connection</button>
   </form>
+  {% endif %}
 </div>
 {% endblock %}

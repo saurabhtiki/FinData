@@ -371,7 +371,7 @@ def editor_context(request, dataset, rule: Rule | None = None) -> dict:
 
 
 @require_GET
-@company_required(edit=True)
+@company_required(setup=True)
 def rule_new(request, pk: int):
     """New rule (or ?rule=<id> to change one): Pick a check (picker, then a form) or Ask AI."""
     dataset = _own_dataset(request, pk)
@@ -385,7 +385,7 @@ def rule_new(request, pk: int):
 
 
 @require_GET
-@company_required(edit=True)
+@company_required(setup=True)
 def check_form(request, pk: int):
     """The form of one check (htmx)."""
     return check_form_response(request, _own_dataset(request, pk))
@@ -404,7 +404,7 @@ def check_form_response(request, dataset) -> HttpResponse:
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(setup=True)
 def rule_formula_check(request, pk: int):
     return formula_check_response(request, _own_dataset(request, pk))
 
@@ -492,7 +492,7 @@ def rule_fields(request) -> dict:
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(setup=True)
 def rule_preview(request, pk: int):
     """Preview a check's form (source=check) or SQL (source=sql, e.g. after the AI)."""
     return preview_response(request, _own_dataset(request, pk))
@@ -552,7 +552,7 @@ def _history(text: str) -> list[tuple[str, str]]:
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(setup=True)
 def rule_ask(request, pk: int):
     """Ask AI: the request (or a change to the last answer) → a preview, or the AI's question."""
     return ask_response(request, _own_dataset(request, pk))
@@ -671,7 +671,7 @@ def rule_values(request, dataset, carried: dict) -> dict | HttpResponse:
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(setup=True)
 def rule_save(request, pk: int):
     """Save the previewed rule (new, or a change), then run it once."""
     dataset = _own_dataset(request, pk)
@@ -879,7 +879,7 @@ def rule_approval(request, pk: int, rule_id: int):
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(setup=True)
 def rule_switch(request, pk: int, rule_id: int):
     """Turn a rule on or off, or switch "run after every data change" (htmx or a plain post)."""
     rule = _own_rule(request, pk, rule_id)
@@ -896,7 +896,7 @@ def rule_switch(request, pk: int, rule_id: int):
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(setup=True)
 def rule_delete(request, pk: int, rule_id: int):
     rule = _own_rule(request, pk, rule_id)
     name = rule.name

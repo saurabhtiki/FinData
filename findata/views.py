@@ -41,9 +41,26 @@ def _page(request, template: str, context: dict, status: int = 200):
     return render(request, template, context, status=status)
 
 
-def company_required(edit: bool = False, upload: bool = False):
-    """Every page works on the host's current company; editing and uploading pages also need
-    the host's permission."""
+def company_required(
+    edit: bool = False,
+    upload: bool = False,
+    create: bool = False,
+    setup: bool = False,
+    connections: bool = False,
+):
+    """Every page works on the host's current company; changing pages also need the host's
+    permission (Phase 43 splits it):
+    - edit: company-wide definitions (CAN_EDIT_DEFINITIONS);
+    - create: creating a dataset (CAN_CREATE_DATASETS);
+    - setup: this dataset's setup, the view's `pk` (CAN_EDIT_DATASET);
+    - connections: adding database connections (CAN_CREATE_CONNECTIONS);
+    - upload: uploading and undoing (CAN_UPLOAD)."""
+
+    def refuse(request, text, what):
+        logger.warning("%s may not %s", request.user, what)
+        return _page(
+            request, "findata/message.html", {"title": "Not allowed", "text": text}, status=403
+        )
 
     def decorator(view):
         @wraps(view)
@@ -52,31 +69,45 @@ def company_required(edit: bool = False, upload: bool = False):
             if current is None:
                 return _page(request, "findata/no_company.html", {}, status=200)
             if edit and not companies.can_edit_definitions(request):
-                logger.warning("%s may not edit definitions", request.user)
-                return _page(
+                return refuse(
                     request,
-                    "findata/message.html",
-                    {
-                        "title": "Not allowed",
-                        "text": "You can view datasets, but only people allowed by your "
-                        "administrator can create, change or delete them.",
-                    },
-                    status=403,
+                    "You can view datasets, but only people allowed by your "
+                    "administrator can create, change or delete them.",
+                    "edit definitions",
                 )
-            if upload and not companies.can_upload(request):
-                logger.warning("%s may not upload", request.user)
-                return _page(
+            if create and not companies.can_create_datasets(request):
+                return refuse(
                     request,
-                    "findata/message.html",
-                    {
-                        "title": "Not allowed",
-                        "text": "You can view datasets, but only people allowed by your "
-                        "administrator can upload or undo uploads.",
-                    },
-                    status=403,
+                    "You can view datasets, but only people allowed by your "
+                    "administrator can create new ones.",
+                    "create datasets",
+                )
+            if connections and not companies.can_create_connections(request):
+                return refuse(
+                    request,
+                    "Only people allowed by your administrator can add database connections.",
+                    "add connections",
+                )
+            if setup:
+                dataset = Dataset.objects.filter(
+                    pk=kwargs.get("pk"), company_key=current.key
+                ).first()
+                if dataset is not None and not companies.can_edit_dataset(request, dataset):
+                    return refuse(
+                        request,
+                        f"Only the person who made {dataset.name}, or a FinData administrator, "
+                        "can change its setup or delete it.",
+                        f"change dataset {dataset.pk}",
+                    )
+            if upload and not companies.can_upload(request):
+                return refuse(
+                    request,
+                    "You can view datasets, but only people allowed by your "
+                    "administrator can upload or undo uploads.",
+                    "upload",
                 )
             request.findata_company = current
-            request.findata_need = access.EDIT if edit or upload else access.VIEW
+            request.findata_need = access.EDIT if edit or upload or setup else access.VIEW
             return view(request, *args, **kwargs)
 
         return wrapper
@@ -172,6 +203,7 @@ def datasets(request):
                 "description": dataset.description,
                 "pull_again": api_source.again_tab(dataset, saved),
                 "can_change": access.can_change(request, access.DATASET, dataset.id),
+                "can_setup": companies.can_edit_dataset(request, dataset),
             }
         )
     table = RowsTable(
@@ -197,7 +229,8 @@ def datasets(request):
         "base_template": conf.get("BASE_TEMPLATE"),
         "company": current,
         "table": table,
-        "can_edit": companies.can_edit_definitions(request),
+        "can_create": companies.can_create_datasets(request),
+        "can_connections": servers_on and companies.can_create_connections(request),
         "can_upload": companies.can_upload(request),
         "kind_help": Dataset.KIND_HELP,
         "servers_on": servers_on,
@@ -211,7 +244,7 @@ def datasets(request):
 
 
 @require_GET
-@company_required(edit=True)
+@company_required(create=True)
 def new_dataset(request):
     current = request.findata_company
     sources = []
@@ -227,19 +260,19 @@ def new_dataset(request):
         "connections": (
             list(DbConnection.objects.filter(company_key=current.key)) if servers_on else []
         ),
-        "can_manage_connections": companies.can_edit_definitions(request),
+        "can_manage_connections": companies.can_create_connections(request),
     }
     return _page(request, "findata/new.html", context)
 
 
 @require_GET
-@company_required(edit=True)
+@company_required(create=True)
 def new_blank(request):
     return _editor(request, definition.blank_payload())
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(create=True)
 def new_from_sample(request):
     upload = request.FILES.get("sample")
     if upload is None:
@@ -266,7 +299,7 @@ def new_from_sample(request):
 
 
 @require_GET
-@company_required(edit=True)
+@company_required(create=True)
 def new_from_copy(request, pk: int):
     current = request.findata_company
     allowed = {other.key for other in companies.other_companies(request, current)}
@@ -276,7 +309,7 @@ def new_from_copy(request, pk: int):
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(create=True)
 def create(request):
     return _save(request, None)
 
@@ -284,7 +317,7 @@ def create(request):
 # ---------- edit / delete / template ----------
 
 
-@company_required(edit=True)
+@company_required(setup=True)
 def edit(request, pk: int):
     dataset = _own_dataset(request, pk)
     if request.method == "POST":
@@ -293,7 +326,7 @@ def edit(request, pk: int):
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(setup=True)
 def delete(request, pk: int):
     dataset = _own_dataset(request, pk)
     linking = sorted(
@@ -342,7 +375,9 @@ def _save(request, dataset: Dataset | None):
     if not checked.ok:
         return _editor(request, checked.payload, dataset=dataset, checked=checked, status=400)
     try:
-        saved = definition.save(current.key, checked, dataset)
+        saved = definition.save(
+            current.key, checked, dataset, created_by=request.user.get_username()
+        )
     except SchemaBlocked as error:
         checked.form_errors.extend(error.problems)
         return _editor(request, checked.payload, dataset=dataset, checked=checked, status=400)

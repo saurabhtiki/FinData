@@ -283,7 +283,7 @@ def _start_context(request, dataset: Dataset) -> dict:
         "api": remembered if remembered.get("kind") == Upload.API else {"method": "GET"},
         "servers_on": servers_on,
         "connections": list(saved) if servers_on else [],
-        "can_edit": companies.can_edit_definitions(request),
+        "can_edit": companies.can_create_connections(request),  # the connection links
         "kinds": KINDS,
         "again": request.GET.get("again") == "1",
         "remembered": remembered if remembered.get("kind") == Upload.SERVER else {},
@@ -1035,7 +1035,7 @@ def _tasks_context(request, dataset: Dataset, today: date) -> dict:
                 "shows": day - timedelta(days=settings["show_before"]),
                 "due": day + timedelta(days=settings["due_after"]),
             }
-    can_edit = companies.can_edit_definitions(request)
+    can_edit = companies.can_edit_dataset(request, dataset)
     return {
         "task_settings": settings,
         "tasks_making": making,
@@ -1048,7 +1048,7 @@ def _tasks_context(request, dataset: Dataset, today: date) -> dict:
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(setup=True)
 def task_settings(request, pk: int):
     """Admins switch tasks on / off for a periodic report and pick the owner and the days."""
     dataset = _own_dataset(request, pk)
@@ -1090,7 +1090,7 @@ def task_settings(request, pk: int):
 
 
 @require_POST
-@company_required(edit=True)
+@company_required(setup=True)
 def how_often(request, pk: int):
     """Staff change which dates are expected, e.g. every other Monday. No data changes, so the
     definition's "changed" time stays (undo and open previews keep working)."""

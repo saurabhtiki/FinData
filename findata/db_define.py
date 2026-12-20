@@ -292,9 +292,14 @@ def _payload(guess: dict, created: dict[str, Dataset], source_label: str) -> dic
 
 
 def create_all(
-    company_key: str, guesses: list[dict], connection: DbConnection | None, source_label: str
+    company_key: str,
+    guesses: list[dict],
+    connection: DbConnection | None,
+    source_label: str,
+    created_by: str = "",
 ) -> list[Dataset]:
-    """Create every dataset, or none. Raises DefineProblems naming the table and the problem."""
+    """Create every dataset, or none, made by `created_by` (a username). Raises DefineProblems
+    naming the table and the problem."""
     guesses = [guess for guess in guesses if isinstance(guess, dict)]
     if not guesses:
         raise DefineProblems(["Tick at least one table."])
@@ -307,7 +312,7 @@ def create_all(
             checked = definition.check(company_key, _payload(guess, created, source_label))
             if not checked.ok:
                 raise DefineProblems(_problems_of(guess, checked))
-            dataset = definition.save(company_key, checked)
+            dataset = definition.save(company_key, checked, created_by=created_by)
             remember(dataset, connection.id if connection else None, guess["source"], "")
             created[guess["source"]] = dataset
     logger.info("Created %s datasets from %s for %s", len(created), source_label, company_key)

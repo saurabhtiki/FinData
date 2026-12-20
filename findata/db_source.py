@@ -194,14 +194,24 @@ def remember(dataset: Dataset, connection_id, table: str, own_query: str) -> Non
     dataset.remembered_source = source
 
 
-def forget_connection(connection: DbConnection) -> list[str]:
-    """Before a connection is deleted: datasets that pull from it forget it. Their names."""
-    using = Dataset.objects.filter(
-        company_key=connection.company_key, remembered_source__connection=connection.id
+def recipes_using(connection: DbConnection) -> list[str]:
+    """Datasets whose recipe has an input reading from this connection, e.g. ["Salary report"]."""
+    from .models import RecipeInput
+
+    return sorted(
+        set(
+            RecipeInput.objects.filter(connection=connection).values_list(
+                "recipe__dataset__name", flat=True
+            )
+        )
     )
-    names = list(using.values_list("name", flat=True))
-    using.update(remembered_source={})  # updated_at stays
-    return names
+
+
+def in_use(connection: DbConnection) -> list[str]:
+    """Datasets that pull from this connection or read it in their recipe: it can't be deleted
+    while there are any (Phase 43), e.g. ["Sales", "Salary report (recipe)"]."""
+    names = datasets_using(connection)
+    return names + [f"{name} (recipe)" for name in recipes_using(connection)]
 
 
 def datasets_using(connection: DbConnection) -> list[str]:

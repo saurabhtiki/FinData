@@ -86,6 +86,63 @@ def can_edit_definitions(request) -> bool:
     return bool(hook(request))
 
 
+def can_create_datasets(request) -> bool:
+    """May this person create a dataset (blank, sample, copy, database tables)? Phase 43: the
+    CAN_CREATE_DATASETS hook; without it, CAN_EDIT_DEFINITIONS as before."""
+    hook = _hook("CAN_CREATE_DATASETS")
+    return can_edit_definitions(request) if hook is None else bool(hook(request))
+
+
+def can_edit_dataset(request, dataset) -> bool:
+    """May this person change this dataset's setup: columns, rules, report-task settings, delete?
+    Phase 43: the CAN_EDIT_DATASET hook (e.g. its maker and admins); without it, as before."""
+    hook = _hook("CAN_EDIT_DATASET")
+    return can_edit_definitions(request) if hook is None else bool(hook(request, dataset))
+
+
+def can_create_connections(request) -> bool:
+    """May this person add a database connection? Phase 43: CAN_CREATE_CONNECTIONS, else as before."""
+    hook = _hook("CAN_CREATE_CONNECTIONS")
+    return can_edit_definitions(request) if hook is None else bool(hook(request))
+
+
+def can_edit_connection(request, connection) -> bool:
+    """May this person change or delete this connection? Phase 43: CAN_EDIT_CONNECTION, else as before."""
+    hook = _hook("CAN_EDIT_CONNECTION")
+    return can_edit_definitions(request) if hook is None else bool(hook(request, connection))
+
+
+def saved_ai_settings(request):
+    """The person's saved AI setup from the host (FINDATA["AI_SETTINGS"], Phase 43) as AiSettings,
+    or None: no hook, nothing saved, or a provider that is switched off here. Example of what the
+    hook returns: {"provider": "claude", "model": "claude-sonnet-5-5", "api_key": "sk-…"}."""
+    hook = _hook("AI_SETTINGS")
+    if hook is None:
+        return None
+    from .transform import conf as transform_conf
+    from .transform.ai.providers import AiSettings
+
+    try:
+        found = hook(request)
+    except Exception:  # the host's hook failed: work as if nothing was saved, and say so in the log
+        logger.exception("FINDATA['AI_SETTINGS'] failed for %s", request.user)
+        return None
+    if not found or (not found.get("api_key") and found.get("provider") != "openai"):
+        return None
+    provider = found.get("provider", "")
+    if provider not in (transform_conf.get("AI_PROVIDERS") or ()):
+        logger.info("Saved AI setup of %s ignored: provider %r is off here", request.user, provider)
+        return None
+    return AiSettings(
+        provider=provider,
+        base_url=found.get("base_url", "") if provider == "openai" else "",
+        api_key=found.get("api_key", ""),
+        model=found.get("model", ""),
+        dashboard_model=found.get("dashboard_model", ""),
+        saved=True,
+    )
+
+
 def call_people_hook(hook, request, dataset_id):
     """A people hook (TASK_PEOPLE / FOLLOW_UP_PEOPLE) with the dataset, so the host can list only
     people who may see it (Phase 39). A host hook that takes only the request still works."""

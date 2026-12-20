@@ -6,6 +6,11 @@ FINDATA = {
     "LIST_COMPANIES": "myapp.hooks.my_companies",    # request -> [("acme", "ACME Ltd"), ...]
     "CAN_EDIT_DEFINITIONS": "myapp.hooks.can_edit",  # request -> bool
     "CAN_UPLOAD": "myapp.hooks.can_upload",          # request -> bool
+    "CAN_CREATE_DATASETS": "myapp.hooks.can_create",  # request -> bool
+    "CAN_EDIT_DATASET": "myapp.hooks.can_edit_one",  # request, Dataset -> bool
+    "CAN_CREATE_CONNECTIONS": "myapp.hooks.can_add_server",  # request -> bool
+    "CAN_EDIT_CONNECTION": "myapp.hooks.can_edit_server",  # request, DbConnection -> bool
+    "AI_SETTINGS": "myapp.hooks.my_ai",              # request -> {"provider", "model", "api_key"} / None
     "SET_COMPANY": "myapp.hooks.set_company",        # request, "acme" -> bool (switched?)
     "NOTIFY": "myapp.hooks.notify",                  # event dict -> None (see findata/notify.py)
     "APPROVAL_ROUTE": "myapp.hooks.approval_route",  # request -> {"flow": [...]} / {"people": [...]}
@@ -19,6 +24,7 @@ FINDATA = {
     "WORKSPACE_ROW_ACTIONS": "myapp.hooks.ws_row_actions",  # request, Workspace, screen -> the same (a copy only)
     "ITEM_ACCESS": "myapp.hooks.item_access",        # request, "dataset" -> {12: "edit", 15: "view"} / None
     "ACCESS_URL": "myapp.hooks.access_url",          # request, "dataset", 12 -> "/who-can-see/…" / None
+    "ACTION_ICONS": {"task": "📋"},                  # row action key -> badge icon (default 📌)
     "ALLOW_DB_CONNECT": True,
     "DB_ALLOWED_HOSTS": ["192.168.1.20"],
 }
@@ -36,6 +42,16 @@ DEFAULTS = {
     "LIST_COMPANIES": None,
     # Optional: who may create / change / delete definitions. None = Django staff users.
     "CAN_EDIT_DEFINITIONS": None,
+    # Optional (Phase 43): finer rules than CAN_EDIT_DEFINITIONS. Each falls back to it when unset.
+    # Who may create a dataset; who may change one dataset's setup (columns, rules, report tasks,
+    # delete); who may add a database connection; who may change / delete one connection.
+    "CAN_CREATE_DATASETS": None,
+    "CAN_EDIT_DATASET": None,
+    "CAN_CREATE_CONNECTIONS": None,
+    "CAN_EDIT_CONNECTION": None,
+    # Optional (Phase 43): the person's saved AI setup, used when none was set up in this browser
+    # session: request -> {"provider": "claude", "model": "…", "api_key": "…"} or None.
+    "AI_SETTINGS": None,
     # Optional: who may upload and undo. None = everyone who can work on the company.
     "CAN_UPLOAD": None,
     # Optional: switch the user to another company, e.g. from a message's link
@@ -74,6 +90,8 @@ DEFAULTS = {
     # Optional: the host's "who can see this" page: request, kind, id -> url, or None to hide the
     # 👥 People button for this person.
     "ACCESS_URL": None,
+    # Optional: the icon of each row action's badges, e.g. {"task": "📋"}. Missing = 📌.
+    "ACTION_ICONS": {},
     # Folder for uploaded files between "upload" and "confirm". None = the system temp folder.
     "UPLOAD_DIR": None,
     # Folder for saved Transform workspaces (one DuckDB file per version). None = workspaces off.
