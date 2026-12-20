@@ -128,6 +128,17 @@ def test_the_maker_and_staff_change_a_dataset_others_cannot(maker_rules):
     assert not Dataset.objects.filter(pk=chart.pk).exists()
 
 
+def test_copy_from_another_company_is_for_admins_only(maker_rules):
+    """FinData can't ask the host who may see another company's dataset, so plain users don't copy."""
+    globex = define("globex", CHART)
+    plain, admin = person("ravi"), person("amit", staff=True)
+    assert f"/findata/new/copy/{globex.id}/" not in plain.get("/findata/new/").content.decode()
+    assert plain.get(f"/findata/new/copy/{globex.id}/").status_code == 403
+    assert plain.get("/findata/new/blank/").status_code == 200  # other routes stay open
+    assert f"/findata/new/copy/{globex.id}/" in admin.get("/findata/new/").content.decode()
+    assert admin.get(f"/findata/new/copy/{globex.id}/").status_code == 200
+
+
 def test_an_old_dataset_without_a_maker_is_for_staff_only(maker_rules):
     chart = define("acme", CHART)  # created_by "" (made before Phase 43)
     assert person("ravi").get(f"/findata/{chart.id}/edit/").status_code == 403

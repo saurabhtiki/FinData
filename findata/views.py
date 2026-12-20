@@ -248,7 +248,14 @@ def datasets(request):
 def new_dataset(request):
     current = request.findata_company
     sources = []
-    for other in companies.other_companies(request, current):
+    # Copy from another company: admins only (Phase 43). FinData can't ask the host who may see a
+    # dataset of another company, so a plain user would see every name there.
+    others = (
+        companies.other_companies(request, current)
+        if companies.can_edit_definitions(request)
+        else []
+    )
+    for other in others:
         names = list(Dataset.objects.filter(company_key=other.key).values_list("id", "name"))
         if names:
             sources.append({"company": other, "datasets": names})
@@ -299,7 +306,7 @@ def new_from_sample(request):
 
 
 @require_GET
-@company_required(create=True)
+@company_required(edit=True)  # admins only: see new_dataset
 def new_from_copy(request, pk: int):
     current = request.findata_company
     allowed = {other.key for other in companies.other_companies(request, current)}
