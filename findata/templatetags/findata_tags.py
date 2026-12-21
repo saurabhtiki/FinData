@@ -79,3 +79,20 @@ def mark_groups(marks) -> list[dict]:
         )
         group["marks"].append(mark)
     return list(groups.values())
+
+
+@register.simple_tag(takes_context=True)
+def item_actions(context, kind: str, item=None) -> list:
+    """The host's buttons for a dataset, or for the open workspace (item left out)."""
+    from ..actions import item_available
+
+    request = context.get("request")
+    if request is None:
+        return []
+    if kind == "workspace" and item is None:
+        from ..models import Workspace
+        from ..transform.workspaces import opened
+
+        found = opened(request)
+        item = Workspace.objects.filter(pk=found.id).first() if found else None
+    return item_available(request, kind, item)

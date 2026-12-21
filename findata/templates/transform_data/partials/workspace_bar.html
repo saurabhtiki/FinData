@@ -1,5 +1,6 @@
 {% comment %} The open saved workspace: its name, its versions (a menu), "Saved ✓" or why it is
 read-only, and the version actions: ⟳ Update data, ↶ Undo last update, + New version, Make current. {% endcomment %}
+{% load findata_tags %}
 <div class="mb-5 rounded-box border {% if workspace.viewing %}border-info/40 bg-info/5{% elif workspace.read_only %}border-warning/50 bg-warning/5{% else %}border-base-300 bg-base-100{% endif %} px-4 py-2">
   <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
     <a href="{{ workspace.list_url }}" class="btn btn-ghost btn-xs" title="All saved workspaces of this company">← Workspaces</a>
@@ -70,6 +71,9 @@ read-only, and the version actions: ⟳ Update data, ↶ Undo last update, + New
     </div>
     {% endif %}
   </div>
+  {% item_actions "workspace" as item_buttons %}{% if item_buttons %}
+  <div class="mt-2 flex flex-wrap gap-2">{% include "findata/partials/item_actions.html" with size="btn-sm" %}</div>
+  {% endif %}
   {% if workspace.last_update %}
   <p class="mt-1 text-xs text-base-content/60" title="What the last ⟳ Update data changed">Last update: {{ workspace.last_update }}</p>
   {% endif %}

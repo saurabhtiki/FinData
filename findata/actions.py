@@ -23,6 +23,12 @@ Workspaces (Phase 41) have their own hook, FINDATA["WORKSPACE_ROW_ACTIONS"]:
 A workspace pick is only a copy: its rows are numbered ("37") and change on every re-run, so
 it has no badges (record_result refuses it). read_pick tells the two apart with `source`.
 
+Buttons for a whole dataset or workspace (Phase 44) come from FINDATA["ITEM_ACTIONS"]:
+    def item_actions(request, kind, item):  # kind = "dataset" or "workspace", item = the model
+        return [{"key": "task", "label": "Create task", "url": "/tasks/new/?dataset=12"},
+                {"key": "list", "label": "Tasks & approvals", "url": "/…", "count": 3}]
+FinData draws them in the dataset header and the open workspace's bar; nothing is ticked.
+
 A pick may be read only by the person who made it, in the same company, for a day.
 Every problem raises RowActionError with a message ready to show the user (logged first).
 """
@@ -138,6 +144,45 @@ def _from_hook(setting: str, request, item, screen: str) -> list[Action]:
         if action is not None and action.key not in seen:
             seen.add(action.key)
             found.append(action)
+    return found
+
+
+# ---------- buttons for a whole dataset / workspace (Phase 44) ----------
+
+
+@dataclass(frozen=True)
+class ItemAction:
+    key: str  # "task"
+    label: str  # "Create task"
+    url: str  # the host's page, opened as it is (FinData adds nothing)
+    tip: str = ""
+    count: int | None = None  # shown as a small badge, e.g. "Tasks & approvals (3)"
+
+
+def _count(value) -> int | None:
+    try:
+        return max(int(value), 0) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        logger.error("FINDATA item action count %r is not a number: left out", value)
+        return None
+
+
+def item_available(request, kind: str, item) -> list[ItemAction]:
+    """The host's buttons for this dataset or workspace ([] without the hook, or if it fails)."""
+    hook = _hook("ITEM_ACTIONS")
+    if hook is None or item is None:
+        return []
+    try:
+        entries = hook(request, kind, item) or []
+    except Exception:  # the host's code: its failure must not break FinData's page
+        logger.exception("FINDATA ITEM_ACTIONS failed for %s %s", kind, getattr(item, "pk", item))
+        return []
+    found, seen = [], set()
+    for entry in entries:
+        action = _action(entry)
+        if action is not None and action.key not in seen:
+            seen.add(action.key)
+            found.append(ItemAction(action.key, action.label, action.url, action.tip, _count(entry.get("count"))))
     return found
 
 

@@ -22,6 +22,7 @@ FINDATA = {
     "FOLLOW_UP_MANAGER": "myapp.hooks.is_sales_head",  # request -> bool
     "ROW_ACTIONS": "myapp.hooks.row_actions",        # request, "sales", screen -> [{key, label, url}] (findata/actions.py)
     "WORKSPACE_ROW_ACTIONS": "myapp.hooks.ws_row_actions",  # request, Workspace, screen -> the same (a copy only)
+    "ITEM_ACTIONS": "myapp.hooks.item_actions",      # request, "dataset", Dataset -> [{key, label, url, tip, count}]
     "ITEM_ACCESS": "myapp.hooks.item_access",        # request, "dataset" -> {12: "edit", 15: "view"} / None
     "ACCESS_URL": "myapp.hooks.access_url",          # request, "dataset", 12 -> "/who-can-see/…" / None
     "ACTION_ICONS": {"task": "📋"},                  # row action key -> badge icon (default 📌)
@@ -83,6 +84,10 @@ DEFAULTS = {
     # Optional, the same for a workspace's current version (Phase 41): request, Workspace,
     # screen ("ws_table" / "ws_findings") -> the same list. Its picks are a copy only (no badges).
     "WORKSPACE_ROW_ACTIONS": None,
+    # Optional (Phase 44): buttons for a whole dataset or workspace, nothing ticked, e.g. "Create task"
+    # or "Tasks & approvals" with a count. request, "dataset" | "workspace", the item ->
+    # [{"key", "label", "url", "tip", "count"}] (count optional). None = no buttons.
+    "ITEM_ACTIONS": None,
     # Optional: who may see / change each dataset and workspace (findata/access.py, Phase 39).
     # request, "dataset" | "workspace" -> {id: "view" | "edit"} (a missing id = no access), or
     # None for every item, Edit. None (no hook) = everyone in the company sees every item.
