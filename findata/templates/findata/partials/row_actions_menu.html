@@ -1,11 +1,11 @@
 {% comment %}
   Actions ▾: send the ticked rows to one of the host's apps (findata/actions.py). Opens the
-  host's page in a new tab. Needs: row_actions, dataset, screen ("browse" / "follow_ups" /
+  host's page in the same tab; the host brings people back here when done. Needs: row_actions, dataset, screen ("browse" / "follow_ups" /
   "findings"), table; for findings also rule. The Alpine scope around it has `ticked` (keys, or
   finding ids) and `all` (every row matching the filter).
 {% endcomment %}{% load humanize %}
 {% if row_actions %}
-<form method="post" action="{% url 'findata:row_action_send' dataset.id %}" target="_blank" class="dropdown dropdown-bottom">
+<form method="post" action="{% url 'findata:row_action_send' dataset.id %}" class="dropdown dropdown-bottom">
   {% csrf_token %}
   <input type="hidden" name="screen" value="{{ screen }}">
   {% if rule %}<input type="hidden" name="rule" value="{{ rule.id }}">{% endif %}
@@ -17,7 +17,7 @@
           :title="all && {{ table.page.paginator.count|default:0 }} > {{ max_pick }} ? 'At most {{ max_pick|intcomma }} rows at once: narrow the filter' : 'Send the ticked rows to another app, e.g. make a task from them. Tick rows first. At most {{ max_pick|intcomma }} rows at once'">Actions ▾</button>
   <ul tabindex="0" class="dropdown-content menu z-20 mt-1 w-64 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg">
     {% for action in row_actions %}
-      <li><button name="action" value="{{ action.key }}" title="{{ action.tip|default:action.label }} · opens in a new tab">{{ action.label }}</button></li>
+      <li><button name="action" value="{{ action.key }}" title="{{ action.tip|default:action.label }}">{{ action.label }}</button></li>
     {% endfor %}
   </ul>
 </form>

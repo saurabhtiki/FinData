@@ -1,11 +1,11 @@
 {% comment %}
   Above a saved workspace's table or found rows (findata/transform/row_actions.py): Actions ▾,
-  how many are ticked, and "Tick all N that match". Sends a copy of the rows in a new tab.
+  how many are ticked, and "Tick all N that match". Sends a copy of the rows to the host's page in the same tab.
   Needs: row_actions, max_pick, pick_screen, pick_stamp, table; the table screen also `current`,
   Errors & flags also `view` and `picked`. The Alpine scope has `ticked` and `all`.
 {% endcomment %}{% load humanize %}
 <div class="mb-2 flex min-h-9 flex-wrap items-center gap-2">
-  <form method="post" action="{% url 'transform_data:row_action_send' %}" target="_blank" class="dropdown dropdown-bottom">
+  <form method="post" action="{% url 'transform_data:row_action_send' %}" class="dropdown dropdown-bottom">
     {% csrf_token %}
     <input type="hidden" name="screen" value="{{ pick_screen }}">
     <input type="hidden" name="stamp" value="{{ pick_stamp }}">

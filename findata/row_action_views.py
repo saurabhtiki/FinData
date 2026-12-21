@@ -1,5 +1,5 @@
 """Actions ▾ on Browse, Follow-ups and rule Findings (Phase 38): save the ticked rows as a pick
-and send the person, in a new tab, to the host app's page (findata/actions.py)."""
+and send the person, in the same tab, to the host app's page (findata/actions.py)."""
 
 import logging
 
@@ -93,7 +93,7 @@ def _entries(request, dataset, screen: str) -> list[dict]:
 @require_POST
 @company_required()
 def send(request, pk: int):
-    """POST from the Actions menu (opens in a new tab). Asks first if some rows already have
+    """POST from the Actions menu (same tab). Asks first if some rows already have
     this action's badge, then goes to the host's page with ?pick=…"""
     dataset = _own_dataset(request, pk)
     screen = request.POST.get("screen", "")

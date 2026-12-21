@@ -110,7 +110,7 @@ def test_browse_shows_the_hooks_actions_and_tick_boxes(items, ravi, hook):
     page = ravi.get(f"/findata/{items.id}/").content.decode()
     assert "Make a note" in page and "Create task" in page
     assert page.count('name="row_tick"') == 3
-    assert 'target="_blank"' in page  # the host's page opens in a new tab
+    assert 'target="_blank"' not in page  # the host's page opens in the same tab
 
 
 def test_the_hook_gets_the_table_name_and_screen_and_bad_entries_are_left_out(

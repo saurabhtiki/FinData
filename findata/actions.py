@@ -2,7 +2,7 @@
 
 Example: in Sales, Ravi ticks INV-101 and INV-117 and picks Actions ▾ → Create task. FinData
 saves a "pick" (the rows' keys and a copy of their values as he saw them) and opens the host's
-page in a new tab: /tasks/new-from-findata/?pick=8f3a…. That page shows its own form:
+page in the same tab: /tasks/new-from-findata/?pick=8f3a…. That page shows its own form:
 
     from findata.actions import read_pick, record_result, remove_result, RowActionError
 

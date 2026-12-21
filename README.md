@@ -82,7 +82,7 @@ list_workspaces(request)                                      # ["Bank recon", .
 
 ## Row actions: send ticked rows to another app
 
-On **Browse**, **Follow-ups** and a rule's **Findings**, people tick rows and pick **Actions ▾**, e.g. "Create task". FinData saves the rows (a *pick*) and opens your app's page **in a new tab** with `?pick=<code>`. Your page shows its own form, then tells FinData what it made; the rows then show a badge such as **📌 Task #45**.
+On **Browse**, **Follow-ups** and a rule's **Findings**, people tick rows and pick **Actions ▾**, e.g. "Create task". FinData saves the rows (a *pick*) and opens your app's page **in the same tab** with `?pick=<code>`. Your page shows its own form, tells FinData what it made, and should send people back to `pick.source_url`; the rows then show a badge such as **📌 Task #45**.
 
 1. List your actions with a hook (`FINDATA["ROW_ACTIONS"] = "myapp.hooks.row_actions"`):
 ```python
@@ -110,7 +110,7 @@ remove_result("Task #45", action="task", company_key="acme")            # e.g. t
 - **Badges:** shown on all three screens. Ticking rows that already have the same action's badge asks "Send anyway?" first. `link` must be a path (`/tasks/45/`) or a web address.
 - The demo has one action, **Make a note** (`demo/hooks.py`, `demo/views.py`).
 - **Workspaces:** a second hook, `FINDATA["WORKSPACE_ROW_ACTIONS"]`, `(request, workspace, screen)` with a `Workspace` and `"ws_table"` (its table) or `"ws_findings"` (its Errors & flags), puts tick boxes and **Actions ▾** on a saved workspace's current version. Only the rows on screen (the first 2,000) can be sent. Its pick is a **copy only**: `pick.source` is `"workspace"`, with `workspace_id`, `workspace_name`, `version_name` and `table`; each row's `label` is its row number ("37"), and an Errors & flags row's `finding` adds `kind` and `table`. Workspace rows change on every re-run, so they get no badges (`record_result` refuses). If the workspace was saved or re-run after the page loaded, the send is refused: "The workspace changed… tick the rows again." Every pick also has `source_url`, where its rows live in FinData.
-- **Whole dataset / workspace (Phase 44):** `FINDATA["ITEM_ACTIONS"]`, `(request, kind, item)` with `kind` = `"dataset"` or `"workspace"` and the model, returns buttons `[{"key", "label", "url", "tip", "count"}]` with nothing ticked. FinData draws them in the header of every dataset tab and in the open workspace's bar; each opens the host's `url` in a new tab as it is. `count` (optional, a whole number) shows as a small badge, e.g. **Tasks & approvals 3**. Links are checked like row actions; a failing hook shows no buttons. Example: `[{"key": "task", "label": "Create task", "url": "/tasks/new/?dataset=12"}]`.
+- **Whole dataset / workspace (Phase 44):** `FINDATA["ITEM_ACTIONS"]`, `(request, kind, item)` with `kind` = `"dataset"` or `"workspace"` and the model, returns buttons `[{"key", "label", "url", "tip", "count"}]` with nothing ticked. FinData draws them in the header of every dataset tab and in the open workspace's bar; each opens the host's `url` in the same tab as it is; the host page should bring people back when done. `count` (optional, a whole number) shows as a small badge, e.g. **Tasks & approvals 3**. Links are checked like row actions; a failing hook shows no buttons. Example: `[{"key": "task", "label": "Create task", "url": "/tasks/new/?dataset=12"}]`.
 
 ## Run the demo
 1. Create a PostgreSQL user that can create databases, and a database (see `.env.example`).

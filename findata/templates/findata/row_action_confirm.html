@@ -13,7 +13,7 @@
     {% for name, value in fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
     <input type="hidden" name="confirmed" value="1">
     <button class="btn btn-primary btn-sm" title="Send all {{ total }} rows anyway, e.g. for a second task">Send anyway</button>
-    <button type="button" class="btn btn-ghost btn-sm" onclick="window.close()" title="Send nothing and close this tab">Cancel</button>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="history.back()" title="Send nothing and go back to the rows">Cancel</button>
   </form>
 </div>
 {% endblock %}

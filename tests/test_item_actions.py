@@ -43,7 +43,7 @@ def test_no_hook_no_buttons(items, ravi):
 def test_the_dataset_header_shows_the_buttons_on_every_tab(items, ravi, hook):
     for tab in ("", "changes/", "history/"):
         shown = ravi.get(f"/findata/{items.id}/{tab}").content.decode()
-        assert f'href="/tasks/new/?dataset={items.pk}"' in shown and 'target="_blank"' in shown
+        assert f'href="/tasks/new/?dataset={items.pk}"' in shown and 'target="_blank"' not in shown
         assert "Tasks &amp; approvals" in shown and ">3</span>" in shown
         assert "javascript:" not in shown and "Nothing yet" in shown
     assert ("dataset", items.name) in asked
