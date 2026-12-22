@@ -48,6 +48,8 @@ class AiSettings:
     # Phase 43: True when it came from the host's saved setup (FINDATA["AI_SETTINGS"]), not typed in
     # this browser session; it is read again on each request, so a deleted key stops at once.
     saved: bool = field(default=False, repr=False)
+    # Phase 45: the host's id of the saved model in use ("" = not a saved one), for the AI bar's drop-down
+    choice: str = ""
 
     @property
     def provider_label(self) -> str:

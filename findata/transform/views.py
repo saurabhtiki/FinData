@@ -27,6 +27,7 @@ from findata.core.loading import UploadRejected, display_value
 from findata.core.store import MB, ServerBusy
 from findata.core.uploads import MemoryOnlyUploadHandler
 
+from .. import company
 from ..models import RowPick
 from . import company_data, conf, data_notes, downloads, row_actions, workspaces
 from .ai.proposal import headline
@@ -1308,10 +1309,28 @@ def _reload_page() -> HttpResponse:
     return response
 
 
-def _ai_context(store: TransformStore | None, for_rules: bool = False, **extra) -> dict:
+def _ai_choice_context(request, store: TransformStore | None) -> dict:
+    """The drop-down of the person's saved models (Phase 45): only while the saved setup is in
+    use (a key typed in this session wins) and with 2 or more to choose from. A picked model
+    that the host no longer has is dropped: the default is used, and a note says so."""
+    if store is None or store.ai_settings is None or not store.ai_settings.saved:
+        return {}
+    choices = company.ai_choices(request)
+    picked = company.picked_ai_choice(request)
+    gone = bool(picked) and picked not in {choice["id"] for choice in choices}
+    if gone:
+        logger.info("AI model %s picked by %s is gone: the default is used", picked, request.user)
+        request.session.pop(company.AI_CHOICE_KEY, None)
+    return {"ai_choices": choices if len(choices) > 1 else [], "ai_choice_gone": gone}
+
+
+def _ai_context(
+    store: TransformStore | None, for_rules: bool = False, request=None, **extra
+) -> dict:
     allowed = conf.get("AI_PROVIDERS")
     saved = store.ai_settings if store else None
     return {
+        **(_ai_choice_context(request, store) if request is not None else {}),
         # the provider the form opens on: the saved one, if still allowed
         "start_provider": (
             saved.provider if saved and saved.provider in allowed else next(iter(allowed), "")
@@ -1350,9 +1369,12 @@ def ai_dialog(request):
     off = _ai_off(request)
     if off:
         return off
-    store = _store(request)
+    # a New rule, Ask or dashboard page may come before any upload: the saved setup still shows
+    store = _store(request, create=_for_rules(request))
     change = bool(request.GET.get("change"))
-    return render(request, AI_DIALOG, _ai_context(store, _for_rules(request), change=change))
+    return render(
+        request, AI_DIALOG, _ai_context(store, _for_rules(request), request, change=change)
+    )
 
 
 @require_POST
@@ -1418,7 +1440,7 @@ def ai_model(request):
     if _for_rules(request):
         logger.info("AI set up from a New rule page")
         return _reload_page()
-    return render(request, AI_DIALOG, _ai_context(store, saved=True))
+    return render(request, AI_DIALOG, _ai_context(store, False, request, saved=True))
 
 
 @require_POST
@@ -1429,7 +1451,25 @@ def ai_forget(request):
         store.forget_ai()
     if _for_rules(request):
         return _reload_page()
-    return render(request, AI_DIALOG, _ai_context(store, forgotten=True))
+    return render(request, AI_DIALOG, _ai_context(store, False, request, forgotten=True))
+
+
+@require_POST
+@_ai_view
+def ai_choose(request):
+    """Use another of the person's saved models (the AI bar's drop-down, Phase 45) until log
+    out. The host's default stays as it is; picking the default goes back to following it."""
+    choice = request.POST.get("choice", "")
+    choices = {item["id"]: item for item in company.ai_choices(request)}
+    if choice not in choices:
+        logger.info("AI model %r not picked by %s: not one of theirs", choice, request.user)
+        request.session[company.AI_CHOICE_KEY] = choice  # shown as "gone" below, then dropped
+    elif choices[choice]["default"]:
+        request.session.pop(company.AI_CHOICE_KEY, None)
+    else:
+        request.session[company.AI_CHOICE_KEY] = choice
+    store = _store(request, create=_for_rules(request))  # read again: the setup for the new pick
+    return render(request, AI_DIALOG, _ai_context(store, _for_rules(request), request))
 
 
 # ---------- Transform with AI: ask, review, accept ----------

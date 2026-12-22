@@ -33,6 +33,7 @@ urlpatterns = [
     path("ai/test/", views.ai_test, name="ai_test"),
     path("ai/model/", views.ai_model, name="ai_model"),
     path("ai/forget/", views.ai_forget, name="ai_forget"),
+    path("ai/choose/", views.ai_choose, name="ai_choose"),
     path("ai/ask/", views.ai_ask, name="ai_ask"),
     path("ai/chat/new/", views.ai_new_chat, name="ai_new_chat"),
     path("ai/discard/", views.ai_discard, name="ai_discard"),

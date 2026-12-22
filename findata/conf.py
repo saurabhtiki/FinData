@@ -10,7 +10,8 @@ FINDATA = {
     "CAN_EDIT_DATASET": "myapp.hooks.can_edit_one",  # request, Dataset -> bool
     "CAN_CREATE_CONNECTIONS": "myapp.hooks.can_add_server",  # request -> bool
     "CAN_EDIT_CONNECTION": "myapp.hooks.can_edit_server",  # request, DbConnection -> bool
-    "AI_SETTINGS": "myapp.hooks.my_ai",              # request -> {"provider", "model", "api_key"} / None
+    "AI_SETTINGS": "myapp.hooks.my_ai",              # request, choice="12" -> {"provider", "model", "api_key", "choice"} / None
+    "AI_CHOICES": "myapp.hooks.my_models",           # request -> [{"id", "label", "provider", "default"}, ...]
     "SET_COMPANY": "myapp.hooks.set_company",        # request, "acme" -> bool (switched?)
     "NOTIFY": "myapp.hooks.notify",                  # event dict -> None (see findata/notify.py)
     "APPROVAL_ROUTE": "myapp.hooks.approval_route",  # request -> {"flow": [...]} / {"people": [...]}
@@ -53,6 +54,11 @@ DEFAULTS = {
     # Optional (Phase 43): the person's saved AI setup, used when none was set up in this browser
     # session: request -> {"provider": "claude", "model": "…", "api_key": "…"} or None.
     "AI_SETTINGS": None,
+    # Optional (Phase 45): the person's saved models, names only, never keys:
+    # request -> [{"id": "12", "label": "Claude · claude-opus-5-5", "provider": "claude", "default": True}].
+    # With 2 or more, the AI bar shows a drop-down; the pick (kept until log out) goes back to
+    # AI_SETTINGS as choice="12". None = no drop-down.
+    "AI_CHOICES": None,
     # Optional: who may upload and undo. None = everyone who can work on the company.
     "CAN_UPLOAD": None,
     # Optional: switch the user to another company, e.g. from a message's link

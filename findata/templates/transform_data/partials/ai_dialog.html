@@ -21,9 +21,20 @@ for_rules: the same box on a New rule page's Ask AI tab (one AI setup for both).
 {% elif ai_settings and not change %}
 {# ---------- saved: what is used (key masked), then the request box or the suggestion ---------- #}
 {% if saved %}<div role="alert" class="alert alert-soft alert-success mt-4">Saved. The AI is ready: say what you want below.</div>{% endif %}
+{% if ai_choice_gone %}<div role="alert" class="alert alert-soft alert-warning mt-4">The model you picked is gone, so your default is used.</div>{% endif %}
 <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-box bg-base-200 px-3 py-2 text-sm">
+  {% if ai_choices %}
+  {# Phase 45: the person's saved models from the main app; the pick lasts until log out #}
+  <select name="choice" class="select select-sm w-auto max-w-[20rem] font-mono text-xs" aria-label="Model"
+    title="Your saved models (My keys in the main app). Your pick is used until you log out; your default there stays the same."
+    hx-post="{% url 'transform_data:ai_choose' %}" hx-target="#ai-dialog-body"
+    hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'{% if for_rules %} hx-vals='{"place": "rules"}'{% endif %}>
+    {% for item in ai_choices %}<option value="{{ item.id }}"{% if item.id == ai_settings.choice %} selected{% endif %}>{{ item.label }}{% if item.default %} (default){% endif %}</option>{% endfor %}
+  </select>
+  {% else %}
   <span class="font-medium">{{ ai_settings.provider_label }}</span>
   <span class="max-w-[16rem] truncate font-mono text-xs" title="Model: {{ ai_settings.model }}">{{ ai_settings.model }}</span>
+  {% endif %}
   {% if ai_settings.dashboard_model %}<span class="max-w-[16rem] truncate font-mono text-xs" title="Model for dashboards: {{ ai_settings.dashboard_model }}">📊 {{ ai_settings.dashboard_model }}</span>{% endif %}
   {% if ai_settings.provider == "openai" %}<span class="max-w-[14rem] truncate font-mono text-xs text-base-content/60" title="Base URL: {{ ai_settings.base_url }}">{{ ai_settings.host }}</span>{% endif %}
   {% if ai_settings.saved %}

@@ -112,18 +112,58 @@ def can_edit_connection(request, connection) -> bool:
     return can_edit_definitions(request) if hook is None else bool(hook(request, connection))
 
 
+# The saved model picked in FinData's AI bar (Phase 45): its host id, kept in the browser session
+# until log out. Never a key.
+AI_CHOICE_KEY = "findata_ai_choice"
+
+
+def picked_ai_choice(request) -> str:
+    session = getattr(request, "session", None)
+    return str(session.get(AI_CHOICE_KEY, "")) if session is not None else ""
+
+
+def ai_choices(request) -> list[dict]:
+    """The person's saved models from the host (FINDATA["AI_CHOICES"], Phase 45), for the
+    drop-down in the AI bar: names only, never keys. Example of what the hook returns:
+    [{"id": "12", "label": "Claude · claude-opus-5-5", "provider": "claude", "default": True}].
+    Models of a provider that is switched off here are left out."""
+    hook = _hook("AI_CHOICES")
+    if hook is None:
+        return []
+    from .transform import conf as transform_conf
+
+    try:
+        found = hook(request) or []
+    except Exception:  # the host's hook failed: no drop-down, and say so in the log
+        logger.exception("FINDATA['AI_CHOICES'] failed for %s", request.user)
+        return []
+    allowed = transform_conf.get("AI_PROVIDERS") or ()
+    return [
+        {
+            "id": str(item["id"]),
+            "label": str(item.get("label") or item["id"]),
+            "default": bool(item.get("default")),
+        }
+        for item in found
+        if isinstance(item, dict) and item.get("id") and item.get("provider") in allowed
+    ]
+
+
 def saved_ai_settings(request):
     """The person's saved AI setup from the host (FINDATA["AI_SETTINGS"], Phase 43) as AiSettings,
     or None: no hook, nothing saved, or a provider that is switched off here. Example of what the
-    hook returns: {"provider": "claude", "model": "claude-sonnet-5-5", "api_key": "sk-…"}."""
+    hook returns: {"provider": "claude", "model": "claude-sonnet-5-5", "api_key": "sk-…",
+    "choice": "12"}. When a model was picked in the AI bar (Phase 45) the hook is called with
+    choice="12" and returns that model, or the default when it is gone."""
     hook = _hook("AI_SETTINGS")
     if hook is None:
         return None
     from .transform import conf as transform_conf
     from .transform.ai.providers import AiSettings
 
+    choice = picked_ai_choice(request)
     try:
-        found = hook(request)
+        found = hook(request, choice=choice) if choice else hook(request)
     except Exception:  # the host's hook failed: work as if nothing was saved, and say so in the log
         logger.exception("FINDATA['AI_SETTINGS'] failed for %s", request.user)
         return None
@@ -140,6 +180,7 @@ def saved_ai_settings(request):
         model=found.get("model", ""),
         dashboard_model=found.get("dashboard_model", ""),
         saved=True,
+        choice=str(found.get("choice", "")),
     )
 
 
