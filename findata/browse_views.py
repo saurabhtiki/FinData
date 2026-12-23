@@ -43,6 +43,16 @@ FILTER_TYPES = {
     DatasetColumn.BOOLEAN: CHOICE,
 }
 YES_NO = {"True": "Yes", "False": "No"}
+
+
+def filter_of(column: DatasetColumn) -> dict:
+    """How a column is filtered: a list for Yes / No and a pick-list."""
+    if column.choices:
+        return {"type": CHOICE, "choices": {choice: choice for choice in column.choices}}
+    choices = YES_NO if column.data_type == DatasetColumn.BOOLEAN else None
+    return {"type": FILTER_TYPES[column.data_type], "choices": choices}
+
+
 KIND_LABELS = dict(Dataset.KIND_CHOICES)
 
 
@@ -87,8 +97,7 @@ def _data_columns(columns: list[DatasetColumn]) -> list[Column]:
         Column(
             browse.attr(column),
             column.label,
-            type=FILTER_TYPES[column.data_type],
-            choices=YES_NO if column.data_type == DatasetColumn.BOOLEAN else None,
+            **filter_of(column),
         )
         for column in columns
     ]

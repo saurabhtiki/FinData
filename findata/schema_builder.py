@@ -50,6 +50,7 @@ class ColumnSpec:
     unique: bool
     references_id: int | None
     follow_up: bool = False  # typed on screen (Phase 34), never filled by an upload
+    choices: tuple[str, ...] = ()  # a pick-list: the only values a text column takes
 
     @property
     def pg_type(self) -> str:
@@ -70,6 +71,8 @@ class ColumnSpec:
 
     @property
     def type_label(self) -> str:
+        if self.choices:
+            return f"Pick-list ({', '.join(self.choices)})"
         label = dict(DatasetColumn.TYPE_CHOICES)[self.data_type]
         if self.data_type == DatasetColumn.DECIMAL:
             label += f" ({self.decimal_places} places)"
@@ -101,6 +104,7 @@ class TableState:
                 unique=column.unique,
                 references_id=column.references_id,
                 follow_up=column.is_follow_up,
+                choices=tuple(column.choices or ()),
             )
             for column in dataset.columns.order_by("position", "id")
         )
@@ -411,6 +415,24 @@ def _alter(before: TableState, after: TableState, rows: int, linking: list[str])
                         name, sql.SQL(column.pg_type)
                     )
                 )
+
+    #    A pick-list: every filled value must be one of its choices.
+    for column_id, column in new.items():
+        was = old.get(column_id)
+        if was is None or column.follow_up or not column.choices or was.choices == column.choices:
+            continue
+        other, example = _run(
+            sql.SQL(
+                "SELECT count(*), min({0}::text) FROM {1} "
+                "WHERE {0} IS NOT NULL AND NOT lower({0}::text) = ANY(%s)"
+            ).format(sql.Identifier(column.name), table),
+            ([choice.lower() for choice in column.choices],),
+        )[0]
+        if other:
+            problems.append(
+                f"“{column.label}”: {other:,} row(s) have a value that isn't in the list, "
+                f"e.g. “{example}”. Add it to the choices, or change those rows first."
+            )
 
     # 4. New columns (empty in every existing row). Row ID numbers the saved rows itself.
     if after.has_row_id and not before.has_row_id:

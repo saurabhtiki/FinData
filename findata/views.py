@@ -410,6 +410,13 @@ def _editor(request, payload, *, dataset=None, checked=None, sheets=None, notes=
         "types_json": [
             {"value": value, "label": label, "help": DatasetColumn.TYPE_HELP[value]}
             for value, label in DatasetColumn.TYPE_CHOICES
+        ]
+        + [
+            {
+                "value": definition.CHOICE,
+                "label": "Pick-list",
+                "help": "One of a fixed list, e.g. Paid, Disputed. Other values are refused.",
+            }
         ],
         "kinds": [
             (value, label, Dataset.KIND_HELP[value]) for value, label in Dataset.KIND_CHOICES

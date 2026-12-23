@@ -129,6 +129,11 @@
                         <input type="number" min="0" max="6" class="input input-xs w-14" x-model.number="column.decimal_places" :disabled="!!column.references" title="Digits after the point: 2 for money, up to 6 for rates">
                       </label>
                     </template>
+                    <template x-if="column.data_type === 'choice'">
+                      <label class="mt-1 block text-xs text-base-content/60">Choices, with a comma between them
+                        <input class="input input-sm w-full" x-model="column.choicesText" maxlength="3200" placeholder="e.g. Paid, Disputed, Legal" title="The only values this column takes, on screen and from a file (up to 50)">
+                      </label>
+                    </template>
                   </td>
                   <td class="align-top pt-3 text-center"><input type="checkbox" class="checkbox checkbox-sm checkbox-primary" x-model="column.is_key" @change="if (column.is_key) column.required = true" :title="`${column.label || 'This column'} identifies one row`"></td>
                   <td class="align-top pt-3 text-center"><input type="checkbox" class="checkbox checkbox-sm" x-model="column.required" :disabled="column.is_key" title="Every row must have a value (key columns always do)"></td>
@@ -223,7 +228,7 @@ function datasetEditor() {
   let uid = 0;
   const prepare = (column) => {
     const choices = column.choices || [];
-    const pickList = column.is_follow_up && (column.data_type === "choice" || choices.length);
+    const pickList = column.data_type === "choice" || choices.length;
     return { ...column, references: column.references || 0, _uid: ++uid, _nameTouched: !!column.id,
              is_follow_up: !!column.is_follow_up, match_on: !!column.match_on,
              data_type: pickList ? "choice" : column.data_type, choicesText: choices.join(", ") };

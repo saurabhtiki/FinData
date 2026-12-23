@@ -406,15 +406,14 @@ def table_columns(dataset: Dataset) -> list:
     """The table's columns: the report's own, then the follow-ups and Allotted to."""
     from django_datatable.datatable import Column
 
-    from .browse_views import FILTER_TYPES, YES_NO
+    from .browse_views import filter_of
 
     columns = [*dataset.data_columns(), *dataset.follow_up_columns(with_allotted=True)]
     return [
         Column(
             browse.attr(column),
             column.label,
-            type=FILTER_TYPES[column.data_type],
-            choices=YES_NO if column.data_type == DatasetColumn.BOOLEAN else None,
+            **filter_of(column),
         )
         for column in columns
     ]

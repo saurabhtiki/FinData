@@ -1,7 +1,7 @@
 """The inputs of the Add / Edit row form and of "Set a column", and reading them back.
 
 Each column gets a typed input: Date → date picker, Decimal → number with its decimal places,
-Yes / No → a pick of Yes / No / blank, a linked column → a search list of the master's rows
+Yes / No → a pick of Yes / No / blank, a pick-list → its choices, a linked column → a search list of the master's rows
 ("A100 · Cash in hand"). What comes back is converted with values.convert, the same as a file
 cell, so "1,500.50" or "Yes" work too.
 """
@@ -60,6 +60,7 @@ def field(column: DatasetColumn, value="", error="", prefix="c_") -> dict:
         "input_name": prefix + column.name,
         "label": column.label,
         "input_type": INPUT_TYPES[column.data_type],
+        "choices": column.choices or [],
         "value": value,
         "required": is_required(column),
         "tip": tip,

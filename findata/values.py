@@ -10,6 +10,7 @@ Text code 1.10 stays "1.10". Other Python values are accepted too. Examples for 
                   45383 (Excel's day number) -> 1 Apr 2024
     Yes / No      Yes, Y, True, 1 -> True       No, N, False, 0 -> False
     Text          "  Cash " -> "Cash"           1001 -> "1001"
+    Pick-list     "paid" -> "Paid"              "Late" -> problem
 """
 
 import re
@@ -53,7 +54,14 @@ def convert(value, column):
         return None
     if isinstance(value, str):
         value = value.strip()
-    return CONVERTERS[column.data_type](value, column)
+    found = CONVERTERS[column.data_type](value, column)
+    choices = getattr(column, "choices", None)
+    if not choices:
+        return found
+    for choice in choices:  # kept in the list's own spelling
+        if choice.casefold() == str(found).casefold():
+            return choice
+    raise BadValue(f"isn't in the list (pick one of: {', '.join(choices)})")
 
 
 def _text(value, column) -> str:

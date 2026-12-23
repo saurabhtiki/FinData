@@ -2,6 +2,7 @@
 {% if f.choices %}
   <select name="{{ f.input_name }}" class="select select-sm w-full{% if f.error %} select-error{% endif %}" title="{{ f.tip }}">
     {% if not f.required %}<option value="">(blank)</option>{% endif %}
+    {% if f.value and f.value not in f.choices %}<option selected>{{ f.value }}</option>{% endif %}
     {% for choice in f.choices %}<option{% if choice == f.value %} selected{% endif %}>{{ choice }}</option>{% endfor %}
   </select>
 {% elif f.input_type == "yesno" %}

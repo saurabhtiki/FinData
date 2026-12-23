@@ -9,7 +9,7 @@ The editor posts the whole definition as JSON, e.g.
                   "match_on": false}, ...]}
 
 Periodic reports may have follow-up columns (Phase 34): typed on screen, never uploaded, e.g.
-Remarks. Their type may be "choice" (a pick-list: text with `choices`). Saving adds the automatic
+Remarks. The type of any column may be "choice" (a pick-list: text with `choices`). Saving adds the automatic
 "Allotted to" column, which the editor never shows.
 """
 
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 MAX_COLUMNS = 200
 MAX_DECIMAL_PLACES = 6
 MAX_CHOICES, MAX_CHOICE_LENGTH = 50, 60
-CHOICE = "choice"  # a follow-up pick-list: a text column with fixed choices
+CHOICE = "choice"  # a pick-list: a text column with fixed choices
 TYPES = dict(DatasetColumn.TYPE_CHOICES)
 KINDS = dict(Dataset.KIND_CHOICES)
 
@@ -214,7 +214,7 @@ def check(company_key: str, payload: dict, dataset: Dataset | None = None) -> Ch
         column["data_type"] = item.get("data_type") if item.get("data_type") in TYPES else ""
         column["is_follow_up"] = bool(item.get("is_follow_up"))
         column["match_on"] = bool(item.get("match_on")) and not column["is_follow_up"]
-        if column["is_follow_up"] and item.get("data_type") == CHOICE:
+        if item.get("data_type") == CHOICE:
             column["data_type"] = DatasetColumn.TEXT
             column["choices"] = _choices(item.get("choices"))
             if not column["choices"]:

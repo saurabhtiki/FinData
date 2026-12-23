@@ -185,8 +185,9 @@ class DatasetColumn(models.Model):
     )
     help_text = models.CharField(max_length=200, blank=True)
     position = models.PositiveIntegerField(default=0)
-    # Phase 34, periodic reports only. A follow-up column is typed on screen (never uploaded),
-    # e.g. Remarks; `choices` makes a text one a pick-list. `match_on` (data columns): how a
+    # `choices` makes a text column a pick-list: only these values are taken, on screen and from
+    # a file. Phase 34, periodic reports only: a follow-up column is typed on screen (never
+    # uploaded), e.g. Remarks. `match_on` (data columns): how a
     # new date's row finds yesterday's row, e.g. Party + Bill no.
     is_follow_up = models.BooleanField(default=False)
     choices = models.JSONField(default=list, blank=True)
@@ -203,6 +204,8 @@ class DatasetColumn(models.Model):
 
     @property
     def type_label(self) -> str:
+        if self.choices:
+            return f"Pick-list ({', '.join(self.choices)})"
         if self.data_type == self.DECIMAL:
             return f"Decimal ({self.decimal_places} places)"
         return self.get_data_type_display()
